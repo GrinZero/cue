@@ -31,6 +31,8 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     private let captureEngine = ScreenCaptureEngine()
     private let lensController = BoundlessLensWindowController()
     private let hotkeyManager = MagnifierHotkeyManager()
+    private var viewportController = DeadzoneViewportController()
+    private let cursorGuard = SystemCursorGuard()
 
     // C-level nanosecond unfair lock for EventTap pointer sync & SCStream frame coalescing
     private var hotLock = os_unfair_lock_s()
@@ -149,6 +151,8 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         saveWorkItem?.cancel()
         snapshotThrottleWorkItem?.cancel()
         setEnabledThreadSafeFlag(false)
+        viewportController.reset()
+        cursorGuard.restoreHardwareCursorIfNeeded()
         hotkeyManager.unregisterAll()
         captureEngine.stop()
         lensController.hide()
@@ -380,7 +384,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
 
     private func currentAnchorPointForPin() -> CGPoint {
         if let layout = lastLayout {
-            return CGPoint(x: layout.lensFrame.midX, y: layout.lensFrame.midY)
+            return CGPoint(x: layout.sourceRect.midX, y: layout.sourceRect.midY)
         }
         if let overridePt = previewOverridePoint, ProcessInfo.processInfo.systemUptime < previewOverrideUntil {
             return overridePt
@@ -445,6 +449,12 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         captureEngine.refreshExclusionFilter(force: false)
     }
 
+    /// Returns the latest computed frame layout (for telemetry / visual QA verification).
+    public func currentLayoutSnapshot() -> MagnifierFrameLayout? {
+        if Thread.isMainThread { return lastLayout }
+        return DispatchQueue.main.sync { self.lastLayout }
+    }
+
     /// Parks the lens at an explicit screen point briefly for crisp verification/demo without stealing real cursor.
     public func previewAtPointOnMain(_ point: CGPoint, holdSeconds: TimeInterval = 3.0) {
         dispatchPrecondition(condition: .onQueue(.main))
@@ -505,6 +515,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
                 self.excludedWindowCount = excluded
                 self.lastError = err
                 if state == .deniedWaiting {
+                    self.cursorGuard.restoreHardwareCursorIfNeeded()
                     self.lensController.hide()
                 }
                 self.emitSnapshotOnMain(immediate: true)
@@ -572,6 +583,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
 
     private func applyPatchOnMain(_ patch: MagnifierConfigPatch, flashLens: Bool, throttleSnapshotEmit: Bool) {
         let wasEnabled = config.enabled
+        let prevTrackingMode = config.trackingMode
         patch.apply(to: &config)
         setEnabledThreadSafeFlag(config.enabled)
         scheduleConfigSave()
@@ -579,6 +591,8 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         let now = ProcessInfo.processInfo.systemUptime
         if !config.enabled {
             stopDisplayDriver()
+            viewportController.reset()
+            cursorGuard.restoreHardwareCursorIfNeeded()
             _ = refreshController.tick(cursor: lastCursor, enabled: false, now: now)
             lensController.hide()
             latestSurface = nil
@@ -586,6 +600,13 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
             configureCaptureIfNeeded(enabled: false, display: activeDisplay, targetFPS: 0)
             emitSnapshotOnMain(immediate: true)
             return
+        }
+
+        if !wasEnabled || prevTrackingMode != config.trackingMode {
+            viewportController.reset()
+            if config.trackingMode != .deadzonePush && !config.pinned {
+                cursorGuard.restoreHardwareCursorIfNeeded()
+            }
         }
 
         let tierChanged = refreshController.noteInteraction(now: now)
@@ -789,20 +810,25 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     ) {
         guard config.enabled else {
             stopDisplayDriver()
+            viewportController.reset()
+            cursorGuard.restoreHardwareCursorIfNeeded()
             lensController.hide()
             configureCaptureIfNeeded(enabled: false, display: activeDisplay, targetFPS: 0)
             return
         }
 
         let now = ProcessInfo.processInfo.systemUptime
+        let isPreviewOverride: Bool
         let effectiveCursor: CGPoint
         if let overridePt = previewOverridePoint, now < previewOverrideUntil {
             effectiveCursor = overridePt
+            isPreviewOverride = true
         } else {
             previewOverridePoint = nil
             effectiveCursor = cursorOverride ?? NSEvent.mouseLocation
+            isPreviewOverride = false
         }
-        let cursor = config.pinned ? (config.pinnedCenter ?? effectiveCursor) : effectiveCursor
+        let cursor = effectiveCursor
         if cachedDisplays.isEmpty {
             refreshCachedDisplaysOnMain()
         }
@@ -816,25 +842,31 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         )
 
         let moved = hypot(cursor.x - lastCursor.x, cursor.y - lastCursor.y) > 0.1
-        guard moved || forceRedraw || tierChanged || surfaceUpdated else { return }
+        let needClearPushGlow = !moved && (lastLayout?.isPushingEdge == true)
+        let cursorShapeChanged = (lastLayout?.isUsingVisualCursor == true) && cursorGuard.hasCursorShapeChanged()
+        guard moved || forceRedraw || tierChanged || surfaceUpdated || needClearPushGlow || cursorShapeChanged else { return }
         lastCursor = cursor
 
         let layout: MagnifierFrameLayout
-        if !moved && !forceRedraw, let cached = lastLayout {
+        if !moved && !forceRedraw && !needClearPushGlow, let cached = lastLayout {
             layout = cached
         } else {
-            guard let computed = MagnifierGeometry.computeLayout(
-                cursor: cursor,
+            guard let computed = viewportController.step(
+                realCursor: cursor,
                 config: config,
                 displays: displays,
                 controlPanelFrame: hostPanelFrameProvider?()
             ) else {
+                cursorGuard.restoreHardwareCursorIfNeeded()
                 return
             }
             layout = computed
         }
 
         let displayChanged = (layout.display.displayID != activeDisplay.displayID)
+        if displayChanged {
+            cursorGuard.invalidateCachedSprite()
+        }
         activeDisplay = layout.display
         lastLayout = layout
 
@@ -842,9 +874,34 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
 
         // 1. Order/update the lens overlay FIRST so its real `windowNumber` exists before `SCStream` builds its exclusion filter!
         if permissionState != .deniedWaiting {
+            // In preview override mode (automated verification/demo), keep the user's real hardware cursor visible
+            // while still rendering the synchronized visual cursor inside the lens!
+            let visualSprite: VisualCursorSprite?
+            if layout.isUsingVisualCursor {
+                if isPreviewOverride {
+                    cursorGuard.restoreHardwareCursorIfNeeded()
+                    visualSprite = cursorGuard.currentCursorSprite(backingScale: layout.display.backingScaleFactor)
+                } else {
+                    let hiddenOK = cursorGuard.setHardwareCursorHidden(true)
+                    visualSprite = hiddenOK
+                        ? cursorGuard.currentCursorSprite(backingScale: layout.display.backingScaleFactor)
+                        : nil
+                }
+            } else {
+                cursorGuard.restoreHardwareCursorIfNeeded()
+                visualSprite = nil
+            }
+
             let matchingSurface: IOSurface? = (latestSurfaceDisplayID == layout.display.displayID) ? latestSurface : nil
-            lensController.applySurfaceAndLayout(matchingSurface, layout: layout, config: config)
+            lensController.applySurfaceAndLayout(
+                matchingSurface,
+                layout: layout,
+                config: config,
+                visualCursorSprite: visualSprite
+            )
             lastRenderUptime = now
+        } else {
+            cursorGuard.restoreHardwareCursorIfNeeded()
         }
 
         // 2. Keep DisplayLink cadence matched to active/idle tier & active monitor

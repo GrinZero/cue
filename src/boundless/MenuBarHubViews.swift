@@ -510,7 +510,7 @@ private struct HubOverviewPane: View {
                 }
             }
 
-            Text("\(pinned ? "已钉住" : "跟随中") · 轻放大 \(viewModel.magnifier.config.formattedZoom) · \(viewModel.magnifier.targetFPS)Hz")
+            Text("\(pinned ? "已钉住" : viewModel.magnifier.config.trackingMode.displayName) · 轻放大 \(viewModel.magnifier.config.formattedZoom) · \(viewModel.magnifier.targetFPS)Hz")
                 .font(.system(size: 9.5))
                 .foregroundColor(BoundlessTheme.mistSlate)
                 .lineLimit(1)

@@ -14,6 +14,22 @@ public enum LensShape: String, Codable, CaseIterable, Equatable, Sendable {
     }
 }
 
+/// How the magnified viewport responds when the user moves the pointer.
+public enum LensTrackingMode: String, Codable, CaseIterable, Equatable, Sendable {
+    /// Locks viewport in place on open; pointer moves freely inside the central safe zone (~78%)
+    /// while viewport stays completely still; pushing against the safe-zone boundary smoothly pans ("edge push").
+    case deadzonePush
+    /// Legacy continuous zero-parallax follow (lens tracks cursor on every frame).
+    case continuousFollow
+
+    public var displayName: String {
+        switch self {
+        case .deadzonePush: return "定锚推墙"
+        case .continuousFollow: return "实时跟随"
+        }
+    }
+}
+
 /// How the lens positions itself relative to the physical cursor.
 public enum LensPlacementMode: String, Codable, CaseIterable, Equatable, Sendable {
     /// Lens centers directly on the cursor so the magnified center aligns 1:1 with the click hotspot.
@@ -112,6 +128,9 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
     public static let minZoom: Double = 1.10
     public static let maxZoom: Double = 2.20
     public static let defaultZoom: Double = 1.25
+    public static let minDeadzoneRatio: Double = 0.55
+    public static let maxDeadzoneRatio: Double = 0.90
+    public static let defaultDeadzoneRatio: Double = 0.78
     public static let defaultPort: Int = 18769
 
     public var schemaVersion: Int = MagnifierConfig.currentSchemaVersion
@@ -121,6 +140,9 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
     public var zoomFactor: Double = MagnifierConfig.defaultZoom
     public var shape: LensShape = .roundedRect
     public var placement: LensPlacementMode = .centered
+    public var trackingMode: LensTrackingMode = .deadzonePush
+    public var deadzoneRatio: Double = MagnifierConfig.defaultDeadzoneRatio
+    public var showSafeZoneOverlay: Bool = false
     public var crosshair: CrosshairMode = .auto
     public var pinned: Bool = false
     public var pinnedCenterX: Double? = nil
@@ -141,6 +163,9 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
         zoomFactor = try c.decodeIfPresent(Double.self, forKey: .zoomFactor) ?? Self.defaultZoom
         shape = try c.decodeIfPresent(LensShape.self, forKey: .shape) ?? .roundedRect
         placement = try c.decodeIfPresent(LensPlacementMode.self, forKey: .placement) ?? .centered
+        trackingMode = try c.decodeIfPresent(LensTrackingMode.self, forKey: .trackingMode) ?? .deadzonePush
+        deadzoneRatio = try c.decodeIfPresent(Double.self, forKey: .deadzoneRatio) ?? Self.defaultDeadzoneRatio
+        showSafeZoneOverlay = try c.decodeIfPresent(Bool.self, forKey: .showSafeZoneOverlay) ?? false
         crosshair = try c.decodeIfPresent(CrosshairMode.self, forKey: .crosshair) ?? .auto
         pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         pinnedCenterX = try c.decodeIfPresent(Double.self, forKey: .pinnedCenterX)
@@ -183,6 +208,7 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
         lensWidth = min(Self.maxWidth, max(Self.minWidth, (lensWidth / 2.0).rounded() * 2.0))
         lensHeight = min(Self.maxHeight, max(Self.minHeight, (lensHeight / 2.0).rounded() * 2.0))
         zoomFactor = min(Self.maxZoom, max(Self.minZoom, (zoomFactor * 20.0).rounded() / 20.0))
+        deadzoneRatio = min(Self.maxDeadzoneRatio, max(Self.minDeadzoneRatio, (deadzoneRatio * 100.0).rounded() / 100.0))
         if httpPort < 1024 || httpPort > 65535 {
             httpPort = Self.defaultPort
         }
@@ -402,6 +428,9 @@ public struct MagnifierConfigPatch: Codable, Sendable {
     public var zoomFactor: Double?
     public var shape: LensShape?
     public var placement: LensPlacementMode?
+    public var trackingMode: LensTrackingMode?
+    public var deadzoneRatio: Double?
+    public var showSafeZoneOverlay: Bool?
     public var crosshair: CrosshairMode?
     public var pinned: Bool?
     public var pinnedCenterX: Double?
@@ -416,6 +445,9 @@ public struct MagnifierConfigPatch: Codable, Sendable {
         zoomFactor: Double? = nil,
         shape: LensShape? = nil,
         placement: LensPlacementMode? = nil,
+        trackingMode: LensTrackingMode? = nil,
+        deadzoneRatio: Double? = nil,
+        showSafeZoneOverlay: Bool? = nil,
         crosshair: CrosshairMode? = nil,
         pinned: Bool? = nil,
         pinnedCenterX: Double? = nil,
@@ -429,6 +461,9 @@ public struct MagnifierConfigPatch: Codable, Sendable {
         self.zoomFactor = zoomFactor
         self.shape = shape
         self.placement = placement
+        self.trackingMode = trackingMode
+        self.deadzoneRatio = deadzoneRatio
+        self.showSafeZoneOverlay = showSafeZoneOverlay
         self.crosshair = crosshair
         self.pinned = pinned
         self.pinnedCenterX = pinnedCenterX
@@ -444,6 +479,9 @@ public struct MagnifierConfigPatch: Codable, Sendable {
         if let v = zoomFactor { config.zoomFactor = v }
         if let v = shape { config.shape = v }
         if let v = placement { config.placement = v }
+        if let v = trackingMode { config.trackingMode = v }
+        if let v = deadzoneRatio { config.deadzoneRatio = v }
+        if let v = showSafeZoneOverlay { config.showSafeZoneOverlay = v }
         if let v = crosshair { config.crosshair = v }
         if let v = pinned { config.pinned = v }
         if let v = pinnedCenterX { config.pinnedCenterX = v }

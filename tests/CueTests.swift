@@ -987,6 +987,195 @@ private func testCueConfigMigrationAndLegacyLockTakeover() {
     }
 }
 
+private func testDeadzoneAnchorPushAndInverseMapping() {
+    print("--- [11/11] Testing Deadzone Anchor, Edge-Push Panning, Dual-Space Inverse Mapping & Cursor Safety ---")
+
+    // 1. Defaults, sanitization & legacy JSON compatibility
+    var cfg = MagnifierConfig()
+    checkEqual(cfg.trackingMode, .deadzonePush, "default trackingMode is deadzonePush")
+    checkEqual(cfg.deadzoneRatio, 0.78, "default deadzoneRatio is 0.78")
+    checkEqual(cfg.showSafeZoneOverlay, false, "safe-zone debug overlay hidden by default")
+
+    cfg.deadzoneRatio = 0.20
+    cfg.sanitize()
+    checkEqual(cfg.deadzoneRatio, MagnifierConfig.minDeadzoneRatio, "deadzoneRatio clamped to min")
+    cfg.deadzoneRatio = 0.99
+    cfg.sanitize()
+    checkEqual(cfg.deadzoneRatio, MagnifierConfig.maxDeadzoneRatio, "deadzoneRatio clamped to max")
+    cfg.deadzoneRatio = MagnifierConfig.defaultDeadzoneRatio
+
+    let legacyJSON = """
+    {"schemaVersion":2,"enabled":true,"lensWidth":820,"lensHeight":520,"zoomFactor":1.5}
+    """
+    let decodedLegacy = try? JSONDecoder().decode(MagnifierConfig.self, from: Data(legacyJSON.utf8))
+    checkEqual(decodedLegacy?.trackingMode, .deadzonePush, "legacy JSON defaults to deadzonePush")
+    checkEqual(decodedLegacy?.deadzoneRatio, 0.78, "legacy JSON defaults deadzoneRatio to 0.78")
+
+    let display = DisplayDescriptor(
+        displayID: 1,
+        frame: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+        backingScaleFactor: 2.0,
+        maxRefreshRateHz: 120
+    )
+    let secondaryDisplay = DisplayDescriptor(
+        displayID: 2,
+        frame: CGRect(x: 1728, y: 0, width: 1920, height: 1080),
+        backingScaleFactor: 2.0,
+        maxRefreshRateHz: 60
+    )
+
+    cfg.enabled = true
+    cfg.lensWidth = 820
+    cfg.lensHeight = 520
+    cfg.zoomFactor = 1.60
+    cfg.trackingMode = .deadzonePush
+    cfg.deadzoneRatio = 0.78
+    cfg.pinned = false
+
+    // 2. Anchor-on-open zero-jump guarantee at center AND all 4 screen corners
+    let openPoints: [(String, CGPoint)] = [
+        ("center", CGPoint(x: 864, y: 558)),
+        ("bottom-left", CGPoint(x: 12, y: 12)),
+        ("top-right", CGPoint(x: 1716, y: 1105)),
+        ("top-left", CGPoint(x: 0, y: 1117)),
+        ("bottom-right", CGPoint(x: 1728, y: 0)),
+    ]
+    for (tag, openPt) in openPoints {
+        var ctrl = DeadzoneViewportController()
+        let openLayout = ctrl.step(realCursor: openPt, config: cfg, displays: [display])
+        check(openLayout != nil, "open \(tag) layout computed")
+        if let l = openLayout {
+            let jumpErr = hypot(l.visualCursorScreenPoint.x - openPt.x, l.visualCursorScreenPoint.y - openPt.y)
+            check(jumpErr < 0.01, "open \(tag) zero-jump Phi(R0)==R0 (err=\(jumpErr))")
+            checkEqual(l.isUsingVisualCursor, true, "open \(tag) enables synchronized visual cursor")
+            checkEqual(l.isPushingEdge, false, "open \(tag) not pushing edge")
+            checkEqual(l.pushEdgeMask, [], "open \(tag) empty push mask")
+        }
+    }
+
+    // 3. Safe-zone stability: moving freely inside the central 78% safe zone keeps lensFrame & sourceRect 100% frozen!
+    var ctrl = DeadzoneViewportController()
+    let originPt = CGPoint(x: 864, y: 558)
+    guard let initial = ctrl.step(realCursor: originPt, config: cfg, displays: [display]) else {
+        check(false, "initial deadzone layout failed")
+        return
+    }
+    let safeSource = MagnifierGeometry.safeZoneRect(in: initial.sourceRect, ratio: CGFloat(cfg.deadzoneRatio))
+    let safeWaypoints: [CGPoint] = [
+        CGPoint(x: safeSource.minX + 4, y: safeSource.minY + 4),
+        CGPoint(x: safeSource.maxX - 4, y: safeSource.minY + 4),
+        CGPoint(x: safeSource.maxX - 4, y: safeSource.maxY - 4),
+        CGPoint(x: safeSource.minX + 4, y: safeSource.maxY - 4),
+        CGPoint(x: originPt.x + 120, y: originPt.y + 60),
+        CGPoint(x: originPt.x - 140, y: originPt.y - 75),
+    ]
+    for (idx, wp) in safeWaypoints.enumerated() {
+        guard let stepL = ctrl.step(realCursor: wp, config: cfg, displays: [display]) else {
+            check(false, "safe waypoint #\(idx) layout failed")
+            continue
+        }
+        checkEqual(stepL.lensFrame, initial.lensFrame, "safe waypoint #\(idx) lensFrame strictly frozen (0pt drift)")
+        checkEqual(stepL.sourceRect, initial.sourceRect, "safe waypoint #\(idx) sourceRect strictly frozen (0pt drift)")
+        checkEqual(stepL.contentsRect, initial.contentsRect, "safe waypoint #\(idx) contentsRect strictly frozen")
+        checkEqual(stepL.isPushingEdge, false, "safe waypoint #\(idx) not pushing edge")
+        checkEqual(stepL.isUsingVisualCursor, true, "safe waypoint #\(idx) renders visual cursor")
+
+        // Exact bijective forward/inverse coordinate mapping verification (simulated click & text-drag hit accuracy!)
+        let mappedBack = MagnifierGeometry.inverseScreenPoint(
+            for: stepL.visualCursorScreenPoint,
+            sourceRect: stepL.sourceRect,
+            lensFrame: stepL.lensFrame
+        )
+        let invErr = hypot(mappedBack.x - wp.x, mappedBack.y - wp.y)
+        check(invErr < 1e-4, "safe waypoint #\(idx) Phi^-1(Phi(R)) == R (err=\(invErr))")
+    }
+
+    // Verify magnification visual displacement ratio inside frozen viewport (1.6x)
+    let dragStart = CGPoint(x: originPt.x - 40, y: originPt.y)
+    let dragEnd = CGPoint(x: originPt.x + 60, y: originPt.y)
+    let lStart = ctrl.step(realCursor: dragStart, config: cfg, displays: [display])!
+    let lEnd = ctrl.step(realCursor: dragEnd, config: cfg, displays: [display])!
+    let visualSpan = lEnd.visualCursorScreenPoint.x - lStart.visualCursorScreenPoint.x
+    check(abs(visualSpan - 100.0 * 1.6) < 0.05, "text-selection drag spans 100pt real -> 160pt visual inside frozen lens (got \(visualSpan))")
+    checkEqual(lEnd.sourceRect, initial.sourceRect, "text-selection drag inside safe zone causes zero viewport drift")
+
+    // 4. Edge-push panning: right push, diagonal push, retreat back into safe zone, and screen-border zero-deadspot reach
+    let pushRightTarget = CGPoint(x: safeSource.maxX + 45.0, y: originPt.y)
+    let pushedRight = ctrl.step(realCursor: pushRightTarget, config: cfg, displays: [display])!
+    checkEqual(pushedRight.isPushingEdge, true, "pushing right triggers edge push")
+    checkEqual(pushedRight.pushEdgeMask, [.right], "pushEdgeMask reports .right")
+    check(abs((pushedRight.sourceRect.origin.x - initial.sourceRect.origin.x) - 45.0) < 0.05, "sourceRect panned +45pt right")
+    check(abs((pushedRight.lensFrame.origin.x - initial.lensFrame.origin.x) - 45.0) < 0.05, "lensFrame panned +45pt right in sync")
+
+    // Retreat slightly left back into new safe zone -> viewport immediately freezes again!
+    let retreatPt = CGPoint(x: pushRightTarget.x - 30.0, y: originPt.y)
+    let retreated = ctrl.step(realCursor: retreatPt, config: cfg, displays: [display])!
+    checkEqual(retreated.isPushingEdge, false, "retreating into safe zone immediately stops pushing")
+    checkEqual(retreated.sourceRect, pushedRight.sourceRect, "viewport stays locked at new position after retreat")
+    checkEqual(retreated.lensFrame, pushedRight.lensFrame, "lensFrame stays locked at new position after retreat")
+
+    // Diagonal top-left push
+    let curSafe = MagnifierGeometry.safeZoneRect(in: retreated.sourceRect, ratio: CGFloat(cfg.deadzoneRatio))
+    let diagPt = CGPoint(x: curSafe.minX - 25.0, y: curSafe.maxY + 30.0)
+    let diagL = ctrl.step(realCursor: diagPt, config: cfg, displays: [display])!
+    checkEqual(diagL.pushEdgeMask, [.left, .top], "diagonal push reports [.left, .top]")
+
+    // Extreme screen corners: push all the way to (1728, 0) and (0, 1117) -> never clips out of display & visual cursor hits exact corner!
+    let farBR = ctrl.step(realCursor: CGPoint(x: 1728, y: 0), config: cfg, displays: [display])!
+    check(farBR.sourceRect.maxX <= display.frame.maxX + 0.01 && farBR.sourceRect.minY >= display.frame.minY - 0.01, "far bottom-right source inside display")
+    check(farBR.lensFrame.maxX <= display.frame.maxX + 0.01 && farBR.lensFrame.minY >= display.frame.minY - 0.01, "far bottom-right lens inside display")
+    check(hypot(farBR.visualCursorScreenPoint.x - 1728, farBR.visualCursorScreenPoint.y - 0) < 0.05, "far bottom-right corner reachable with 0 deadspot")
+
+    let farTL = ctrl.step(realCursor: CGPoint(x: 0, y: 1117), config: cfg, displays: [display])!
+    check(farTL.sourceRect.minX >= display.frame.minX - 0.01 && farTL.sourceRect.maxY <= display.frame.maxY + 0.01, "far top-left source inside display")
+    check(hypot(farTL.visualCursorScreenPoint.x - 0, farTL.visualCursorScreenPoint.y - 1117) < 0.05, "far top-left corner reachable with 0 deadspot")
+
+    // 5. Control panel hover restores native hardware cursor (`isUsingVisualCursor == false`)
+    let panelFrame = CGRect(x: 1300, y: 40, width: 392, height: 568)
+    let onPanelL = ctrl.step(realCursor: CGPoint(x: 1480, y: 260), config: cfg, displays: [display], controlPanelFrame: panelFrame)!
+    checkEqual(onPanelL.isParkedForControlPanel, true, "hovering panel parks lens")
+    checkEqual(onPanelL.isUsingVisualCursor, false, "hovering panel restores native hardware cursor")
+
+    // 6. Pinned mode: never pans on edge push, keeps visual cursor inside sourceRect, restores hardware cursor outside
+    var pinCfg = cfg
+    pinCfg.pinned = true
+    pinCfg.pinnedCenterX = 700
+    pinCfg.pinnedCenterY = 550
+    let pinInside = ctrl.step(realCursor: CGPoint(x: 740, y: 580), config: pinCfg, displays: [display])!
+    checkEqual(pinInside.isPinned, true, "pinned layout marked pinned")
+    checkEqual(pinInside.isPushingEdge, false, "pinned never pushes")
+    checkEqual(pinInside.isUsingVisualCursor, true, "pinned uses aligned visual cursor inside sourceRect")
+    let pinOutside = ctrl.step(realCursor: CGPoint(x: 1650, y: 100), config: pinCfg, displays: [display])!
+    checkEqual(pinOutside.isUsingVisualCursor, false, "pinned restores hardware cursor when pointer leaves sourceRect")
+
+    // 7. Multi-monitor crossing re-anchors cleanly on secondary display with zero jump
+    let secondPt = CGPoint(x: 2400, y: 540)
+    let secondL = ctrl.step(realCursor: secondPt, config: cfg, displays: [display, secondaryDisplay])!
+    checkEqual(secondL.display.displayID, 2, "switches to secondary display")
+    check(hypot(secondL.visualCursorScreenPoint.x - secondPt.x, secondL.visualCursorScreenPoint.y - secondPt.y) < 0.05, "secondary display fresh anchor zero-jump")
+
+    // 8. Disabling clears anchor; fallback cursor sprite anchorPoint converts top-left hotspot -> bottom-left CALayer UV
+    var offCfg = cfg
+    offCfg.enabled = false
+    checkEqual(ctrl.step(realCursor: secondPt, config: offCfg, displays: [display, secondaryDisplay]), nil, "disabled returns nil")
+    checkEqual(ctrl.isAnchored, false, "disabled resets anchor cleanly")
+
+    let fallbackSprite = SystemCursorGuard.makeFallbackArrowSprite(backingScale: 2.0)
+    check(abs(fallbackSprite.calayerAnchorPoint.x - (4.0 / 24.0)) < 1e-4, "cursor anchorPoint X matches hotspot")
+    check(abs(fallbackSprite.calayerAnchorPoint.y - (1.0 - 3.0 / 28.0)) < 1e-4, "cursor anchorPoint Y flipped accurately to bottom-left origin")
+
+    // 9. Hot-path performance guard (1,000 deadzone steps << 20 us avg)
+    var perfCtrl = DeadzoneViewportController()
+    let t0 = CACurrentMediaTime()
+    for i in 0..<1000 {
+        let px = 400.0 + CGFloat((i * 11) % 900)
+        let py = 200.0 + CGFloat((i * 7) % 700)
+        _ = perfCtrl.step(realCursor: CGPoint(x: px, y: py), config: cfg, displays: [display])
+    }
+    let avgUs = (CACurrentMediaTime() - t0) * 1_000_000.0 / 1000.0
+    check(avgUs < 50.0, "DeadzoneViewportController.step avg < 50 us (got \(String(format: "%.2f", avgUs)) us)")
+}
+
 @main
 enum CueTestRunner {
     static func main() {
@@ -1001,6 +1190,7 @@ enum CueTestRunner {
         testCoordinatorEscapeCGEventIntegration(rootDir: rootDir)
         testProMotion120HzAndPerformanceInvariants()
         testCueConfigMigrationAndLegacyLockTakeover()
+        testDeadzoneAnchorPushAndInverseMapping()
 
         print("\n=== CueTests Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 { exit(1) }

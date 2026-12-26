@@ -25,6 +25,8 @@ SOURCES=(
     "$ROOT_DIR/src/sidecar/SidecarCoordinator.swift"
     "$ROOT_DIR/src/magnifier/MagnifierConfig.swift"
     "$ROOT_DIR/src/magnifier/MagnifierGeometry.swift"
+    "$ROOT_DIR/src/magnifier/DeadzoneViewportController.swift"
+    "$ROOT_DIR/src/magnifier/SystemCursorGuard.swift"
     "$ROOT_DIR/src/magnifier/AdaptiveRefreshController.swift"
     "$ROOT_DIR/src/magnifier/ScreenCaptureEngine.swift"
     "$ROOT_DIR/src/magnifier/MagnifierHotkeyManager.swift"

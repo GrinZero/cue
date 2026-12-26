@@ -44,6 +44,8 @@ public final class BoundlessLensWindowController {
     private static let ringPinnedStrokeCG = focalAmber.withAlphaComponent(0.65).cgColor
     private static let ringThresholdStrokeCG = focalAmber.withAlphaComponent(0.75).cgColor
     private static let tickAmberStrokeCG = focalAmber.withAlphaComponent(0.85).cgColor
+    private static let safeZoneStrokeCG = opticCyan.withAlphaComponent(0.55).cgColor
+    private static let pushGlowCyanCG = opticCyan.withAlphaComponent(0.52).cgColor
     private static let shadowBlackCG = NSColor.black.cgColor
     private static let clearCG = NSColor.clear.cgColor
     private static let porcelainInkCG = porcelainInk.cgColor
@@ -71,6 +73,7 @@ public final class BoundlessLensWindowController {
     /// Disables all implicit CoreAnimation property animations on hot-path layers.
     private static let noActions: [String: CAAction] = [
         "position": NSNull(),
+        "anchorPoint": NSNull(),
         "bounds": NSNull(),
         "frame": NSNull(),
         "contents": NSNull(),
@@ -95,10 +98,16 @@ public final class BoundlessLensWindowController {
     private let prismEdgeLayer: CALayer
     private let fresnelRingLayer: CALayer
     private let calibrationTickLayer: CAShapeLayer
+    private let safeZoneGuideLayer: CAShapeLayer
+    private let pushGlowLeftLayer: CAGradientLayer
+    private let pushGlowRightLayer: CAGradientLayer
+    private let pushGlowBottomLayer: CAGradientLayer
+    private let pushGlowTopLayer: CAGradientLayer
     private let reticleHaloLayer: CAShapeLayer
     private let reticleLayer: CAShapeLayer
     private let badgeLayer: CALayer
     private let badgeTextLayer: CATextLayer
+    private let visualCursorLayer: CALayer
 
     private var calibrationFadeWorkItem: DispatchWorkItem?
     private var accessibilityObserver: NSObjectProtocol?
@@ -116,6 +125,14 @@ public final class BoundlessLensWindowController {
     private var currentIsPinned: Bool = false
     private var currentCrosshairVisible: Bool = false
     private var currentReticlePos: CGPoint = CGPoint(x: -10_000, y: -10_000)
+    private var currentVisualCursorVisible: Bool = false
+    private var currentVisualCursorPos: CGPoint = CGPoint(x: -10_000, y: -10_000)
+    private var lastVisualCursorImagePtr: UnsafeMutableRawPointer?
+    private var lastVisualCursorHotSpot: CGPoint = CGPoint(x: -1, y: -1)
+    private var lastVisualCursorSize: CGSize = .zero
+    private var currentPushEdgeMask: PushEdgeMask = []
+    private var currentSafeZoneOverlayVisible: Bool = false
+    private var currentSafeZoneRect: CGRect = .zero
     private var lastSurfacePtr: UnsafeMutableRawPointer?
     private var lastBadgeText: String = ""
     private var lastBadgeWidth: CGFloat = 156.0
@@ -252,6 +269,26 @@ public final class BoundlessLensWindowController {
         calTicks.actions = Self.noActions
         clip.addSublayer(calTicks)
 
+        // 6B. Optional safe-zone visual guide (strictly hidden during everyday reading unless explicitly enabled)
+        let safeGuide = CAShapeLayer()
+        safeGuide.fillColor = Self.clearCG
+        safeGuide.strokeColor = Self.safeZoneStrokeCG
+        safeGuide.lineWidth = 1.25
+        safeGuide.lineDashPattern = [6, 5]
+        safeGuide.isHidden = true
+        safeGuide.actions = Self.noActions
+        clip.addSublayer(safeGuide)
+
+        // 6C. Tactile edge-push optical glows (only visible on the side actively being pushed)
+        let pushLeft = Self.makePushGlowLayer(start: CGPoint(x: 0.0, y: 0.5), end: CGPoint(x: 1.0, y: 0.5))
+        let pushRight = Self.makePushGlowLayer(start: CGPoint(x: 1.0, y: 0.5), end: CGPoint(x: 0.0, y: 0.5))
+        let pushBottom = Self.makePushGlowLayer(start: CGPoint(x: 0.5, y: 0.0), end: CGPoint(x: 0.5, y: 1.0))
+        let pushTop = Self.makePushGlowLayer(start: CGPoint(x: 0.5, y: 1.0), end: CGPoint(x: 0.5, y: 0.0))
+        clip.addSublayer(pushLeft)
+        clip.addSublayer(pushRight)
+        clip.addSublayer(pushBottom)
+        clip.addSublayer(pushTop)
+
         // 7. Precision aim reticle with static centered CGPath (moves by GPU .position only!)
         let halo = CAShapeLayer()
         halo.path = Self.centeredReticlePath
@@ -299,6 +336,16 @@ public final class BoundlessLensWindowController {
         badge.addSublayer(textLayer)
         clip.addSublayer(badge)
 
+        // 9. Topmost synchronized visual cursor layer (on rootLayer so cursor tail is never clipped by lens corners)
+        let vCursor = CALayer()
+        vCursor.contentsGravity = .resize
+        vCursor.magnificationFilter = .linear
+        vCursor.minificationFilter = .trilinear
+        vCursor.contentsScale = initialScale
+        vCursor.isHidden = true
+        vCursor.actions = Self.noActions
+        rLayer.addSublayer(vCursor)
+
         p.contentView = root
 
         self.panel = p
@@ -311,10 +358,16 @@ public final class BoundlessLensWindowController {
         self.prismEdgeLayer = prism
         self.fresnelRingLayer = fresnelRing
         self.calibrationTickLayer = calTicks
+        self.safeZoneGuideLayer = safeGuide
+        self.pushGlowLeftLayer = pushLeft
+        self.pushGlowRightLayer = pushRight
+        self.pushGlowBottomLayer = pushBottom
+        self.pushGlowTopLayer = pushTop
         self.reticleHaloLayer = halo
         self.reticleLayer = reticle
         self.badgeLayer = badge
         self.badgeTextLayer = textLayer
+        self.visualCursorLayer = vCursor
         self.activeBackingScale = initialScale
         if let screen = initialScreen,
            let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
@@ -355,8 +408,14 @@ public final class BoundlessLensWindowController {
     }
 
     /// Unified single-transaction GPU update: commits surface texture + lens position/size + contentsRect
-    /// atomically without ever calling `CATransaction.flush()` or resizing `NSWindow` during motion/zoom.
-    public func applySurfaceAndLayout(_ surface: IOSurface?, layout: MagnifierFrameLayout, config: MagnifierConfig) {
+    /// + synchronized visual cursor + tactile push-edge feedback atomically without ever calling `CATransaction.flush()`
+    /// or resizing `NSWindow` during motion/zoom.
+    public func applySurfaceAndLayout(
+        _ surface: IOSurface?,
+        layout: MagnifierFrameLayout,
+        config: MagnifierConfig,
+        visualCursorSprite: VisualCursorSprite? = nil
+    ) {
         let df = layout.display.frame
         let targetFrame = layout.lensFrame
         let targetSize = targetFrame.size
@@ -405,8 +464,10 @@ public final class BoundlessLensWindowController {
             activeBackingScale = layout.display.backingScaleFactor
             badgeTextLayer.contentsScale = activeBackingScale
             calibrationTickLayer.contentsScale = activeBackingScale
+            safeZoneGuideLayer.contentsScale = activeBackingScale
             reticleHaloLayer.contentsScale = activeBackingScale
             reticleLayer.contentsScale = activeBackingScale
+            visualCursorLayer.contentsScale = activeBackingScale
         }
 
         // 2. Bind newest IOSurface if changed
@@ -468,6 +529,75 @@ public final class BoundlessLensWindowController {
             reticleLayer.isHidden = true
         }
 
+        // 6B. Synchronized visual cursor (decoupled deadzone-push / pinned interaction — 0.00pt alignment with Phi(R)!)
+        if layout.isUsingVisualCursor, let sprite = visualCursorSprite {
+            let localCursorPos = CGPoint(
+                x: layout.visualCursorScreenPoint.x - df.minX,
+                y: layout.visualCursorScreenPoint.y - df.minY
+            )
+            let imgPtr = Unmanaged.passUnretained(sprite.cgImage).toOpaque()
+            if imgPtr != lastVisualCursorImagePtr
+                || abs(lastVisualCursorHotSpot.x - sprite.hotSpotTopLeft.x) > 0.01
+                || abs(lastVisualCursorHotSpot.y - sprite.hotSpotTopLeft.y) > 0.01
+                || abs(lastVisualCursorSize.width - sprite.sizePoints.width) > 0.01
+                || abs(lastVisualCursorSize.height - sprite.sizePoints.height) > 0.01 {
+                lastVisualCursorImagePtr = imgPtr
+                lastVisualCursorHotSpot = sprite.hotSpotTopLeft
+                lastVisualCursorSize = sprite.sizePoints
+                visualCursorLayer.bounds = CGRect(origin: .zero, size: sprite.sizePoints)
+                visualCursorLayer.anchorPoint = sprite.calayerAnchorPoint
+                visualCursorLayer.contents = sprite.cgImage
+            }
+            if !currentVisualCursorVisible {
+                currentVisualCursorVisible = true
+                visualCursorLayer.isHidden = false
+            }
+            if abs(currentVisualCursorPos.x - localCursorPos.x) > 0.05
+                || abs(currentVisualCursorPos.y - localCursorPos.y) > 0.05 {
+                currentVisualCursorPos = localCursorPos
+                visualCursorLayer.position = localCursorPos
+            }
+        } else if currentVisualCursorVisible {
+            currentVisualCursorVisible = false
+            visualCursorLayer.isHidden = true
+        }
+
+        // 6C. Tactile push-edge optical glow (diff-only: 0 GPU writes while stationary inside safe zone)
+        if currentPushEdgeMask != layout.pushEdgeMask {
+            currentPushEdgeMask = layout.pushEdgeMask
+            pushGlowLeftLayer.isHidden = !layout.pushEdgeMask.contains(.left)
+            pushGlowRightLayer.isHidden = !layout.pushEdgeMask.contains(.right)
+            pushGlowBottomLayer.isHidden = !layout.pushEdgeMask.contains(.bottom)
+            pushGlowTopLayer.isHidden = !layout.pushEdgeMask.contains(.top)
+        }
+
+        // 6D. Optional safe-zone visualization overlay (for visual QA / user debugging; hidden by default)
+        let shouldShowSafeGuide = config.showSafeZoneOverlay && layout.trackingMode == .deadzonePush && !layout.isParkedForControlPanel
+        if shouldShowSafeGuide {
+            let r = layout.safeZoneInLens
+            let rectChanged = abs(currentSafeZoneRect.origin.x - r.origin.x) > 0.25
+                || abs(currentSafeZoneRect.origin.y - r.origin.y) > 0.25
+                || abs(currentSafeZoneRect.width - r.width) > 0.25
+                || abs(currentSafeZoneRect.height - r.height) > 0.25
+            if !currentSafeZoneOverlayVisible || rectChanged {
+                currentSafeZoneOverlayVisible = true
+                currentSafeZoneRect = r
+                safeZoneGuideLayer.bounds = CGRect(origin: .zero, size: targetSize)
+                safeZoneGuideLayer.position = CGPoint(x: targetSize.width * 0.5, y: targetSize.height * 0.5)
+                let guideCorner = (config.shape == .circle) ? min(r.width, r.height) * 0.5 : 16.0
+                safeZoneGuideLayer.path = CGPath(
+                    roundedRect: r,
+                    cornerWidth: guideCorner,
+                    cornerHeight: guideCorner,
+                    transform: nil
+                )
+                safeZoneGuideLayer.isHidden = false
+            }
+        } else if currentSafeZoneOverlayVisible {
+            currentSafeZoneOverlayVisible = false
+            safeZoneGuideLayer.isHidden = true
+        }
+
         // 7. Border accent & persistent pinned/parked badge (deduplicated so pinned mode is O(1)!)
         if currentIsPinned != layout.isPinned {
             currentIsPinned = layout.isPinned
@@ -498,6 +628,17 @@ public final class BoundlessLensWindowController {
         if isShown || panel.isVisible {
             panel.orderOut(nil)
             isShown = false
+        }
+        if currentVisualCursorVisible {
+            currentVisualCursorVisible = false
+            visualCursorLayer.isHidden = true
+        }
+        if !currentPushEdgeMask.isEmpty {
+            currentPushEdgeMask = []
+            pushGlowLeftLayer.isHidden = true
+            pushGlowRightLayer.isHidden = true
+            pushGlowBottomLayer.isHidden = true
+            pushGlowTopLayer.isHidden = true
         }
         // Release IOSurface retention immediately so GPU memory drops to zero when closed
         if lastSurfacePtr != nil {
@@ -550,6 +691,12 @@ public final class BoundlessLensWindowController {
         calibrationTickLayer.bounds = bounds
         calibrationTickLayer.position = mid
         calibrationTickLayer.path = Self.makeCalibrationTicks(in: bounds, shape: shape)
+
+        let glowDepth: CGFloat = 18.0
+        pushGlowLeftLayer.frame = CGRect(x: 0, y: 0, width: glowDepth, height: size.height)
+        pushGlowRightLayer.frame = CGRect(x: max(0, size.width - glowDepth), y: 0, width: glowDepth, height: size.height)
+        pushGlowBottomLayer.frame = CGRect(x: 0, y: 0, width: size.width, height: glowDepth)
+        pushGlowTopLayer.frame = CGRect(x: 0, y: max(0, size.height - glowDepth), width: size.width, height: glowDepth)
     }
 
     private func showCalibrationOverlayLocked(config: MagnifierConfig, autoFade: Bool) {
@@ -567,6 +714,10 @@ public final class BoundlessLensWindowController {
             text = "\(config.formattedSize) · 再回滚收起"
             badgeBorder = Self.badgeThresholdBorderCG
             ringStroke = Self.ringThresholdStrokeCG
+        } else if config.trackingMode == .deadzonePush && config.placement == .centered {
+            text = "定锚 · \(config.formattedSize) · \(config.formattedZoom)"
+            badgeBorder = Self.badgeCyanBorderCG
+            ringStroke = Self.ringCyanStrokeCG
         } else {
             text = "\(config.formattedSize) · \(config.formattedZoom)"
             badgeBorder = Self.badgeCyanBorderCG
@@ -682,6 +833,17 @@ public final class BoundlessLensWindowController {
             originY = max(12.0, size.height - bh - 14.0)
         }
         badgeLayer.position = CGPoint(x: originX + bw * 0.5, y: originY + bh * 0.5)
+    }
+
+    private static func makePushGlowLayer(start: CGPoint, end: CGPoint) -> CAGradientLayer {
+        let g = CAGradientLayer()
+        g.colors = [Self.pushGlowCyanCG, Self.clearCG]
+        g.locations = [0.0, 1.0]
+        g.startPoint = start
+        g.endPoint = end
+        g.isHidden = true
+        g.actions = Self.noActions
+        return g
     }
 
     private static func makeCalibrationTicks(in bounds: CGRect, shape: LensShape) -> CGPath {

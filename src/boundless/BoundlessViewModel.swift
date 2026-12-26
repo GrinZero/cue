@@ -622,8 +622,21 @@ final class BoundlessViewModel: ObservableObject {
         let snap = magnifierEngine.togglePinnedSync()
         magnifier = snap
         triggerPulse(
-            snap.config.pinned ? "◎ 已钉在原地 · \(snap.config.formattedSize)" : "◎ 已恢复跟随鼠标",
+            snap.config.pinned ? "◎ 已钉在原地 · \(snap.config.formattedSize)" : "◎ 已恢复\(snap.config.trackingMode.displayName)",
             amber: snap.config.pinned
+        )
+    }
+
+    public func toggleMagnifierTrackingMode() {
+        let nextMode: LensTrackingMode = (magnifier.config.trackingMode == .deadzonePush) ? .continuousFollow : .deadzonePush
+        let snap = magnifierEngine.applyPatchSync(
+            MagnifierConfigPatch(trackingMode: nextMode, pinned: false),
+            flashLens: true
+        )
+        magnifier = snap
+        triggerPulse(
+            nextMode == .deadzonePush ? "◎ 已切换定锚推墙 · 安全区静止操作" : "◎ 已切换实时跟随",
+            amber: false
         )
     }
 
@@ -721,7 +734,9 @@ final class BoundlessViewModel: ObservableObject {
         }
         let modeText = sidecarConfig.executionMode == .live ? "实时就绪" : "仅预览"
         if magnifier.config.enabled {
-            let stateText = magnifier.config.pinned ? "已钉住" : "跟随中"
+            let stateText = magnifier.config.pinned
+                ? "已钉住"
+                : magnifier.config.trackingMode.displayName
             return "\(modeText) · \(stateText) · \(magnifier.config.formattedZoom)"
         }
         return "\(modeText) · 本地音素引擎"

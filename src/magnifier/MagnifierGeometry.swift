@@ -25,6 +25,20 @@ public struct DisplayDescriptor: Equatable, Sendable {
     }
 }
 
+/// Bitmask indicating which safe-zone boundary edge(s) the cursor is currently pushing against.
+public struct PushEdgeMask: OptionSet, Equatable, Sendable {
+    public let rawValue: UInt8
+
+    public init(rawValue: UInt8) {
+        self.rawValue = rawValue
+    }
+
+    public static let left   = PushEdgeMask(rawValue: 1 << 0)
+    public static let right  = PushEdgeMask(rawValue: 1 << 1)
+    public static let bottom = PushEdgeMask(rawValue: 1 << 2)
+    public static let top    = PushEdgeMask(rawValue: 1 << 3)
+}
+
 /// Complete deterministic layout output for a single frame of the optical magnifier.
 public struct MagnifierFrameLayout: Equatable, Sendable {
     /// Display that owns the cursor and supplies the live capture surface.
@@ -37,6 +51,21 @@ public struct MagnifierFrameLayout: Equatable, Sendable {
     public let lensFrame: CGRect
     /// Normalized `[0, 1]` position of the cursor's aim point inside the lens view (AppKit bottom-left origin).
     public let cursorNormalizedInLens: CGPoint
+    /// Exact AppKit screen position where the visual cursor should render (`Phi(realCursor)`).
+    public let visualCursorScreenPoint: CGPoint
+    /// Underlying physical cursor coordinate (`realCursor`) that receives native hover/click/drag/scroll events.
+    public let realCursorScreenPoint: CGPoint
+    /// Safe-zone rectangle inside lens-local coordinates (`[0..lensFrame.width] x [0..lensFrame.height]`).
+    public let safeZoneInLens: CGRect
+    /// True when the viewport is decoupled from the physical cursor and the lens renders the synchronized
+    /// visual cursor at `visualCursorScreenPoint` while the hardware cursor is hidden.
+    public let isUsingVisualCursor: Bool
+    /// True when the pointer is currently pushing against the safe-zone boundary to pan the viewport.
+    public let isPushingEdge: Bool
+    /// Which edge(s) of the safe zone are currently being pushed.
+    public let pushEdgeMask: PushEdgeMask
+    /// Active viewport tracking mode for this frame.
+    public let trackingMode: LensTrackingMode
     /// True when the lens center does not sit directly on top of the physical cursor
     /// (e.g., clamped at a screen edge, smartOffset mode, or parked next to the control panel).
     public let isLensOffsetFromCursor: Bool
@@ -53,6 +82,13 @@ public struct MagnifierFrameLayout: Equatable, Sendable {
         contentsRect: CGRect,
         lensFrame: CGRect,
         cursorNormalizedInLens: CGPoint,
+        visualCursorScreenPoint: CGPoint? = nil,
+        realCursorScreenPoint: CGPoint? = nil,
+        safeZoneInLens: CGRect = .zero,
+        isUsingVisualCursor: Bool = false,
+        isPushingEdge: Bool = false,
+        pushEdgeMask: PushEdgeMask = [],
+        trackingMode: LensTrackingMode = .continuousFollow,
         isLensOffsetFromCursor: Bool,
         isParkedForControlPanel: Bool,
         isPinned: Bool = false,
@@ -63,6 +99,19 @@ public struct MagnifierFrameLayout: Equatable, Sendable {
         self.contentsRect = contentsRect
         self.lensFrame = lensFrame
         self.cursorNormalizedInLens = cursorNormalizedInLens
+        self.visualCursorScreenPoint = visualCursorScreenPoint ?? CGPoint(
+            x: lensFrame.minX + cursorNormalizedInLens.x * lensFrame.width,
+            y: lensFrame.minY + cursorNormalizedInLens.y * lensFrame.height
+        )
+        self.realCursorScreenPoint = realCursorScreenPoint ?? CGPoint(
+            x: sourceRect.minX + cursorNormalizedInLens.x * sourceRect.width,
+            y: sourceRect.minY + cursorNormalizedInLens.y * sourceRect.height
+        )
+        self.safeZoneInLens = safeZoneInLens
+        self.isUsingVisualCursor = isUsingVisualCursor
+        self.isPushingEdge = isPushingEdge
+        self.pushEdgeMask = pushEdgeMask
+        self.trackingMode = trackingMode
         self.isLensOffsetFromCursor = isLensOffsetFromCursor
         self.isParkedForControlPanel = isParkedForControlPanel
         self.isPinned = isPinned
@@ -120,7 +169,8 @@ public enum MagnifierGeometry {
     }
 
     /// Projects an underlying display coordinate `screenPoint` into the screen coordinate where it appears
-    /// inside `lensFrame` when displaying `sourceRect`. Zero parallax means `projectedScreenPoint(for: C) == C`.
+    /// inside `lensFrame` when displaying `sourceRect` (`Phi: Real -> Visual`).
+    /// Zero parallax means `projectedScreenPoint(for: C) == C`.
     public static func projectedScreenPoint(
         for screenPoint: CGPoint,
         sourceRect: CGRect,
@@ -131,6 +181,124 @@ public enum MagnifierGeometry {
         return CGPoint(
             x: lensFrame.minX + u * lensFrame.width,
             y: lensFrame.minY + v * lensFrame.height
+        )
+    }
+
+    /// Exact inverse mapping (`Phi^-1: Visual -> Real`): maps a visual screen coordinate inside `lensFrame`
+    /// back to the exact underlying display pixel coordinate inside `sourceRect` so clicks, hovers, and
+    /// text selection hit the true pixel under the magnified image with 0.00pt error.
+    public static func inverseScreenPoint(
+        for visualPoint: CGPoint,
+        sourceRect: CGRect,
+        lensFrame: CGRect
+    ) -> CGPoint {
+        let u = (visualPoint.x - lensFrame.minX) / max(1.0, lensFrame.width)
+        let v = (visualPoint.y - lensFrame.minY) / max(1.0, lensFrame.height)
+        return CGPoint(
+            x: sourceRect.minX + u * sourceRect.width,
+            y: sourceRect.minY + v * sourceRect.height
+        )
+    }
+
+    /// Computes the centered inner safe-zone rectangle of `rect` scaled by `ratio` (clamped to `[0.55, 0.90]`).
+    /// Because `Phi` is axis-aligned affine, `realCursor in safeZone(sourceRect)` iff `visualCursor in safeZone(lensFrame)`.
+    public static func safeZoneRect(in rect: CGRect, ratio: CGFloat) -> CGRect {
+        let r = min(CGFloat(MagnifierConfig.maxDeadzoneRatio), max(CGFloat(MagnifierConfig.minDeadzoneRatio), ratio))
+        let insetX = rect.width * (1.0 - r) * 0.5
+        let insetY = rect.height * (1.0 - r) * 0.5
+        return rect.insetBy(dx: insetX, dy: insetY)
+    }
+
+    /// Computes the flush-clamped `lensFrame` aligned to the center of `sourceRect` inside `displayFrame`.
+    /// Mathematically C0-continuous with `zeroParallaxSourceRect` at every point on screen including all 4 edges & corners.
+    public static func lensFrame(
+        forSourceRect sourceRect: CGRect,
+        lensSize: CGSize,
+        inside displayFrame: CGRect
+    ) -> CGRect {
+        let idealOrigin = CGPoint(
+            x: sourceRect.midX - lensSize.width * 0.5,
+            y: sourceRect.midY - lensSize.height * 0.5
+        )
+        let origin = clampOrigin(idealOrigin, size: lensSize, inside: displayFrame, inset: 0.0)
+        return CGRect(origin: origin, size: lensSize)
+    }
+
+    /// Builds a complete `MagnifierFrameLayout` from explicit `(sourceRect, lensFrame, realCursor)` without duplicating UV math.
+    public static func makeLayout(
+        display: DisplayDescriptor,
+        sourceRect: CGRect,
+        lensFrame: CGRect,
+        realCursor: CGPoint,
+        config: MagnifierConfig,
+        isParkedForControlPanel: Bool,
+        isPinned: Bool,
+        isUsingVisualCursor: Bool,
+        isPushingEdge: Bool,
+        pushEdgeMask: PushEdgeMask
+    ) -> MagnifierFrameLayout {
+        let df = display.frame
+        let clampedCursor = CGPoint(
+            x: min(df.maxX, max(df.minX, realCursor.x)),
+            y: min(df.maxY, max(df.minY, realCursor.y))
+        )
+
+        let normX = clampUnit((sourceRect.minX - df.minX) / max(1.0, df.width))
+        let normY = clampUnit((sourceRect.minY - df.minY) / max(1.0, df.height))
+        let normW = clampUnit(sourceRect.width / max(1.0, df.width))
+        let normH = clampUnit(sourceRect.height / max(1.0, df.height))
+        let contentsRect = CGRect(
+            x: min(normX, max(0.0, 1.0 - normW)),
+            y: min(normY, max(0.0, 1.0 - normH)),
+            width: normW,
+            height: normH
+        )
+
+        let aimX = clampUnit((clampedCursor.x - sourceRect.minX) / max(1.0, sourceRect.width))
+        let aimY = clampUnit((clampedCursor.y - sourceRect.minY) / max(1.0, sourceRect.height))
+        let cursorNorm = CGPoint(x: aimX, y: aimY)
+
+        let visualPt = projectedScreenPoint(for: clampedCursor, sourceRect: sourceRect, lensFrame: lensFrame)
+        let localLensBounds = CGRect(origin: .zero, size: lensFrame.size)
+        let safeLocal = safeZoneRect(in: localLensBounds, ratio: CGFloat(config.deadzoneRatio))
+
+        let dx = abs(lensFrame.midX - clampedCursor.x)
+        let dy = abs(lensFrame.midY - clampedCursor.y)
+        let isOffset = isPinned || isParkedForControlPanel || isUsingVisualCursor || config.placement == .smartOffset || dx > 2.5 || dy > 2.5
+
+        let parallaxError = hypot(visualPt.x - clampedCursor.x, visualPt.y - clampedCursor.y)
+        let showCrosshair: Bool
+        if isPinned || isUsingVisualCursor {
+            // When rendering the exact synchronized visual cursor at Phi(R), never draw a redundant crosshair unless user forced `.always`!
+            showCrosshair = (!isPinned && !isParkedForControlPanel && config.crosshair == .always)
+        } else {
+            switch config.crosshair {
+            case .off:
+                showCrosshair = false
+            case .always:
+                showCrosshair = !isParkedForControlPanel
+            case .auto:
+                showCrosshair = !isParkedForControlPanel && (config.placement == .smartOffset || parallaxError > 1.5)
+            }
+        }
+
+        return MagnifierFrameLayout(
+            display: display,
+            sourceRect: sourceRect,
+            contentsRect: contentsRect,
+            lensFrame: lensFrame,
+            cursorNormalizedInLens: cursorNorm,
+            visualCursorScreenPoint: visualPt,
+            realCursorScreenPoint: clampedCursor,
+            safeZoneInLens: safeLocal,
+            isUsingVisualCursor: isUsingVisualCursor,
+            isPushingEdge: isPushingEdge,
+            pushEdgeMask: pushEdgeMask,
+            trackingMode: config.trackingMode,
+            isLensOffsetFromCursor: isOffset,
+            isParkedForControlPanel: isParkedForControlPanel,
+            isPinned: isPinned,
+            shouldShowCrosshair: showCrosshair
         )
     }
 
@@ -306,12 +474,20 @@ public enum MagnifierGeometry {
             }
         }
 
+        let localSafe = safeZoneRect(in: CGRect(origin: .zero, size: lensFrame.size), ratio: CGFloat(config.deadzoneRatio))
         return MagnifierFrameLayout(
             display: display,
             sourceRect: sourceRect,
             contentsRect: contentsRect,
             lensFrame: lensFrame,
             cursorNormalizedInLens: cursorNorm,
+            visualCursorScreenPoint: projectedCursor,
+            realCursorScreenPoint: clampedCursor,
+            safeZoneInLens: localSafe,
+            isUsingVisualCursor: false,
+            isPushingEdge: false,
+            pushEdgeMask: [],
+            trackingMode: config.trackingMode,
             isLensOffsetFromCursor: isOffset,
             isParkedForControlPanel: hoveringPanel,
             isPinned: isPinned,
@@ -319,7 +495,7 @@ public enum MagnifierGeometry {
         )
     }
 
-    private static func clampOrigin(_ origin: CGPoint, size: CGSize, inside bounds: CGRect, inset: CGFloat) -> CGPoint {
+    public static func clampOrigin(_ origin: CGPoint, size: CGSize, inside bounds: CGRect, inset: CGFloat) -> CGPoint {
         let minX = bounds.minX + inset
         let maxX = max(minX, bounds.maxX - inset - size.width)
         let minY = bounds.minY + inset

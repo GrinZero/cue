@@ -938,18 +938,30 @@ struct OpticsDeckView: View {
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(BoundlessTheme.surfaceQuiet))
 
-                // 5. Pin-in-Place, Shape & Crisp Pixels
+                // 5. Tracking Mode (Deadzone Push vs Follow), Pin-in-Place, Shape & Crisp Pixels
                 HStack(spacing: 6) {
+                    let isDeadzone = (viewModel.magnifier.config.trackingMode == .deadzonePush)
+                    opticalToggleCard(
+                        icon: isDeadzone ? "viewfinder.rectangular" : "scope",
+                        title: viewModel.magnifier.config.trackingMode.displayName,
+                        subtitle: isDeadzone ? "安全区静止·推边平移" : "画面实时随指针动",
+                        active: isDeadzone && !viewModel.magnifier.config.pinned
+                    ) {
+                        viewModel.toggleMagnifierTrackingMode()
+                    }
+
                     opticalToggleCard(
                         icon: viewModel.magnifier.config.pinned ? "pin.fill" : "pin",
-                        title: viewModel.magnifier.config.pinned ? "已钉原地" : "跟随鼠标",
-                        subtitle: viewModel.magnifier.config.pinned ? "点击恢复跟随" : "钉住阅读区",
+                        title: viewModel.magnifier.config.pinned ? "已钉原地" : "钉住视野",
+                        subtitle: viewModel.magnifier.config.pinned ? "点击解除钉住" : "完全锁死不推墙",
                         active: viewModel.magnifier.config.pinned,
                         accent: BoundlessTheme.focalAmber
                     ) {
                         viewModel.toggleMagnifierPinned()
                     }
+                }
 
+                HStack(spacing: 6) {
                     opticalToggleCard(
                         icon: viewModel.magnifier.config.shape == .circle ? "circle" : "rectangle.roundedtop",
                         title: viewModel.magnifier.config.shape.displayName,
@@ -972,8 +984,12 @@ struct OpticsDeckView: View {
 
                 Label(
                     viewModel.magnifier.config.enabled
-                        ? (viewModel.magnifier.config.pinned ? "已钉原地 · ESC / Fn+右键秒关 · \(viewModel.magnifier.targetFPS)Hz" : "ESC / Fn+右键秒关 · Fn+滚轮调大小/收起 · \(viewModel.magnifier.targetFPS)Hz")
-                        : "按住 Fn / 上侧键 + 滚轮上推即开，ESC / Fn+右键秒关",
+                        ? (viewModel.magnifier.config.pinned
+                            ? "已钉原地 · 视野内精准点击 · ESC / Fn+右键秒关 · \(viewModel.magnifier.targetFPS)Hz"
+                            : (viewModel.magnifier.config.trackingMode == .deadzonePush
+                                ? "安全区静止点击/选字 · 顶边推墙平移 · ESC 秒关 · \(viewModel.magnifier.targetFPS)Hz"
+                                : "ESC / Fn+右键秒关 · Fn+滚轮调大小/收起 · \(viewModel.magnifier.targetFPS)Hz"))
+                        : "按住 Fn / 上侧键 + 滚轮上推即开（默认定锚推墙），ESC 秒关",
                     systemImage: viewModel.magnifier.config.enabled ? "checkmark.shield" : "computermouse"
                 )
                 .font(.system(size: 10, weight: .medium))

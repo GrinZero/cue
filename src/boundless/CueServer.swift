@@ -16,6 +16,31 @@ public struct CueUIControlRequest: Codable, Sendable {
     public var previewLensAtY: Double?
 }
 
+struct MagnifierLayoutDebugResponse: Codable, Sendable {
+    let active: Bool
+    let trackingMode: String
+    let isPinned: Bool
+    let isUsingVisualCursor: Bool
+    let isPushingEdge: Bool
+    let pushEdgeMask: UInt8
+    let lensX: Double
+    let lensY: Double
+    let lensW: Double
+    let lensH: Double
+    let sourceX: Double
+    let sourceY: Double
+    let sourceW: Double
+    let sourceH: Double
+    let realCursorX: Double
+    let realCursorY: Double
+    let visualCursorX: Double
+    let visualCursorY: Double
+    let safeZoneLocalX: Double
+    let safeZoneLocalY: Double
+    let safeZoneLocalW: Double
+    let safeZoneLocalH: Double
+}
+
 struct CueStatusResponse: Codable, Sendable {
     let app: String
     let pid: Int32
@@ -186,6 +211,36 @@ final class CueServer: @unchecked Sendable {
         case ("POST", "/api/magnifier/toggle"):
             let snap = magnifierEngine.toggleEnabledSync()
             return (200, (try? encoder.encode(snap)) ?? Data("{}".utf8))
+
+        case ("GET", "/api/magnifier/layout"):
+            guard let l = magnifierEngine.currentLayoutSnapshot() else {
+                return (200, Data("{\"active\":false}".utf8))
+            }
+            let resp = MagnifierLayoutDebugResponse(
+                active: true,
+                trackingMode: l.trackingMode.rawValue,
+                isPinned: l.isPinned,
+                isUsingVisualCursor: l.isUsingVisualCursor,
+                isPushingEdge: l.isPushingEdge,
+                pushEdgeMask: l.pushEdgeMask.rawValue,
+                lensX: Double(l.lensFrame.origin.x),
+                lensY: Double(l.lensFrame.origin.y),
+                lensW: Double(l.lensFrame.width),
+                lensH: Double(l.lensFrame.height),
+                sourceX: Double(l.sourceRect.origin.x),
+                sourceY: Double(l.sourceRect.origin.y),
+                sourceW: Double(l.sourceRect.width),
+                sourceH: Double(l.sourceRect.height),
+                realCursorX: Double(l.realCursorScreenPoint.x),
+                realCursorY: Double(l.realCursorScreenPoint.y),
+                visualCursorX: Double(l.visualCursorScreenPoint.x),
+                visualCursorY: Double(l.visualCursorScreenPoint.y),
+                safeZoneLocalX: Double(l.safeZoneInLens.origin.x),
+                safeZoneLocalY: Double(l.safeZoneInLens.origin.y),
+                safeZoneLocalW: Double(l.safeZoneInLens.width),
+                safeZoneLocalH: Double(l.safeZoneInLens.height)
+            )
+            return (200, (try? encoder.encode(resp)) ?? Data("{}".utf8))
 
         case ("POST", "/api/ui"):
             guard let req = try? decoder.decode(CueUIControlRequest.self, from: body) else {
