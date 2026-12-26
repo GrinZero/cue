@@ -98,16 +98,47 @@ if [ "$FOREGROUND" -eq 1 ]; then
     exec "$APP_BIN"
 fi
 
-echo "[start-cue] Launching single-process NSH Cue via macOS LaunchServices (detached from caller session; zero TCP ports; live m575-voice-helper untouched)..."
-OPEN_ARGS=(-g --env "CUE_LOG=$LOG_FILE" --stderr "$LOG_FILE")
-if [ -n "${CUE_LOCK_PATH:-}" ]; then
-    OPEN_ARGS+=(--env "CUE_LOCK_PATH=$CUE_LOCK_PATH")
-fi
-if [ -n "${CUE_CONFIG_DIR:-}" ]; then
-    OPEN_ARGS+=(--env "CUE_CONFIG_DIR=$CUE_CONFIG_DIR")
-fi
+echo "[start-cue] Launching single-process NSH Cue in detached session (setsid + double-fork; zero TCP ports; live m575-voice-helper untouched)..."
+python3 - "$APP_BIN" "$LOG_FILE" <<'PY'
+import os, sys
 
-open "${OPEN_ARGS[@]}" "$APP_DIR"
+app_bin, log_file = sys.argv[1], sys.argv[2]
+
+# Double-fork + setsid() completely detaches Cue.app from the caller's process group,
+# session, and inherited pipes (PPID=1, PGID=PID), preventing parent terminal/worker
+# teardown from signalling Cue while preserving macOS TCC attribution for ad-hoc builds.
+pid = os.fork()
+if pid > 0:
+    os._exit(0)
+
+os.setsid()
+
+pid2 = os.fork()
+if pid2 > 0:
+    os._exit(0)
+
+devnull_fd = os.open(os.devnull, os.O_RDONLY)
+log_fd = os.open(log_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+os.dup2(devnull_fd, 0)
+os.dup2(log_fd, 1)
+os.dup2(log_fd, 2)
+if devnull_fd > 2:
+    os.close(devnull_fd)
+if log_fd > 2:
+    os.close(log_fd)
+
+# Close any other inherited file descriptors from parent shells/workers
+max_fd = 256
+for fd in range(3, max_fd):
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+env = os.environ.copy()
+env["CUE_LOG"] = log_file
+os.execve(app_bin, [app_bin], env)
+PY
 
 NEW_PID=""
 for _ in $(seq 1 40); do
@@ -124,7 +155,7 @@ done
 if [ -n "$NEW_PID" ] && kill -0 "$NEW_PID" 2>/dev/null; then
     NEW_PPID="$(ps -p "$NEW_PID" -o ppid= 2>/dev/null | tr -d ' ' || true)"
     NEW_PGID="$(ps -p "$NEW_PID" -o pgid= 2>/dev/null | tr -d ' ' || true)"
-    echo "[start-cue] Cue running (PID $NEW_PID, ppid=${NEW_PPID:-?}, pgid=${NEW_PGID:-?}, detached via LaunchServices, log: $LOG_FILE)"
+    echo "[start-cue] Cue running (PID $NEW_PID, ppid=${NEW_PPID:-?}, pgid=${NEW_PGID:-?}, detached via setsid, log: $LOG_FILE)"
 else
     echo "[start-cue] WARN: Cue did not acquire $LOCK_PATH within 4s; check $LOG_FILE" >&2
     exit 1

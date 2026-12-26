@@ -1464,11 +1464,11 @@ private func testDetachedLaunchAndDiagnosticLogger(rootDir: String) {
     let written = (try? String(contentsOfFile: tmpLog, encoding: .utf8)) ?? ""
     check(written.contains("[INFO] CueRuntime received SIGTERM (pid=99999)"), "logSync flushes exit diagnostics immediately")
 
-    // 3. scripts/start-cue.sh detaches Cue.app via native macOS LaunchServices (open -g), NEVER bare nohup ... &,
-    //    and preserves strict m575-voice-helper / VoiceMouse protection!
+    // 3. scripts/start-cue.sh detaches Cue.app via POSIX setsid() + double-fork (PPID=1, PGID=PID),
+    //    NEVER bare nohup ... &, and preserves strict m575-voice-helper / VoiceMouse protection!
     let startScriptPath = rootDir + "/scripts/start-cue.sh"
     let scriptBody = (try? String(contentsOfFile: startScriptPath, encoding: .utf8)) ?? ""
-    check(scriptBody.contains("open \"${OPEN_ARGS[@]}\" \"$APP_DIR\""), "start-cue.sh launches via detached LaunchServices open -g")
+    check(scriptBody.contains("os.setsid()"), "start-cue.sh detaches Cue into its own session via setsid()")
     check(!scriptBody.contains("nohup \"$APP_BIN\""), "start-cue.sh no longer uses session-bound nohup background launch")
     check(scriptBody.contains("m575-voice-helper") && scriptBody.contains("VoiceMouse"), "start-cue.sh preserves protected base daemon guard")
 }
