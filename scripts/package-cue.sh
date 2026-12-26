@@ -84,10 +84,11 @@ if [ "$REBUILD" -eq 1 ] || [ ! -d "$APP_DIR" ] \
     fi
 fi
 
-# Verify single-process NSH .app bundle structure, Info.plist, NSH bytecode bundle, and code signature
+# Verify single-process NSH .app bundle structure, Info.plist, NSH bytecode bundle, LICENSE, and code signature
 BIN_PATH="$APP_DIR/Contents/MacOS/Cue"
 PLIST_PATH="$APP_DIR/Contents/Info.plist"
 NSH_BUNDLE_PATH="$APP_DIR/Contents/Resources/nsh/bundle.nshc"
+LICENSE_PATH="$APP_DIR/Contents/Resources/LICENSE"
 
 if [ ! -x "$BIN_PATH" ]; then
     echo "[package] ERROR: Missing executable at $BIN_PATH" >&2
@@ -103,6 +104,10 @@ if [ ! -s "$NSH_BUNDLE_PATH" ]; then
 fi
 if [ ! -s "$APP_DIR/Contents/Resources/AppIcon.icns" ]; then
     echo "[package] ERROR: Missing AppIcon.icns at $APP_DIR/Contents/Resources/AppIcon.icns" >&2
+    exit 1
+fi
+if [ ! -s "$LICENSE_PATH" ]; then
+    echo "[package] ERROR: Missing LICENSE at $LICENSE_PATH" >&2
     exit 1
 fi
 
@@ -139,10 +144,12 @@ ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$OUT_ZIP"
 echo "[package] Verifying ZIP archive extraction & signature..."
 ditto -x -k "$OUT_ZIP" "$VERIFY_DIR"
 test -s "$VERIFY_DIR/Cue.app/Contents/Resources/nsh/bundle.nshc"
+test -s "$VERIFY_DIR/Cue.app/Contents/Resources/LICENSE"
 codesign --verify --deep --strict "$VERIFY_DIR/Cue.app"
 
-echo "[package] Preparing DMG staging folder (Cue.app + /Applications symlink)..."
+echo "[package] Preparing DMG staging folder (Cue.app + LICENSE + /Applications symlink)..."
 ditto "$APP_DIR" "$STAGING_DIR/Cue.app"
+cp "$LICENSE_PATH" "$STAGING_DIR/LICENSE"
 ln -s /Applications "$STAGING_DIR/Applications"
 
 echo "[package] Creating drag-to-install DMG -> $OUT_DMG ..."

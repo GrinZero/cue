@@ -2,6 +2,7 @@
 name = "cue-native"
 version = "2.0.0"
 edition = "2024"
+license = "AGPL-3.0-only"
 publish = false
 description = "In-process native macOS module for Cue (CGEventTap, WeType AX diff, VCM1 phoneme neural net, 120Hz magnifier, 46pt orb)"
 
