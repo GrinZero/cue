@@ -47,7 +47,7 @@ public enum CrosshairMode: String, Codable, CaseIterable, Equatable, Sendable {
     }
 }
 
-/// One-click spatial footprint presets so users sitting far from the screen can feel out the ideal area instantly.
+/// One-click spatial footprint presets so users sitting far from the screen can pick a reading pane instantly.
 public enum LensSizePreset: String, Codable, CaseIterable, Equatable, Sendable {
     case compact
     case balanced
@@ -56,32 +56,32 @@ public enum LensSizePreset: String, Codable, CaseIterable, Equatable, Sendable {
 
     public var shortLabel: String {
         switch self {
-        case .compact: return "精读"
-        case .balanced: return "适中"
-        case .large: return "大视野"
-        case .codeStrip: return "宽幅"
+        case .compact: return "卡片"
+        case .balanced: return "整段"
+        case .large: return "半屏"
+        case .codeStrip: return "横幅"
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .compact: return "词条与小图标"
+        case .compact: return "词条与小控件"
         case .balanced: return "日常远距阅读"
-        case .large: return "整段内容与面板"
-        case .codeStrip: return "代码行与表格"
+        case .large: return "大段文档与网页"
+        case .codeStrip: return "宽行代码与表格"
         }
     }
 
     public var lensSize: CGSize {
         switch self {
-        case .compact: return CGSize(width: 240, height: 160)
-        case .balanced: return CGSize(width: 360, height: 230)
-        case .large: return CGSize(width: 480, height: 310)
-        case .codeStrip: return CGSize(width: 580, height: 210)
+        case .compact: return CGSize(width: 340, height: 210)
+        case .balanced: return CGSize(width: 560, height: 360)
+        case .large: return CGSize(width: 820, height: 520)
+        case .codeStrip: return CGSize(width: 960, height: 340)
         }
     }
 
-    public static func matching(width: Double, height: Double, tolerance: Double = 6.0) -> LensSizePreset? {
+    public static func matching(width: Double, height: Double, tolerance: Double = 10.0) -> LensSizePreset? {
         for preset in allCases {
             if abs(preset.lensSize.width - width) <= tolerance &&
                 abs(preset.lensSize.height - height) <= tolerance {
@@ -93,24 +93,31 @@ public enum LensSizePreset: String, Codable, CaseIterable, Equatable, Sendable {
 }
 
 /// Persistent configuration for the standalone Cursor Magnifier module.
-/// Kept completely independent from `SidecarConfig` so parallel worktrees never collide,
-/// while structured as a clean Codable value type for effortless future embedding.
+/// Region-first philosophy: the reading pane footprint (`lensWidth × lensHeight`) is the primary control axis,
+/// while magnification stays in a gentle, natural far-view reading range (`1.15×–2.20×`, default `1.45×`).
 public struct MagnifierConfig: Codable, Equatable, Sendable {
-    public static let minWidth: Double = 160
-    public static let maxWidth: Double = 760
-    public static let minHeight: Double = 120
-    public static let maxHeight: Double = 520
-    public static let minZoom: Double = 1.3
-    public static let maxZoom: Double = 6.0
+    public static let minWidth: Double = 220
+    public static let maxWidth: Double = 1280
+    public static let minHeight: Double = 140
+    public static let maxHeight: Double = 820
+    public static let defaultWidth: Double = 560
+    public static let defaultHeight: Double = 360
+
+    public static let minZoom: Double = 1.15
+    public static let maxZoom: Double = 2.20
+    public static let defaultZoom: Double = 1.45
     public static let defaultPort: Int = 18769
 
     public var enabled: Bool = true
-    public var lensWidth: Double = 360
-    public var lensHeight: Double = 230
-    public var zoomFactor: Double = 2.2
+    public var lensWidth: Double = MagnifierConfig.defaultWidth
+    public var lensHeight: Double = MagnifierConfig.defaultHeight
+    public var zoomFactor: Double = MagnifierConfig.defaultZoom
     public var shape: LensShape = .roundedRect
     public var placement: LensPlacementMode = .centered
     public var crosshair: CrosshairMode = .auto
+    public var pinned: Bool = false
+    public var pinnedCenterX: Double? = nil
+    public var pinnedCenterY: Double? = nil
     public var showControlPanelOnLaunch: Bool = true
     public var controlPanelExpanded: Bool = false
     public var crispPixelMode: Bool = false
@@ -121,12 +128,15 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
-        lensWidth = try c.decodeIfPresent(Double.self, forKey: .lensWidth) ?? 360
-        lensHeight = try c.decodeIfPresent(Double.self, forKey: .lensHeight) ?? 230
-        zoomFactor = try c.decodeIfPresent(Double.self, forKey: .zoomFactor) ?? 2.2
+        lensWidth = try c.decodeIfPresent(Double.self, forKey: .lensWidth) ?? Self.defaultWidth
+        lensHeight = try c.decodeIfPresent(Double.self, forKey: .lensHeight) ?? Self.defaultHeight
+        zoomFactor = try c.decodeIfPresent(Double.self, forKey: .zoomFactor) ?? Self.defaultZoom
         shape = try c.decodeIfPresent(LensShape.self, forKey: .shape) ?? .roundedRect
         placement = try c.decodeIfPresent(LensPlacementMode.self, forKey: .placement) ?? .centered
         crosshair = try c.decodeIfPresent(CrosshairMode.self, forKey: .crosshair) ?? .auto
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        pinnedCenterX = try c.decodeIfPresent(Double.self, forKey: .pinnedCenterX)
+        pinnedCenterY = try c.decodeIfPresent(Double.self, forKey: .pinnedCenterY)
         showControlPanelOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .showControlPanelOnLaunch) ?? true
         controlPanelExpanded = try c.decodeIfPresent(Bool.self, forKey: .controlPanelExpanded) ?? false
         crispPixelMode = try c.decodeIfPresent(Bool.self, forKey: .crispPixelMode) ?? false
@@ -137,7 +147,7 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
     public mutating func sanitize() {
         lensWidth = min(Self.maxWidth, max(Self.minWidth, (lensWidth / 2.0).rounded() * 2.0))
         lensHeight = min(Self.maxHeight, max(Self.minHeight, (lensHeight / 2.0).rounded() * 2.0))
-        zoomFactor = min(Self.maxZoom, max(Self.minZoom, (zoomFactor * 10.0).rounded() / 10.0))
+        zoomFactor = min(Self.maxZoom, max(Self.minZoom, (zoomFactor * 20.0).rounded() / 20.0))
         if httpPort < 1024 || httpPort > 65535 {
             httpPort = Self.defaultPort
         }
@@ -158,6 +168,54 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
         lensWidth += deltaWidth
         lensHeight += deltaHeight
         sanitize()
+    }
+
+    /// Scales the reading pane proportionally along the primary area slider (`0.0` = compact card, `1.0` = large pane).
+    public mutating func setAreaScale(_ progress: Double) {
+        let clamped = min(1.0, max(0.0, progress))
+        let aspect = max(0.65, min(2.9, lensHeight > 1 ? lensWidth / lensHeight : (defaultAspect)))
+        let minW = Self.minWidth
+        let maxW = min(Self.maxWidth, Self.maxHeight * aspect)
+        let targetW = minW + (maxW - minW) * clamped
+        let targetH = targetW / aspect
+        lensWidth = targetW
+        lensHeight = targetH
+        sanitize()
+    }
+
+    private var defaultAspect: Double {
+        Self.defaultWidth / Self.defaultHeight
+    }
+
+    /// Normalized `[0, 1]` progress of the current pane width along its allowed aspect-preserving span.
+    public var areaScaleProgress: Double {
+        let aspect = max(0.65, min(2.9, lensHeight > 1 ? lensWidth / lensHeight : defaultAspect))
+        let minW = Self.minWidth
+        let maxW = min(Self.maxWidth, Self.maxHeight * aspect)
+        guard maxW > minW + 1.0 else { return 0.5 }
+        return min(1.0, max(0.0, (lensWidth - minW) / (maxW - minW)))
+    }
+
+    public var pinnedCenter: CGPoint? {
+        guard let x = pinnedCenterX, let y = pinnedCenterY else { return nil }
+        return CGPoint(x: x, y: y)
+    }
+
+    public static func formatZoom(_ value: Double) -> String {
+        let scaled = value * 10.0
+        if abs(scaled - scaled.rounded()) > 0.01 {
+            return String(format: "%.2f×", value)
+        }
+        return String(format: "%.1f×", value)
+    }
+
+    public var formattedZoom: String {
+        Self.formatZoom(zoomFactor)
+    }
+
+    public var formattedSize: String {
+        let s = effectiveLensSize
+        return "\(Int(s.width.rounded()))×\(Int(s.height.rounded()))"
     }
 
     /// For circle mode, effective lens size is a square based on the shorter-to-average diameter,
@@ -230,6 +288,9 @@ public struct MagnifierConfigPatch: Codable, Sendable {
     public var shape: LensShape?
     public var placement: LensPlacementMode?
     public var crosshair: CrosshairMode?
+    public var pinned: Bool?
+    public var pinnedCenterX: Double?
+    public var pinnedCenterY: Double?
     public var controlPanelExpanded: Bool?
     public var crispPixelMode: Bool?
 
@@ -241,6 +302,9 @@ public struct MagnifierConfigPatch: Codable, Sendable {
         shape: LensShape? = nil,
         placement: LensPlacementMode? = nil,
         crosshair: CrosshairMode? = nil,
+        pinned: Bool? = nil,
+        pinnedCenterX: Double? = nil,
+        pinnedCenterY: Double? = nil,
         controlPanelExpanded: Bool? = nil,
         crispPixelMode: Bool? = nil
     ) {
@@ -251,6 +315,9 @@ public struct MagnifierConfigPatch: Codable, Sendable {
         self.shape = shape
         self.placement = placement
         self.crosshair = crosshair
+        self.pinned = pinned
+        self.pinnedCenterX = pinnedCenterX
+        self.pinnedCenterY = pinnedCenterY
         self.controlPanelExpanded = controlPanelExpanded
         self.crispPixelMode = crispPixelMode
     }
@@ -263,6 +330,9 @@ public struct MagnifierConfigPatch: Codable, Sendable {
         if let v = shape { config.shape = v }
         if let v = placement { config.placement = v }
         if let v = crosshair { config.crosshair = v }
+        if let v = pinned { config.pinned = v }
+        if let v = pinnedCenterX { config.pinnedCenterX = v }
+        if let v = pinnedCenterY { config.pinnedCenterY = v }
         if let v = controlPanelExpanded { config.controlPanelExpanded = v }
         if let v = crispPixelMode { config.crispPixelMode = v }
         config.sanitize()

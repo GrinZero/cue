@@ -339,9 +339,33 @@ final class BoundlessViewModel: ObservableObject {
         let snap = magnifierEngine.toggleEnabledSync()
         magnifier = snap
         triggerPulse(
-            snap.config.enabled ? String(format: "◎ 放大镜开启 · %.1f×", snap.config.zoomFactor) : "◎ 放大镜已关闭",
+            snap.config.enabled ? "◎ 阅读窗开启 · \(snap.config.formattedSize)" : "◎ 阅读窗已关闭",
             amber: false
         )
+    }
+
+    public func toggleMagnifierPinned() {
+        let snap = magnifierEngine.togglePinnedSync()
+        magnifier = snap
+        triggerPulse(
+            snap.config.pinned ? "◎ 已钉在原地 · \(snap.config.formattedSize)" : "◎ 已恢复跟随鼠标",
+            amber: snap.config.pinned
+        )
+    }
+
+    public func stepMagnifierArea(deltaWidth: Double, deltaHeight: Double) {
+        let snap = magnifierEngine.stepAreaSync(deltaWidth: deltaWidth, deltaHeight: deltaHeight)
+        magnifier = snap
+    }
+
+    public func setMagnifierAreaScale(_ progress: Double) {
+        var next = magnifier.config
+        next.setAreaScale(progress)
+        let snap = magnifierEngine.applyPatchSync(
+            MagnifierConfigPatch(enabled: true, lensWidth: next.lensWidth, lensHeight: next.lensHeight),
+            flashLens: true
+        )
+        magnifier = snap
     }
 
     public func stepMagnifierZoom(_ delta: Double) {
@@ -357,7 +381,7 @@ final class BoundlessViewModel: ObservableObject {
     public func applyMagnifierPreset(_ preset: LensSizePreset) {
         let snap = magnifierEngine.applyPresetSync(preset)
         magnifier = snap
-        triggerPulse("◎ 视野预设 · \(preset.shortLabel)", amber: false)
+        triggerPulse("◎ 画幅预设 · \(preset.shortLabel) \(snap.config.formattedSize)", amber: false)
     }
 
     public func openSystemSettings(pane: String) {
@@ -418,8 +442,8 @@ final class BoundlessViewModel: ObservableObject {
         }
         let modeText = sidecarConfig.executionMode == .live ? "实时就绪" : "仅预览"
         if magnifier.config.enabled {
-            let s = magnifier.config.effectiveLensSize
-            return "\(modeText) · 镜片 \(Int(s.width))×\(Int(s.height))"
+            let stateText = magnifier.config.pinned ? "已钉住" : "跟随中"
+            return "\(modeText) · \(stateText) · \(magnifier.config.formattedZoom)"
         }
         return "\(modeText) · 本地音素引擎"
     }

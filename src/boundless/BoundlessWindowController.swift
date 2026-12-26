@@ -11,16 +11,23 @@ private final class BoundlessHostPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// Transparent hosting view that handles smooth dragging on empty/header areas and instant mouse-wheel
-/// magnification adjustment right over the capsule (lazy-first ergonomics!).
+/// Subclass of `NSHostingView` that accepts the very first click even when Super Fn
+/// is not the active app, guaranteeing 100% single-click responsiveness on every button & tab.
+private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Transparent hosting view that handles smooth dragging on empty/header areas (with a 4pt click
+/// threshold so clicks are never swallowed into drags) and instant mouse-wheel region resizing.
 private final class BoundlessInteractionView<Content: View>: NSView {
-    private let hostingView: NSHostingView<Content>
-    private var dragStartLocationInWindow: NSPoint?
-    var onWheelZoomDelta: ((Double) -> Void)?
-    var onUserClickTextInputCheck: ((NSPoint) -> Void)?
+    private let hostingView: FirstMouseHostingView<Content>
+    private var dragStartScreenPoint: NSPoint?
+    private var dragStartWindowOrigin: NSPoint?
+    private var didCrossDragThreshold: Bool = false
+    var onWheelAreaDelta: ((Double, Double) -> Void)?
 
     init(rootView: Content) {
-        self.hostingView = NSHostingView(rootView: rootView)
+        self.hostingView = FirstMouseHostingView(rootView: rootView)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
@@ -40,32 +47,42 @@ private final class BoundlessInteractionView<Content: View>: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func scrollWheel(with event: NSEvent) {
-        // Gentle scroll wheel over the ambient capsule adjusts magnifier zoom immediately.
+        // Gentle scroll wheel over the ambient capsule resizes the reading pane region immediately.
         let dy = event.scrollingDeltaY
         if abs(dy) > 0.25 {
-            let step = (dy > 0 ? 0.1 : -0.1)
-            onWheelZoomDelta?(step)
+            let dir = dy > 0 ? 1.0 : -1.0
+            onWheelAreaDelta?(dir * 48.0, dir * 30.0)
         }
         super.scrollWheel(with: event)
     }
 
     override func mouseDown(with event: NSEvent) {
-        dragStartLocationInWindow = event.locationInWindow
-        onUserClickTextInputCheck?(event.locationInWindow)
+        dragStartScreenPoint = NSEvent.mouseLocation
+        dragStartWindowOrigin = window?.frame.origin
+        didCrossDragThreshold = false
         super.mouseDown(with: event)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let panel = window, let start = dragStartLocationInWindow else {
+        guard let panel = window,
+              let startScreen = dragStartScreenPoint,
+              let startOrigin = dragStartWindowOrigin else {
             super.mouseDragged(with: event)
             return
         }
-        let current = event.locationInWindow
-        var origin = panel.frame.origin
-        origin.x += (current.x - start.x)
-        origin.y += (current.y - start.y)
+        let currentScreen = NSEvent.mouseLocation
+        let dx = currentScreen.x - startScreen.x
+        let dy = currentScreen.y - startScreen.y
 
+        if !didCrossDragThreshold {
+            guard hypot(dx, dy) >= 4.0 else { return }
+            didCrossDragThreshold = true
+        }
+
+        var origin = NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy)
         if let screen = panel.screen ?? NSScreen.main {
             let vf = screen.visibleFrame
             let pad = BoundlessTheme.shadowPadding
@@ -80,7 +97,9 @@ private final class BoundlessInteractionView<Content: View>: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        dragStartLocationInWindow = nil
+        dragStartScreenPoint = nil
+        dragStartWindowOrigin = nil
+        didCrossDragThreshold = false
         super.mouseUp(with: event)
     }
 }
@@ -128,18 +147,13 @@ final class BoundlessWindowController {
         let rootView = BoundlessRootView(viewModel: viewModel)
         let interactionView = BoundlessInteractionView(rootView: rootView)
         interactionView.frame = NSRect(origin: .zero, size: initialSize)
-        interactionView.onWheelZoomDelta = { [weak viewModel] delta in
+        interactionView.onWheelAreaDelta = { [weak viewModel] dw, dh in
             Task { @MainActor in
                 guard let vm = viewModel, !vm.isExpanded else { return }
                 if !vm.magnifier.config.enabled {
                     vm.patchMagnifier(MagnifierConfigPatch(enabled: true), flash: false)
                 }
-                vm.stepMagnifierZoom(delta)
-            }
-        }
-        interactionView.onUserClickTextInputCheck = { [weak self] _ in
-            Task { @MainActor in
-                self?.updateKeyboardFocusAllowance()
+                vm.stepMagnifierArea(deltaWidth: dw, deltaHeight: dh)
             }
         }
         p.contentView = interactionView
@@ -178,16 +192,6 @@ final class BoundlessWindowController {
         panel.setFrameOrigin(NSPoint(x: point.x - pad, y: point.y - pad))
     }
 
-    private func updateKeyboardFocusAllowance() {
-        if viewModel.isExpanded {
-            panel.allowsKeyFocus = true
-            panel.makeKey()
-        } else {
-            panel.allowsKeyFocus = false
-            panel.resignKey()
-        }
-    }
-
     private func enableTransientKeyboardFocus() {
         panel.allowsKeyFocus = true
         NSApp.activate(ignoringOtherApps: true)
@@ -214,7 +218,10 @@ final class BoundlessWindowController {
         newY = min(maxY, max(minY, newY))
 
         let targetFrame = NSRect(x: newX, y: newY, width: targetSize.width, height: targetSize.height)
-        panel.allowsKeyFocus = expanded
+        if !expanded {
+            panel.allowsKeyFocus = false
+            panel.resignKey()
+        }
 
         if viewModel.reduceMotion {
             panel.setFrame(targetFrame, display: true)
@@ -224,10 +231,6 @@ final class BoundlessWindowController {
                 ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
                 panel.animator().setFrame(targetFrame, display: true)
             }
-        }
-
-        if !expanded {
-            panel.resignKey()
         }
     }
 

@@ -6,19 +6,21 @@ import Foundation
 /// ZERO interference with mouse button 2 or the live `m575-voice-helper` daemon, and NO bare ESC!
 public enum MagnifierHotkeyAction: UInt32, CaseIterable, Sendable {
     case toggleEnabled = 1       // ⌥⌘Z
-    case zoomIn = 2              // ⌥⌘=
-    case zoomOut = 3             // ⌥⌘-
-    case enlargeArea = 4         // ⌥⌘]
-    case shrinkArea = 5          // ⌥⌘[
-    case toggleControlPanel = 6  // ⌥⌘,
+    case enlargeArea = 2         // ⌥⌘]  (Primary: expand reading pane)
+    case shrinkArea = 3          // ⌥⌘[  (Primary: shrink reading pane)
+    case togglePin = 4           // ⌥⌘P  (Primary: pin pane in place / follow cursor)
+    case zoomIn = 5              // ⌥⌘=  (Secondary: gentle zoom +0.1×)
+    case zoomOut = 6             // ⌥⌘-  (Secondary: gentle zoom -0.1×)
+    case toggleControlPanel = 7  // ⌥⌘,
 
     public var keyCode: UInt32 {
         switch self {
         case .toggleEnabled: return UInt32(kVK_ANSI_Z)
-        case .zoomIn: return UInt32(kVK_ANSI_Equal)
-        case .zoomOut: return UInt32(kVK_ANSI_Minus)
         case .enlargeArea: return UInt32(kVK_ANSI_RightBracket)
         case .shrinkArea: return UInt32(kVK_ANSI_LeftBracket)
+        case .togglePin: return UInt32(kVK_ANSI_P)
+        case .zoomIn: return UInt32(kVK_ANSI_Equal)
+        case .zoomOut: return UInt32(kVK_ANSI_Minus)
         case .toggleControlPanel: return UInt32(kVK_ANSI_Comma)
         }
     }
@@ -30,10 +32,11 @@ public enum MagnifierHotkeyAction: UInt32, CaseIterable, Sendable {
     public var shortcutLabel: String {
         switch self {
         case .toggleEnabled: return "⌥⌘Z"
-        case .zoomIn: return "⌥⌘="
-        case .zoomOut: return "⌥⌘-"
         case .enlargeArea: return "⌥⌘]"
         case .shrinkArea: return "⌥⌘["
+        case .togglePin: return "⌥⌘P"
+        case .zoomIn: return "⌥⌘="
+        case .zoomOut: return "⌥⌘-"
         case .toggleControlPanel: return "⌥⌘,"
         }
     }

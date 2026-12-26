@@ -7,10 +7,12 @@ public enum MagnifierVoiceIntent: String, Codable, Equatable, CaseIterable, Send
     case enable
     case disable
     case toggle
-    case zoomIn
-    case zoomOut
     case enlargeArea
     case shrinkArea
+    case pin
+    case unpin
+    case zoomIn
+    case zoomOut
     case shapeCircle
     case shapeRoundedRect
 
@@ -19,10 +21,12 @@ public enum MagnifierVoiceIntent: String, Codable, Equatable, CaseIterable, Send
         case .enable: return "MAGNIFIER_ON"
         case .disable: return "MAGNIFIER_OFF"
         case .toggle: return "MAGNIFIER_TOGGLE"
-        case .zoomIn: return "MAGNIFIER_ZOOM_IN"
-        case .zoomOut: return "MAGNIFIER_ZOOM_OUT"
         case .enlargeArea: return "MAGNIFIER_AREA_UP"
         case .shrinkArea: return "MAGNIFIER_AREA_DOWN"
+        case .pin: return "MAGNIFIER_PIN"
+        case .unpin: return "MAGNIFIER_UNPIN"
+        case .zoomIn: return "MAGNIFIER_ZOOM_IN"
+        case .zoomOut: return "MAGNIFIER_ZOOM_OUT"
         case .shapeCircle: return "MAGNIFIER_CIRCLE"
         case .shapeRoundedRect: return "MAGNIFIER_RECT"
         }
@@ -30,13 +34,15 @@ public enum MagnifierVoiceIntent: String, Codable, Equatable, CaseIterable, Send
 
     public var displayName: String {
         switch self {
-        case .enable: return "开启放大镜"
-        case .disable: return "关闭放大镜"
-        case .toggle: return "切换放大镜"
-        case .zoomIn: return "提高倍率"
-        case .zoomOut: return "降低倍率"
-        case .enlargeArea: return "扩大视野"
-        case .shrinkArea: return "缩小视野"
+        case .enable: return "开启视窗"
+        case .disable: return "关闭视窗"
+        case .toggle: return "切换视窗"
+        case .enlargeArea: return "扩大区域"
+        case .shrinkArea: return "缩小区域"
+        case .pin: return "钉住原地"
+        case .unpin: return "跟随鼠标"
+        case .zoomIn: return "轻调字大"
+        case .zoomOut: return "轻调字小"
         case .shapeCircle: return "圆形镜片"
         case .shapeRoundedRect: return "圆角视窗"
         }
@@ -45,10 +51,11 @@ public enum MagnifierVoiceIntent: String, Codable, Equatable, CaseIterable, Send
     public var shortcutBadge: String {
         switch self {
         case .enable, .disable, .toggle: return "⌥⌘Z"
-        case .zoomIn: return "⌥⌘="
-        case .zoomOut: return "⌥⌘-"
         case .enlargeArea: return "⌥⌘]"
         case .shrinkArea: return "⌥⌘["
+        case .pin, .unpin: return "⌥⌘P"
+        case .zoomIn: return "⌥⌘="
+        case .zoomOut: return "⌥⌘-"
         case .shapeCircle: return "◎"
         case .shapeRoundedRect: return "▢"
         }
@@ -59,10 +66,12 @@ public enum MagnifierVoiceIntent: String, Codable, Equatable, CaseIterable, Send
         case .enable: return ["打开放大镜", "开启放大镜", "看不清放大一下"]
         case .disable: return ["关闭放大镜", "关掉放大镜", "收起放大镜"]
         case .toggle: return ["放大镜", "切换放大镜"]
-        case .zoomIn: return ["放大一点", "再放大一点", "倍率高一点"]
-        case .zoomOut: return ["缩小一点", "倍率低一点", "别那么大"]
-        case .enlargeArea: return ["镜头大一点", "视野大一点", "区域大一点"]
-        case .shrinkArea: return ["镜头小一点", "视野小一点", "区域小一点"]
+        case .enlargeArea: return ["放大一点", "区域大一点", "这块大一点", "再大一圈"]
+        case .shrinkArea: return ["小一点", "区域小一点", "缩小一点"]
+        case .pin: return ["钉住", "钉在这", "锁住这块"]
+        case .unpin: return ["取消钉住", "跟着鼠标"]
+        case .zoomIn: return ["字大一点", "倍率高一点"]
+        case .zoomOut: return ["字小一点", "倍率低一点"]
         case .shapeCircle: return ["圆形放大镜", "切换圆形镜片"]
         case .shapeRoundedRect: return ["方形放大镜", "圆角视窗"]
         }
@@ -111,28 +120,45 @@ public enum MagnifierVoiceIntentMatcher {
             "打开放大镜", "开启放大镜", "启动放大镜", "开放大镜", "开一下放大镜", "帮我打开放大镜",
             "看不清", "放大看", "放大看一下", "open magnifier", "enable magnifier", "show magnifier", "magnifier on"
         ], 0.97),
+        // `unpin` MUST be evaluated before `pin` so "取消钉住" does not match substring "钉住".
+        (.unpin, [
+            "取消钉住", "取消锁定", "取消固定", "不钉了", "别钉了", "解锁区域", "解锁",
+            "跟着鼠标", "跟随鼠标", "恢复跟随", "unpin lens", "unpin area", "unpin", "follow cursor"
+        ], 0.96),
+        (.pin, [
+            "钉住这块", "钉住区域", "钉住这里", "钉在这里", "钉在这", "钉住",
+            "锁住这块", "锁住区域", "锁住这里", "锁定区域", "固定这块", "固定区域", "停在这",
+            "pin lens", "pin area", "lock area", "pin here"
+        ], 0.96),
         (.shapeCircle, [
             "圆形放大镜", "圆形镜片", "换成圆形", "切圆形镜片", "circle lens", "round lens"
         ], 0.95),
         (.shapeRoundedRect, [
             "方形放大镜", "圆角视窗", "换成方形", "换成圆角", "rect lens", "rounded lens"
         ], 0.95),
+        // Explicit gentle-zoom commands MUST be evaluated before region-size rules so "字大一点" / "倍率高一点" never hit "大一点".
+        (.zoomIn, [
+            "字体大一点", "字再大一点", "字大一点", "字再大些", "倍率高一点", "倍率大一点",
+            "调高倍率", "提高倍率", "放大倍率", "zoom in", "more zoom"
+        ], 0.95),
+        (.zoomOut, [
+            "字体小一点", "字再小一点", "字小一点", "倍率低一点", "倍率小一点",
+            "调低倍率", "降低倍率", "减小倍率", "zoom out", "less zoom"
+        ], 0.95),
+        // Region-first default: natural "放大一点 / 大一点 / 区域大一点 / 你这块的区域可以大一点 / 再大一圈" expands area.
         (.enlargeArea, [
-            "镜头大一点", "视野大一点", "区域大一点", "范围大一点", "放大镜大一点", "窗口大一点",
-            "扩大视野", "扩大范围", "视野调大", "区域调大", "larger lens", "bigger area"
+            "你这块的区域可以大一点", "这块的区域可以大一点", "这块的区域大一点", "区域可以大一点",
+            "这块大一点", "区域大一点", "再大一圈", "大一圈", "再放大一点", "放大一点",
+            "镜头大一点", "视野大一点", "范围大一点", "放大镜大一点", "窗口大一点", "画幅大一点",
+            "扩大视野", "扩大区域", "扩大范围", "视野调大", "区域调大", "再大一点", "大一点", "再宽一点", "宽一点",
+            "larger lens", "bigger area", "expand area"
         ], 0.95),
         (.shrinkArea, [
-            "镜头小一点", "视野小一点", "区域小一点", "范围小一点", "放大镜小一点", "窗口小一点",
-            "缩小视野", "缩小范围", "视野调小", "区域调小", "smaller lens", "smaller area"
+            "这块小一点", "区域小一点", "再小一圈", "小一圈", "再缩小一点", "缩小一点",
+            "镜头小一点", "视野小一点", "范围小一点", "放大镜小一点", "窗口小一点", "画幅小一点",
+            "缩小视野", "缩小区域", "缩小范围", "视野调小", "区域调小", "再小一点", "小一点", "窄一点",
+            "smaller lens", "smaller area", "shrink area"
         ], 0.95),
-        (.zoomIn, [
-            "放大一点", "再放大一点", "再大一点", "倍率高一点", "倍率大一点", "调高倍率", "放大倍率",
-            "zoom in", "more zoom"
-        ], 0.94),
-        (.zoomOut, [
-            "缩小一点", "再缩小一点", "倍率低一点", "倍率小一点", "调低倍率", "减小倍率",
-            "zoom out", "less zoom"
-        ], 0.94),
         (.toggle, [
             "切换放大镜", "放大镜", "toggle magnifier", "magnifier"
         ], 0.93),
@@ -162,6 +188,9 @@ public enum MagnifierVoiceIntentMatcher {
         if lower == "不要放大镜" || lower == "不用放大镜" {
             return MagnifierIntentMatch(intent: .disable, confidence: 0.95, matchedPhrase: core)
         }
+        if lower == "别钉了" || lower == "不钉了" {
+            return MagnifierIntentMatch(intent: .unpin, confidence: 0.96, matchedPhrase: core)
+        }
 
         // Check negation, failure status, and internal punctuation on stripped core.
         for tok in blockedCoreTokens {
@@ -170,8 +199,16 @@ public enum MagnifierVoiceIntentMatcher {
             }
         }
 
+        // Exact conversational match for natural region-first requests (e.g., "你这块的区域可以大一点"),
+        // allowed even if prefixed with "你" because it contains no question/quote/negation/multi-clause tokens.
+        for rule in orderedRules {
+            for phrase in rule.phrases where lower == phrase {
+                return MagnifierIntentMatch(intent: rule.intent, confidence: rule.confidence, matchedPhrase: phrase)
+            }
+        }
+
         let isPureASCII = core.unicodeScalars.allSatisfy { $0.isASCII }
-        let maxLen = isPureASCII ? 22 : 11
+        let maxLen = isPureASCII ? 22 : 12
         guard core.count <= maxLen else { return nil }
 
         for pref in narrationPrefixes {
@@ -182,7 +219,7 @@ public enum MagnifierVoiceIntentMatcher {
 
         for rule in orderedRules {
             for phrase in rule.phrases {
-                if lower == phrase || (core.count <= 10 && lower.contains(phrase) && phrase.count >= 3) {
+                if core.count <= 11 && lower.contains(phrase) && phrase.count >= 3 {
                     return MagnifierIntentMatch(intent: rule.intent, confidence: rule.confidence, matchedPhrase: phrase)
                 }
             }

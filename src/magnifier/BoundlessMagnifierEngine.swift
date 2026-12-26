@@ -143,48 +143,108 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         return DispatchQueue.main.sync(execute: runner)
     }
 
+    @discardableResult
+    public func togglePinnedSync() -> MagnifierRuntimeSnapshot {
+        let runner: () -> MagnifierRuntimeSnapshot = {
+            if self.config.pinned {
+                self.applyPatchOnMain(MagnifierConfigPatch(pinned: false), flashLens: true)
+            } else {
+                let anchor = self.currentAnchorPointForPin()
+                self.applyPatchOnMain(
+                    MagnifierConfigPatch(
+                        enabled: true,
+                        pinned: true,
+                        pinnedCenterX: Double(anchor.x),
+                        pinnedCenterY: Double(anchor.y)
+                    ),
+                    flashLens: true
+                )
+            }
+            return self.buildSnapshotOnMain()
+        }
+        if Thread.isMainThread { return runner() }
+        return DispatchQueue.main.sync(execute: runner)
+    }
+
+    @discardableResult
+    public func setPinnedSync(_ pinned: Bool) -> MagnifierRuntimeSnapshot {
+        let runner: () -> MagnifierRuntimeSnapshot = {
+            if pinned {
+                let anchor = self.currentAnchorPointForPin()
+                self.applyPatchOnMain(
+                    MagnifierConfigPatch(
+                        enabled: true,
+                        pinned: true,
+                        pinnedCenterX: Double(anchor.x),
+                        pinnedCenterY: Double(anchor.y)
+                    ),
+                    flashLens: true
+                )
+            } else {
+                self.applyPatchOnMain(MagnifierConfigPatch(pinned: false), flashLens: true)
+            }
+            return self.buildSnapshotOnMain()
+        }
+        if Thread.isMainThread { return runner() }
+        return DispatchQueue.main.sync(execute: runner)
+    }
+
+    private func currentAnchorPointForPin() -> CGPoint {
+        if let layout = lastLayout {
+            return CGPoint(x: layout.lensFrame.midX, y: layout.lensFrame.midY)
+        }
+        if let overridePt = previewOverridePoint, ProcessInfo.processInfo.systemUptime < previewOverrideUntil {
+            return overridePt
+        }
+        return NSEvent.mouseLocation
+    }
+
     /// Executes a voice-triggered magnifier intent and returns concise confirmation copy.
     public func handleVoiceIntent(_ intent: MagnifierVoiceIntent) -> String {
         switch intent {
         case .enable:
             let snap = applyPatchSync(MagnifierConfigPatch(enabled: true), flashLens: true)
-            return String(format: "◎ 放大镜已开启 · %.1f×", snap.config.zoomFactor)
+            return "◎ 阅读视窗已开启 · \(snap.config.formattedSize)"
         case .disable:
-            _ = applyPatchSync(MagnifierConfigPatch(enabled: false), flashLens: false)
-            return "◎ 放大镜已关闭"
+            _ = applyPatchSync(MagnifierConfigPatch(enabled: false, pinned: false), flashLens: false)
+            return "◎ 阅读视窗已关闭"
         case .toggle:
             let snap = toggleEnabledSync()
             return snap.config.enabled
-                ? String(format: "◎ 放大镜开启 · %.1f×", snap.config.zoomFactor)
-                : "◎ 放大镜已暂停"
-        case .zoomIn:
-            let current = buildSnapshot().config
-            if !current.enabled {
-                _ = applyPatchSync(MagnifierConfigPatch(enabled: true), flashLens: false)
-            }
-            let snap = stepZoomSync(delta: 0.4)
-            return String(format: "◎ 倍率提升至 %.1f×", snap.config.zoomFactor)
-        case .zoomOut:
-            let snap = stepZoomSync(delta: -0.4)
-            return String(format: "◎ 倍率降至 %.1f×", snap.config.zoomFactor)
+                ? "◎ 视窗开启 · \(snap.config.formattedSize)"
+                : "◎ 阅读视窗已暂停"
         case .enlargeArea:
             let current = buildSnapshot().config
             if !current.enabled {
                 _ = applyPatchSync(MagnifierConfigPatch(enabled: true), flashLens: false)
             }
-            let snap = stepAreaSync(deltaWidth: 60, deltaHeight: 40)
-            let s = snap.config.effectiveLensSize
-            return "◎ 视野扩大至 \(Int(s.width))×\(Int(s.height))"
+            let snap = stepAreaSync(deltaWidth: 120, deltaHeight: 78)
+            return "◎ 区域扩大至 \(snap.config.formattedSize)"
         case .shrinkArea:
-            let snap = stepAreaSync(deltaWidth: -60, deltaHeight: -40)
-            let s = snap.config.effectiveLensSize
-            return "◎ 视野缩小至 \(Int(s.width))×\(Int(s.height))"
+            let snap = stepAreaSync(deltaWidth: -120, deltaHeight: -78)
+            return "◎ 区域缩小至 \(snap.config.formattedSize)"
+        case .pin:
+            let snap = setPinnedSync(true)
+            return "◎ 已钉在原地 · \(snap.config.formattedSize)"
+        case .unpin:
+            _ = setPinnedSync(false)
+            return "◎ 已恢复跟随鼠标"
+        case .zoomIn:
+            let current = buildSnapshot().config
+            if !current.enabled {
+                _ = applyPatchSync(MagnifierConfigPatch(enabled: true), flashLens: false)
+            }
+            let snap = stepZoomSync(delta: 0.15)
+            return "◎ 轻倍率调至 \(snap.config.formattedZoom)"
+        case .zoomOut:
+            let snap = stepZoomSync(delta: -0.15)
+            return "◎ 轻倍率降至 \(snap.config.formattedZoom)"
         case .shapeCircle:
             _ = applyPatchSync(MagnifierConfigPatch(enabled: true, shape: .circle), flashLens: true)
-            return "◎ 已切换圆形光学镜片"
+            return "◎ 已切换圆形镜片"
         case .shapeRoundedRect:
             _ = applyPatchSync(MagnifierConfigPatch(enabled: true, shape: .roundedRect), flashLens: true)
-            return "◎ 已切换圆角光学视窗"
+            return "◎ 已切换圆角阅读窗"
         }
     }
 
@@ -262,22 +322,24 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         switch action {
         case .toggleEnabled:
             toggleEnabledOnMain()
-        case .zoomIn:
-            var next = config
-            next.stepZoom(delta: 0.3)
-            applyPatchOnMain(MagnifierConfigPatch(zoomFactor: next.zoomFactor), flashLens: true)
-        case .zoomOut:
-            var next = config
-            next.stepZoom(delta: -0.3)
-            applyPatchOnMain(MagnifierConfigPatch(zoomFactor: next.zoomFactor), flashLens: true)
         case .enlargeArea:
             var next = config
-            next.stepSize(deltaWidth: 40, deltaHeight: 26)
-            applyPatchOnMain(MagnifierConfigPatch(lensWidth: next.lensWidth, lensHeight: next.lensHeight), flashLens: true)
+            next.stepSize(deltaWidth: 100, deltaHeight: 64)
+            applyPatchOnMain(MagnifierConfigPatch(enabled: true, lensWidth: next.lensWidth, lensHeight: next.lensHeight), flashLens: true)
         case .shrinkArea:
             var next = config
-            next.stepSize(deltaWidth: -40, deltaHeight: -26)
+            next.stepSize(deltaWidth: -100, deltaHeight: -64)
             applyPatchOnMain(MagnifierConfigPatch(lensWidth: next.lensWidth, lensHeight: next.lensHeight), flashLens: true)
+        case .togglePin:
+            _ = togglePinnedSync()
+        case .zoomIn:
+            var next = config
+            next.stepZoom(delta: 0.1)
+            applyPatchOnMain(MagnifierConfigPatch(enabled: true, zoomFactor: next.zoomFactor), flashLens: true)
+        case .zoomOut:
+            var next = config
+            next.stepZoom(delta: -0.1)
+            applyPatchOnMain(MagnifierConfigPatch(zoomFactor: next.zoomFactor), flashLens: true)
         case .toggleControlPanel:
             onToggleDeckRequested?()
         }
@@ -341,17 +403,22 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
 
     private func tickTracking(forceRedraw: Bool) {
         let now = ProcessInfo.processInfo.systemUptime
-        let cursor: CGPoint
+        let effectiveCursor: CGPoint
         if let overridePt = previewOverridePoint, now < previewOverrideUntil {
-            cursor = overridePt
+            effectiveCursor = overridePt
         } else {
             previewOverridePoint = nil
-            cursor = NSEvent.mouseLocation
+            effectiveCursor = NSEvent.mouseLocation
         }
+        let cursor = config.pinned ? (config.pinnedCenter ?? effectiveCursor) : effectiveCursor
         let displays = Self.currentDisplays()
         guard !displays.isEmpty else { return }
 
-        let (tierChanged, tier) = refreshController.tick(cursor: cursor, enabled: config.enabled, now: now)
+        let (tierChanged, tier) = refreshController.tick(
+            cursor: config.pinned ? (config.pinnedCenter ?? effectiveCursor) : effectiveCursor,
+            enabled: config.enabled,
+            now: now
+        )
 
         guard config.enabled else {
             if tierChanged || forceRedraw {

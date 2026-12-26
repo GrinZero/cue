@@ -39,6 +39,8 @@ public struct MagnifierFrameLayout: Equatable, Sendable {
     public let isLensOffsetFromCursor: Bool
     /// True when the lens is parked beside the control panel for unobstructed live calibration preview.
     public let isParkedForControlPanel: Bool
+    /// True when the reading pane is locked in place on a fixed region instead of following the cursor.
+    public let isPinned: Bool
     /// Whether the aim reticle should be drawn on this frame given `config.crosshair`.
     public let shouldShowCrosshair: Bool
 
@@ -50,6 +52,7 @@ public struct MagnifierFrameLayout: Equatable, Sendable {
         cursorNormalizedInLens: CGPoint,
         isLensOffsetFromCursor: Bool,
         isParkedForControlPanel: Bool,
+        isPinned: Bool = false,
         shouldShowCrosshair: Bool
     ) {
         self.display = display
@@ -59,6 +62,7 @@ public struct MagnifierFrameLayout: Equatable, Sendable {
         self.cursorNormalizedInLens = cursorNormalizedInLens
         self.isLensOffsetFromCursor = isLensOffsetFromCursor
         self.isParkedForControlPanel = isParkedForControlPanel
+        self.isPinned = isPinned
         self.shouldShowCrosshair = shouldShowCrosshair
     }
 }
@@ -91,7 +95,10 @@ public enum MagnifierGeometry {
         displays: [DisplayDescriptor],
         controlPanelFrame: CGRect? = nil
     ) -> MagnifierFrameLayout? {
-        guard let display = selectDisplay(for: cursor, from: displays),
+        let isPinned = config.pinned
+        let anchorPoint = (isPinned ? config.pinnedCenter : nil) ?? cursor
+
+        guard let display = selectDisplay(for: anchorPoint, from: displays),
               display.frame.width > 1,
               display.frame.height > 1 else {
             return nil
@@ -114,11 +121,14 @@ public enum MagnifierGeometry {
             x: min(df.maxX, max(df.minX, cursor.x)),
             y: min(df.maxY, max(df.minY, cursor.y))
         )
+        let clampedAnchor = CGPoint(
+            x: min(df.maxX, max(df.minX, anchorPoint.x)),
+            y: min(df.maxY, max(df.minY, anchorPoint.y))
+        )
 
-        // Check if cursor is hovering inside the control panel so sliders remain 100% unobstructed
-        // while the user still sees a live, real-time preview of lens size & magnification right next to it.
+        // When pinned, the reading pane stays locked in place even when moving the mouse onto the control panel.
         let hoveringPanel: Bool
-        if let panelFrame = controlPanelFrame, !panelFrame.isEmpty, panelFrame.insetBy(dx: -6, dy: -6).contains(clampedCursor) {
+        if !isPinned, let panelFrame = controlPanelFrame, !panelFrame.isEmpty, panelFrame.insetBy(dx: -6, dy: -6).contains(clampedCursor) {
             hoveringPanel = true
         } else {
             hoveringPanel = false
@@ -127,9 +137,17 @@ public enum MagnifierGeometry {
         let focusPoint: CGPoint
         let lensOrigin: CGPoint
 
-        if hoveringPanel, let panelFrame = controlPanelFrame {
+        if isPinned {
+            // Stay anchored symmetrically around the pinned region center while clamping safely inside display bounds.
+            focusPoint = clampedAnchor
+            let idealOrigin = CGPoint(
+                x: clampedAnchor.x - lensSize.width * 0.5,
+                y: clampedAnchor.y - lensSize.height * 0.5
+            )
+            lensOrigin = clampOrigin(idealOrigin, size: lensSize, inside: df, inset: edgeInset)
+        } else if hoveringPanel, let panelFrame = controlPanelFrame {
             // Park lens cleanly above (or below/beside if near top) the control panel,
-            // and sample the real screen content centered at that parked spot so size/zoom changes are immediately felt.
+            // and sample the real screen content centered at that parked spot so area changes are immediately felt.
             let parkedFrame = parkLens(ofSize: lensSize, around: panelFrame, inside: df)
             lensOrigin = parkedFrame.origin
             focusPoint = CGPoint(x: parkedFrame.midX, y: parkedFrame.midY)
@@ -187,16 +205,20 @@ public enum MagnifierGeometry {
         // Detect whether the lens center has shifted away from the actual cursor position.
         let dx = abs(lensFrame.midX - clampedCursor.x)
         let dy = abs(lensFrame.midY - clampedCursor.y)
-        let isOffset = hoveringPanel || config.placement == .smartOffset || dx > 2.5 || dy > 2.5
+        let isOffset = isPinned || hoveringPanel || config.placement == .smartOffset || dx > 2.5 || dy > 2.5
 
         let showCrosshair: Bool
-        switch config.crosshair {
-        case .off:
+        if isPinned {
             showCrosshair = false
-        case .always:
-            showCrosshair = !hoveringPanel
-        case .auto:
-            showCrosshair = !hoveringPanel && isOffset
+        } else {
+            switch config.crosshair {
+            case .off:
+                showCrosshair = false
+            case .always:
+                showCrosshair = !hoveringPanel
+            case .auto:
+                showCrosshair = !hoveringPanel && isOffset
+            }
         }
 
         return MagnifierFrameLayout(
@@ -207,6 +229,7 @@ public enum MagnifierGeometry {
             cursorNormalizedInLens: cursorNorm,
             isLensOffsetFromCursor: isOffset,
             isParkedForControlPanel: hoveringPanel,
+            isPinned: isPinned,
             shouldShowCrosshair: showCrosshair
         )
     }

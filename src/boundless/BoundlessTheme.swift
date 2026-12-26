@@ -58,8 +58,8 @@ public enum BoundlessTheme {
 
     // MARK: - Spatial Dimensions (Compact, Far-View Readable)
     static let shadowPadding: CGFloat = 22.0
-    static let capsuleSize = CGSize(width: 324, height: 60)
-    static let deckSize = CGSize(width: 384, height: 530)
+    static let capsuleSize = CGSize(width: 336, height: 60)
+    static let deckSize = CGSize(width: 392, height: 568)
 
     static var capsuleWindowSize: CGSize {
         CGSize(width: capsuleSize.width + shadowPadding * 2, height: capsuleSize.height + shadowPadding * 2)

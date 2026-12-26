@@ -97,9 +97,11 @@ enum SuperFnBoundlessApp {
         var magConfig = MagnifierConfig.load(from: magnifierConfigPath)
         if !FileManager.default.fileExists(atPath: magnifierConfigPath) {
             magConfig.enabled = false // Start calm & unobtrusive until toggled or spoken
-            magConfig.lensWidth = 380
-            magConfig.lensHeight = 240
-            magConfig.zoomFactor = 2.2
+            magConfig.lensWidth = MagnifierConfig.defaultWidth
+            magConfig.lensHeight = MagnifierConfig.defaultHeight
+            magConfig.zoomFactor = MagnifierConfig.defaultZoom
+            magConfig.shape = .roundedRect
+            magConfig.pinned = false
             magConfig.httpPort = Int(customPort)
             magConfig.save(to: magnifierConfigPath)
         }
