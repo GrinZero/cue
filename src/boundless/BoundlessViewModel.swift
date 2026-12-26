@@ -131,11 +131,20 @@ final class BoundlessViewModel: ObservableObject {
     private let magnifierEngine: BoundlessMagnifierEngine
     private let port: Int
     private let uiPrefsPath: String?
+    private let panelDismissState = PanelDismissState()
 
     // Presentation State
-    @Published public var isExpanded: Bool = false
+    @Published public var isExpanded: Bool = false {
+        didSet {
+            panelDismissState.setExpandedDeck(isExpanded)
+        }
+    }
     @Published public var activeTab: BoundlessDeckTab = .intent
-    @Published public var isHubOpen: Bool = false
+    @Published public var isHubOpen: Bool = false {
+        didSet {
+            panelDismissState.setHubOpen(isHubOpen)
+        }
+    }
     @Published public var hubTab: MenuBarHubTab = .hub
     @Published public var orbDisplayMode: OrbDisplayMode
     @Published public var isOrbPeekActive: Bool = false
@@ -287,6 +296,14 @@ final class BoundlessViewModel: ObservableObject {
             self?.magnifierEngine.quickCancelFromEventTap(reason: reason)
         }
 
+        coordinator.isDismissiblePanelOpenProvider = { [weak self] in
+            self?.panelDismissState.isAnyPanelOpen ?? false
+        }
+
+        coordinator.onQuickDismissPanel = { [weak self] reason in
+            self?.quickDismissPanelFromEventTap(reason: reason)
+        }
+
         coordinator.onCursorQuartzLocation = { [weak self] quartzPoint in
             self?.magnifierEngine.updateCursorFromQuartzEvent(quartzPoint)
         }
@@ -386,6 +403,25 @@ final class BoundlessViewModel: ObservableObject {
 
     public func closeHub() {
         onRequestHubClose?()
+    }
+
+    /// Immediate thread-safe panel dismiss triggered from `CGEventTap` (`ESC`).
+    /// Clears open state synchronously so a subsequent `ESC` passes straight through to underlying apps.
+    nonisolated public func quickDismissPanelFromEventTap(reason: String) {
+        let target = panelDismissState.claimDismissTarget()
+        guard target != .none else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            switch target {
+            case .menuBarHub:
+                self.closeHub()
+            case .standaloneDeck:
+                self.setExpanded(false)
+            case .none:
+                break
+            }
+        }
+        _ = reason
     }
 
     public func triggerPulse(_ message: String, amber: Bool = true, duration: TimeInterval = 2.0, revealOrb: Bool = true) {

@@ -3,12 +3,37 @@ import Combine
 import SwiftUI
 
 /// Custom borderless popover panel anchored cleanly beneath the macOS status bar icon.
-/// Overrides `acceptsFirstMouse` & key-focus policy so every click lands on the very first press.
+/// Overrides `acceptsFirstMouse` & key-focus policy so every click lands on the very first press,
+/// and handles local `ESC` cleanly even when `CGEventTap` is inactive (e.g. before Accessibility grant).
 private final class MenuBarHubPanel: NSPanel {
     var allowsKeyFocus: Bool = false
+    var onEscapePressed: (() -> Void)?
 
     override var canBecomeKey: Bool { allowsKeyFocus }
     override var canBecomeMain: Bool { false }
+
+    override func cancelOperation(_ sender: Any?) {
+        onEscapePressed?()
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown &&
+            event.keyCode == 53 &&
+            event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            onEscapePressed?()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 &&
+            event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            onEscapePressed?()
+            return
+        }
+        super.keyDown(with: event)
+    }
 }
 
 private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
@@ -29,7 +54,7 @@ final class MenuBarHubController {
     }
 
     public var isOpen: Bool {
-        panel.isVisible
+        panel.isVisible && viewModel.isHubOpen
     }
 
     public var statusButtonFrameOnScreen: CGRect? {
@@ -58,6 +83,10 @@ final class MenuBarHubController {
         p.isMovableByWindowBackground = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
         self.panel = p
+
+        p.onEscapePressed = { [weak self] in
+            self?.close()
+        }
 
         let hosting = FirstMouseHostingView(rootView: MenuBarHubRootView(viewModel: viewModel))
         hosting.wantsLayer = true
@@ -117,7 +146,7 @@ final class MenuBarHubController {
     }
 
     public func toggle() {
-        if panel.isVisible {
+        if isOpen {
             close()
         } else {
             open()
@@ -149,9 +178,14 @@ final class MenuBarHubController {
 
     public func close() {
         stopGlobalDismissMonitor()
+        let wasKey = panel.isKeyWindow
         viewModel.isHubOpen = false
+        panel.makeFirstResponder(nil)
         panel.allowsKeyFocus = false
         panel.resignKey()
+        if wasKey && NSApp.isActive && !viewModel.isExpanded {
+            NSApp.deactivate()
+        }
         if viewModel.reduceMotion {
             panel.orderOut(nil)
             panel.alphaValue = 1.0
@@ -280,6 +314,9 @@ final class MenuBarHubController {
     }
 
     private func showQuickContextMenu(from button: NSStatusBarButton) {
+        if isOpen {
+            close()
+        }
         let menu = NSMenu()
         let openItem = NSMenuItem(title: "打开光学菜单栏面板", action: #selector(ctxOpenHub), keyEquivalent: "")
         let magItem = NSMenuItem(

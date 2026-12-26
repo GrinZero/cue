@@ -6,9 +6,33 @@ import SwiftUI
 /// the user explicitly interacts with a text input field inside the expanded Micro-Deck.
 private final class BoundlessHostPanel: NSPanel {
     var allowsKeyFocus: Bool = false
+    var onEscapePressed: (() -> Bool)?
 
     override var canBecomeKey: Bool { allowsKeyFocus }
     override var canBecomeMain: Bool { false }
+
+    override func cancelOperation(_ sender: Any?) {
+        _ = onEscapePressed?()
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown &&
+            event.keyCode == 53 &&
+            event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+            onEscapePressed?() == true {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 &&
+            event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+            onEscapePressed?() == true {
+            return
+        }
+        super.keyDown(with: event)
+    }
 }
 
 private final class OrbFirstMouseHostingView<Content: View>: NSHostingView<Content> {
@@ -153,6 +177,12 @@ final class BoundlessWindowController {
 
         self.menuBarHub = MenuBarHubController(viewModel: viewModel)
 
+        p.onEscapePressed = { [weak self] in
+            guard let self = self, self.viewModel.isExpanded else { return false }
+            self.viewModel.setExpanded(false)
+            return true
+        }
+
         let rootView = BoundlessRootView(viewModel: viewModel)
         let interactionView = BoundlessInteractionView(rootView: rootView)
         interactionView.frame = NSRect(origin: .zero, size: initialSize)
@@ -187,6 +217,9 @@ final class BoundlessWindowController {
     }
 
     public func hide() {
+        panel.makeFirstResponder(nil)
+        panel.allowsKeyFocus = false
+        panel.resignKey()
         panel.orderOut(nil)
         isOrbShown = false
     }
@@ -286,8 +319,13 @@ final class BoundlessWindowController {
         let targetOrigin = anchoredOrigin(for: targetSize)
         let targetFrame = NSRect(origin: targetOrigin, size: targetSize)
         if !allowsKey {
+            let wasKey = panel.isKeyWindow
+            panel.makeFirstResponder(nil)
             panel.allowsKeyFocus = false
             panel.resignKey()
+            if wasKey && NSApp.isActive && !menuBarHub.isOpen {
+                NSApp.deactivate()
+            }
         } else {
             panel.allowsKeyFocus = true
         }

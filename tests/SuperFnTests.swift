@@ -557,29 +557,83 @@ private func testQuickCancelGesturesAndWheelRestore() {
     checkEqual(state.shouldSuppressReturnKey(isKeyDown: true, now: 20.11), true, "suppresses Tap Enter after quick btn 4 + right-click")
     checkEqual(state.shouldSuppressReturnKey(isKeyDown: false, now: 20.12), true, "suppresses paired Return keyUp")
 
-    // 4. Conditional ESC (keyCode 53):
-    // When magnifier is CLOSED -> 100% passthrough!
-    let escClosedDown = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, isMagnifierEnabled: false)
-    checkEqual(escClosedDown.consumeEvent, false, "ESC keyDown passes through when magnifier closed")
-    checkEqual(escClosedDown.shouldCancelMagnifier, false, "ESC does not fire cancel when closed")
-    let escClosedUp = state.handleEscapeKey(isKeyDown: false, isAutoRepeat: false, isMagnifierEnabled: false)
-    checkEqual(escClosedUp.consumeEvent, false, "ESC keyUp passes through when magnifier closed")
+    // 4. Conditional ESC (keyCode 53) state machine:
+    // When magnifier AND panels are CLOSED -> 100% passthrough!
+    let escClosedDown = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, isMagnifierEnabled: false, isPanelOpen: false)
+    checkEqual(escClosedDown.consumeEvent, false, "ESC keyDown passes through when magnifier & panels closed")
+    checkEqual(escClosedDown.target, .none, "ESC target is .none when closed")
+    let escClosedRepeat = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: true, isMagnifierEnabled: false, isPanelOpen: false)
+    checkEqual(escClosedRepeat.consumeEvent, false, "ESC auto-repeat passes through when closed")
+    let escClosedUp = state.handleEscapeKey(isKeyDown: false, isAutoRepeat: false, isMagnifierEnabled: false, isPanelOpen: false)
+    checkEqual(escClosedUp.consumeEvent, false, "ESC keyUp passes through when closed")
 
     // When magnifier is OPEN -> consumes keyDown, autorepeat, and matching keyUp!
-    let escOpenDown = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, isMagnifierEnabled: true)
+    let escOpenDown = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, isMagnifierEnabled: true, isPanelOpen: false)
     checkEqual(escOpenDown.consumeEvent, true, "ESC keyDown swallowed when magnifier open")
     checkEqual(escOpenDown.shouldCancelMagnifier, true, "ESC keyDown cancels open magnifier")
-    let escRepeat = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: true, isMagnifierEnabled: false)
+    checkEqual(escOpenDown.shouldDismissPanel, false, "ESC keyDown targets magnifier not panel")
+    let escRepeat = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: true, isMagnifierEnabled: false, isPanelOpen: false)
     checkEqual(escRepeat.consumeEvent, true, "ESC autorepeat swallowed until keyUp")
     checkEqual(escRepeat.shouldCancelMagnifier, false, "ESC autorepeat does not double-cancel")
-    let escOpenUp = state.handleEscapeKey(isKeyDown: false, isAutoRepeat: false, isMagnifierEnabled: false)
+    let escOpenUp = state.handleEscapeKey(isKeyDown: false, isAutoRepeat: false, isMagnifierEnabled: false, isPanelOpen: false)
     checkEqual(escOpenUp.consumeEvent, true, "paired ESC keyUp swallowed cleanly")
 
     // Immediately after ESC keyUp, next ESC passes straight through to underlying app (e.g. Orca / Vim)!
-    let escNextDown = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, isMagnifierEnabled: false)
+    let escNextDown = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, isMagnifierEnabled: false, isPanelOpen: false)
     checkEqual(escNextDown.consumeEvent, false, "subsequent ESC passes through untouched")
-    let escNextUp = state.handleEscapeKey(isKeyDown: false, isAutoRepeat: false, isMagnifierEnabled: false)
+    let escNextUp = state.handleEscapeKey(isKeyDown: false, isAutoRepeat: false, isMagnifierEnabled: false, isPanelOpen: false)
     checkEqual(escNextUp.consumeEvent, false, "subsequent ESC keyUp passes through untouched")
+
+    // Panel open (MenuBarHubPanel / standalone floating deck) while magnifier closed -> paired swallow + dismissPanel!
+    let escPanelDown = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, isMagnifierEnabled: false, isPanelOpen: true)
+    checkEqual(escPanelDown.consumeEvent, true, "ESC keyDown swallowed when panel open")
+    checkEqual(escPanelDown.shouldDismissPanel, true, "ESC keyDown dismisses open panel")
+    checkEqual(escPanelDown.shouldCancelMagnifier, false, "ESC keyDown does not cancel closed magnifier")
+    let escPanelRepeat = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: true, isMagnifierEnabled: false, isPanelOpen: false)
+    checkEqual(escPanelRepeat.consumeEvent, true, "ESC autorepeat swallowed after panel dismiss")
+    checkEqual(escPanelRepeat.target, .none, "ESC autorepeat does not re-fire panel dismiss")
+    let escPanelUp = state.handleEscapeKey(isKeyDown: false, isAutoRepeat: false, isMagnifierEnabled: false, isPanelOpen: false)
+    checkEqual(escPanelUp.consumeEvent, true, "paired ESC keyUp swallowed cleanly after panel dismiss")
+
+    // Layered dismiss when BOTH magnifier and panel are open: 1st ESC closes magnifier, 2nd closes panel, 3rd passes through!
+    let layer1Down = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, isMagnifierEnabled: true, isPanelOpen: true)
+    checkEqual(layer1Down, EscapeCancelDecision(consumeEvent: true, target: .magnifier), "1st ESC prioritizes open magnifier")
+    let layer1Repeat = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: true, isMagnifierEnabled: false, isPanelOpen: true)
+    checkEqual(layer1Repeat, EscapeCancelDecision(consumeEvent: true, target: .none), "1st ESC hold repeat does NOT prematurely dismiss panel")
+    let layer1Up = state.handleEscapeKey(isKeyDown: false, isAutoRepeat: false, isMagnifierEnabled: false, isPanelOpen: true)
+    checkEqual(layer1Up, EscapeCancelDecision(consumeEvent: true, target: .none), "1st ESC paired keyUp swallowed")
+    let layer2Down = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, isMagnifierEnabled: false, isPanelOpen: true)
+    checkEqual(layer2Down, EscapeCancelDecision(consumeEvent: true, target: .panel), "2nd ESC dismisses open panel")
+    let layer2Up = state.handleEscapeKey(isKeyDown: false, isAutoRepeat: false, isMagnifierEnabled: false, isPanelOpen: false)
+    checkEqual(layer2Up, EscapeCancelDecision(consumeEvent: true, target: .none), "2nd ESC paired keyUp swallowed")
+    let layer3Down = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, isMagnifierEnabled: false, isPanelOpen: false)
+    checkEqual(layer3Down, EscapeCancelDecision(consumeEvent: false, target: .none), "3rd ESC passes through untouched")
+    let layer3Up = state.handleEscapeKey(isKeyDown: false, isAutoRepeat: false, isMagnifierEnabled: false, isPanelOpen: false)
+    checkEqual(layer3Up, EscapeCancelDecision(consumeEvent: false, target: .none), "3rd ESC keyUp passes through untouched")
+
+    // System modifier shortcut (Cmd+Opt+ESC Force Quit) passes through even when magnifier & panel are open!
+    let forceQuitDown = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, hasSystemModifiers: true, isMagnifierEnabled: true, isPanelOpen: true)
+    checkEqual(forceQuitDown, EscapeCancelDecision(consumeEvent: false, target: .none), "Cmd+Opt+ESC keyDown passes through")
+    let forceQuitUp = state.handleEscapeKey(isKeyDown: false, isAutoRepeat: false, hasSystemModifiers: true, isMagnifierEnabled: true, isPanelOpen: true)
+    checkEqual(forceQuitUp, EscapeCancelDecision(consumeEvent: false, target: .none), "Cmd+Opt+ESC keyUp passes through")
+
+    // Modifier pressed AFTER bare ESC keyDown before ESC keyUp -> paired keyUp MUST still be swallowed (zero leak / zero stuck state)!
+    let modMidDown = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, hasSystemModifiers: false, isMagnifierEnabled: true, isPanelOpen: false)
+    checkEqual(modMidDown, EscapeCancelDecision(consumeEvent: true, target: .magnifier), "bare ESC keyDown swallowed")
+    let modMidUp = state.handleEscapeKey(isKeyDown: false, isAutoRepeat: false, hasSystemModifiers: true, isMagnifierEnabled: false, isPanelOpen: false)
+    checkEqual(modMidUp, EscapeCancelDecision(consumeEvent: true, target: .none), "paired ESC keyUp still swallowed even if modifier changed mid-hold")
+    let afterModMidDown = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, hasSystemModifiers: false, isMagnifierEnabled: false, isPanelOpen: false)
+    let afterModMidUp = state.handleEscapeKey(isKeyDown: false, isAutoRepeat: false, hasSystemModifiers: false, isMagnifierEnabled: false, isPanelOpen: false)
+    checkEqual(afterModMidDown.consumeEvent, false, "post-modifier-edge ESC keyDown passes through cleanly")
+    checkEqual(afterModMidUp.consumeEvent, false, "post-modifier-edge ESC keyUp passes through cleanly")
+
+    // Lost keyUp self-healing: if OS ever drops an ESC keyUp, next non-repeat ESC when closed passes through BOTH keyDown & keyUp!
+    let lostUpDown = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, isMagnifierEnabled: true, isPanelOpen: false)
+    checkEqual(lostUpDown.consumeEvent, true, "initial ESC keyDown swallowed before simulated lost keyUp")
+    let healedDown = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, isMagnifierEnabled: false, isPanelOpen: false)
+    let healedUp = state.handleEscapeKey(isKeyDown: false, isAutoRepeat: false, isMagnifierEnabled: false, isPanelOpen: false)
+    checkEqual(healedDown.consumeEvent, false, "fresh ESC keyDown after lost keyUp passes through")
+    checkEqual(healedUp.consumeEvent, false, "matching ESC keyUp after lost keyUp passes through paired")
 
     // 5. Fn + scroll wheel shrink-to-close is snappy AND restores standard 820x520 (never stuck tiny!)
     var cfg = MagnifierConfig()
@@ -615,6 +669,144 @@ private func testQuickCancelGesturesAndWheelRestore() {
     checkEqual(cfg.lensHeight, 520, "restores standard 520 height from tiny closed state")
 }
 
+private func makeEscEvent(keyDown: Bool, flags: CGEventFlags = [], isAutoRepeat: Bool = false) -> CGEvent {
+    let ev = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: keyDown)!
+    ev.flags = flags
+    if isAutoRepeat {
+        ev.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+    }
+    return ev
+}
+
+private func makeSideMouseEvent(button: Int64, down: Bool) -> CGEvent {
+    let type: CGEventType = down ? .otherMouseDown : .otherMouseUp
+    let ev = CGEvent(
+        mouseEventSource: nil,
+        mouseType: type,
+        mouseCursorPosition: CGPoint(x: 400, y: 400),
+        mouseButton: CGMouseButton(rawValue: UInt32(button)) ?? .center
+    )!
+    ev.setIntegerValueField(.mouseEventButtonNumber, value: button)
+    return ev
+}
+
+private func testCoordinatorEscapeCGEventIntegration(rootDir: String) {
+    print("--- [8/8] Testing SidecarCoordinator CGEvent ESC Integration (Pinned, Dual-Button Synthetic ESC, Panels & Passthrough) ---")
+
+    let modelPath = rootDir + "/resources/voice_command_model.bin"
+    guard let model = try? PhonemeNeuralNet(contentsOf: URL(fileURLWithPath: modelPath)) else {
+        check(false, "failed to load model for coordinator ESC integration test")
+        return
+    }
+
+    let tmpCfgPath = NSTemporaryDirectory() + "superfn-esc-test-\(UUID().uuidString).json"
+    defer { try? FileManager.default.removeItem(atPath: tmpCfgPath) }
+
+    let coord = SidecarCoordinator(config: SidecarConfig(), model: model, modelPath: modelPath, configPath: tmpCfgPath)
+
+    // Simulated thread-safe magnifier config (mirrors BoundlessMagnifierEngine quickCancelFromEventTap)
+    var magCfg = MagnifierConfig()
+    magCfg.enabled = false
+    magCfg.pinned = false
+    var magCancelReasons: [String] = []
+
+    let panelState = PanelDismissState()
+    var dismissedPanels: [PanelDismissState.Target] = []
+
+    coord.isMagnifierEnabledProvider = { magCfg.enabled }
+    coord.onQuickCancelMagnifier = { reason in
+        magCancelReasons.append(reason)
+        let restoreStandard = magCfg.isAtWheelCloseThreshold
+        let patch = MagnifierConfigPatch(
+            enabled: false,
+            lensWidth: restoreStandard ? MagnifierConfig.defaultWidth : nil,
+            lensHeight: restoreStandard ? MagnifierConfig.defaultHeight : nil,
+            pinned: false
+        )
+        patch.apply(to: &magCfg)
+    }
+    coord.isDismissiblePanelOpenProvider = { panelState.isAnyPanelOpen }
+    coord.onQuickDismissPanel = { _ in
+        let target = panelState.claimDismissTarget()
+        if target != .none {
+            dismissedPanels.append(target)
+        }
+    }
+
+    // 1. Both magnifier & panels closed -> 100% passthrough for ESC keyDown & keyUp!
+    checkEqual(coord.handleTapEvent(type: .keyDown, event: makeEscEvent(keyDown: true)), false, "CGEvent ESC keyDown passthrough when all closed")
+    checkEqual(coord.handleTapEvent(type: .keyUp, event: makeEscEvent(keyDown: false)), false, "CGEvent ESC keyUp passthrough when all closed")
+    checkEqual(magCancelReasons.count, 0, "no magnifier cancel when closed")
+    checkEqual(dismissedPanels.count, 0, "no panel dismiss when closed")
+
+    // 2. Pinned magnifier open (`enabled == true && pinned == true`) + physical ESC -> instant unpin & close + paired keyDown/repeat/keyUp swallow!
+    magCfg.enabled = true
+    magCfg.pinned = true
+    magCfg.pinnedCenterX = 720
+    magCfg.pinnedCenterY = 540
+    checkEqual(coord.handleTapEvent(type: .keyDown, event: makeEscEvent(keyDown: true)), true, "pinned magnifier ESC keyDown swallowed")
+    checkEqual(magCfg.enabled, false, "pinned magnifier immediately disabled on ESC")
+    checkEqual(magCfg.pinned, false, "pinned magnifier immediately unpinned on ESC")
+    checkEqual(magCancelReasons, ["esc"], "cancel reason recorded as esc")
+    checkEqual(coord.handleTapEvent(type: .keyDown, event: makeEscEvent(keyDown: true, isAutoRepeat: true)), true, "pinned magnifier ESC autorepeat swallowed")
+    checkEqual(magCancelReasons.count, 1, "autorepeat does not double-cancel pinned magnifier")
+    checkEqual(coord.handleTapEvent(type: .keyUp, event: makeEscEvent(keyDown: false)), true, "pinned magnifier paired ESC keyUp swallowed (no Orca leak)")
+    // Immediately following ESC passes through 100% untouched
+    checkEqual(coord.handleTapEvent(type: .keyDown, event: makeEscEvent(keyDown: true)), false, "post-pinned-dismiss ESC keyDown 100% passthrough")
+    checkEqual(coord.handleTapEvent(type: .keyUp, event: makeEscEvent(keyDown: false)), false, "post-pinned-dismiss ESC keyUp 100% passthrough")
+
+    // 3. Dual side-button chord (▲ btn 4 + ▼ btn 3) synthetic ESC from m575-voice-helper while pinned magnifier is open!
+    magCfg.enabled = true
+    magCfg.pinned = true
+    magCancelReasons.removeAll()
+    checkEqual(coord.handleTapEvent(type: .otherMouseDown, event: makeSideMouseEvent(button: 4, down: true)), false, "btn 4 down observed lossless")
+    checkEqual(coord.handleTapEvent(type: .otherMouseDown, event: makeSideMouseEvent(button: 3, down: true)), false, "btn 3 down enters chord lossless")
+    // m575-voice-helper synthesizes back-to-back keyDown(53) + keyUp(53)
+    checkEqual(coord.handleTapEvent(type: .keyDown, event: makeEscEvent(keyDown: true)), true, "synthetic dual-side-button ESC keyDown swallowed during chord")
+    checkEqual(magCfg.enabled, false, "synthetic dual-side-button ESC instantly closes pinned magnifier")
+    checkEqual(magCfg.pinned, false, "synthetic dual-side-button ESC clears pinned flag")
+    checkEqual(coord.handleTapEvent(type: .keyUp, event: makeEscEvent(keyDown: false)), true, "synthetic dual-side-button ESC keyUp swallowed paired")
+    checkEqual(coord.handleTapEvent(type: .otherMouseUp, event: makeSideMouseEvent(button: 4, down: false)), false, "btn 4 release lossless")
+    checkEqual(coord.handleTapEvent(type: .otherMouseUp, event: makeSideMouseEvent(button: 3, down: false)), false, "btn 3 release lossless")
+    // Subsequent ESC passes through 100% untouched
+    checkEqual(coord.handleTapEvent(type: .keyDown, event: makeEscEvent(keyDown: true)), false, "ESC after synthetic dismiss passes through")
+    checkEqual(coord.handleTapEvent(type: .keyUp, event: makeEscEvent(keyDown: false)), false, "ESC keyUp after synthetic dismiss passes through")
+
+    // 4. MenuBarHubPanel open -> ESC cleanly dismisses Hub & swallows paired keyDown + keyUp!
+    panelState.setHubOpen(true)
+    checkEqual(coord.handleTapEvent(type: .keyDown, event: makeEscEvent(keyDown: true)), true, "MenuBarHubPanel ESC keyDown swallowed")
+    checkEqual(panelState.isAnyPanelOpen, false, "MenuBarHubPanel open state synchronously cleared")
+    checkEqual(dismissedPanels, [.menuBarHub], "MenuBarHubPanel claimed as dismiss target")
+    checkEqual(coord.handleTapEvent(type: .keyUp, event: makeEscEvent(keyDown: false)), true, "MenuBarHubPanel paired ESC keyUp swallowed")
+    checkEqual(coord.handleTapEvent(type: .keyDown, event: makeEscEvent(keyDown: true)), false, "next ESC after Hub close 100% passthrough")
+    checkEqual(coord.handleTapEvent(type: .keyUp, event: makeEscEvent(keyDown: false)), false, "next ESC keyUp after Hub close 100% passthrough")
+
+    // 5. Standalone floating deck expanded -> ESC cleanly collapses deck & swallows paired keyDown + keyUp!
+    dismissedPanels.removeAll()
+    panelState.setExpandedDeck(true)
+    checkEqual(coord.handleTapEvent(type: .keyDown, event: makeEscEvent(keyDown: true)), true, "standalone deck ESC keyDown swallowed")
+    checkEqual(panelState.isAnyPanelOpen, false, "standalone deck open state synchronously cleared")
+    checkEqual(dismissedPanels, [.standaloneDeck], "standalone deck claimed as dismiss target")
+    checkEqual(coord.handleTapEvent(type: .keyUp, event: makeEscEvent(keyDown: false)), true, "standalone deck paired ESC keyUp swallowed")
+
+    // 6. Modifier pressed mid-hold on ESC (keyDown bare, keyUp with Command) -> paired keyUp still swallowed!
+    magCfg.enabled = true
+    checkEqual(coord.handleTapEvent(type: .keyDown, event: makeEscEvent(keyDown: true, flags: [])), true, "bare ESC keyDown swallowed")
+    checkEqual(coord.handleTapEvent(type: .keyUp, event: makeEscEvent(keyDown: false, flags: [.maskCommand])), true, "ESC keyUp with Cmd still swallowed paired")
+    checkEqual(coord.handleTapEvent(type: .keyDown, event: makeEscEvent(keyDown: true, flags: [])), false, "next ESC keyDown unaffected after mid-hold modifier")
+    checkEqual(coord.handleTapEvent(type: .keyUp, event: makeEscEvent(keyDown: false, flags: [])), false, "next ESC keyUp unaffected after mid-hold modifier")
+
+    // 7. Cmd+Opt+ESC (Force Quit) while magnifier & Hub open -> 100% passthrough!
+    magCfg.enabled = true
+    panelState.setHubOpen(true)
+    checkEqual(coord.handleTapEvent(type: .keyDown, event: makeEscEvent(keyDown: true, flags: [.maskCommand, .maskAlternate])), false, "Cmd+Opt+ESC keyDown 100% passthrough")
+    checkEqual(coord.handleTapEvent(type: .keyUp, event: makeEscEvent(keyDown: false, flags: [.maskCommand, .maskAlternate])), false, "Cmd+Opt+ESC keyUp 100% passthrough")
+    checkEqual(magCfg.enabled, true, "Cmd+Opt+ESC leaves magnifier untouched")
+    checkEqual(panelState.isAnyPanelOpen, true, "Cmd+Opt+ESC leaves Hub untouched")
+
+    coord.stop()
+}
+
 @main
 enum SuperFnTestRunner {
     static func main() {
@@ -626,6 +818,7 @@ enum SuperFnTestRunner {
         testConfigSchemaMigration()
         testFnWheelGestureStateMachine()
         testQuickCancelGesturesAndWheelRestore()
+        testCoordinatorEscapeCGEventIntegration(rootDir: rootDir)
 
         print("\n=== SuperFnTests Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 { exit(1) }

@@ -42,10 +42,73 @@ struct FnRightClickCancelDecision: Equatable, Sendable {
     let triggeredFirstGestureInHold: Bool
 }
 
-/// Output of evaluating `ESC` (`keyCode 53`) when the magnifier is open vs closed.
+/// Target surface dismissed by a conditional `ESC` (`keyCode 53`) press.
+enum EscapeDismissTarget: Equatable, Sendable {
+    case none
+    case magnifier
+    case panel
+}
+
+/// Output of evaluating `ESC` (`keyCode 53`) across magnifier (following or pinned) and expanded UI panels.
 struct EscapeCancelDecision: Equatable, Sendable {
     let consumeEvent: Bool
-    let shouldCancelMagnifier: Bool
+    let target: EscapeDismissTarget
+
+    var shouldCancelMagnifier: Bool { target == .magnifier }
+    var shouldDismissPanel: Bool { target == .panel }
+
+    init(consumeEvent: Bool, target: EscapeDismissTarget = .none) {
+        self.consumeEvent = consumeEvent
+        self.target = target
+    }
+}
+
+/// Lock-protected snapshot of open SuperFn UI panels (`MenuBarHubPanel` & standalone floating deck)
+/// so `CGEventTap` can synchronously decide conditional `ESC` interception without blocking or deadlocking MainActor.
+final class PanelDismissState: @unchecked Sendable {
+    enum Target: Equatable, Sendable {
+        case none
+        case menuBarHub
+        case standaloneDeck
+    }
+
+    private let lock = NSLock()
+    private var hubOpen: Bool = false
+    private var expandedDeck: Bool = false
+
+    var isAnyPanelOpen: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return hubOpen || expandedDeck
+    }
+
+    func setHubOpen(_ open: Bool) {
+        lock.lock()
+        hubOpen = open
+        lock.unlock()
+    }
+
+    func setExpandedDeck(_ expanded: Bool) {
+        lock.lock()
+        expandedDeck = expanded
+        lock.unlock()
+    }
+
+    /// Synchronously claims and clears the highest-priority open panel so a follow-up `ESC` passes straight
+    /// through to underlying apps even while the 120ms close fade-out animation is still finishing.
+    func claimDismissTarget() -> Target {
+        lock.lock()
+        defer { lock.unlock() }
+        if hubOpen {
+            hubOpen = false
+            return .menuBarHub
+        }
+        if expandedDeck {
+            expandedDeck = false
+            return .standaloneDeck
+        }
+        return .none
+    }
 }
 
 /// Pure, unit-testable state machine for zero-click `Fn` (physical `keyCode 63 / .maskSecondaryFn` OR mouse `btn 4`)
@@ -306,32 +369,51 @@ final class FnWheelGestureState: @unchecked Sendable {
         }
     }
 
-    /// Handles `ESC` (`keyCode 53`) strictly when the magnifier is enabled (`isMagnifierEnabled == true`).
-    /// Consumes `keyDown`, any key-repeat while still held, and matching `keyUp` so the underlying app never sees it.
-    /// When the magnifier is closed (`isMagnifierEnabled == false`), `ESC` passes through 100% untouched.
+    /// Handles `ESC` (`keyCode 53`) strictly when a SuperFn surface is active:
+    /// 1. Optical magnifier open (following OR pinned) -> immediately dismisses magnifier.
+    /// 2. MenuBarHubPanel or standalone floating deck expanded -> cleanly dismisses panel.
+    /// 3. Neither open -> passes `keyDown` & `keyUp` through 100% untouched.
+    ///
+    /// Consumes `keyDown`, any `auto-repeat` while still held, and the paired `keyUp` (even if
+    /// modifier flags change before release) so no orphan `keyUp 53` leaks to foreground apps.
     func handleEscapeKey(
         isKeyDown: Bool,
         isAutoRepeat: Bool,
-        isMagnifierEnabled: Bool
+        hasSystemModifiers: Bool = false,
+        isMagnifierEnabled: Bool,
+        isPanelOpen: Bool = false
     ) -> EscapeCancelDecision {
         lock.lock()
         defer { lock.unlock() }
 
         if isKeyDown {
             if isAutoRepeat && pendingSuppressedEscapeKeyUp {
-                return EscapeCancelDecision(consumeEvent: true, shouldCancelMagnifier: false)
+                return EscapeCancelDecision(consumeEvent: true, target: .none)
             }
-            guard isMagnifierEnabled else {
-                return EscapeCancelDecision(consumeEvent: false, shouldCancelMagnifier: false)
+            if hasSystemModifiers {
+                if !isAutoRepeat {
+                    pendingSuppressedEscapeKeyUp = false
+                }
+                return EscapeCancelDecision(consumeEvent: false, target: .none)
             }
-            pendingSuppressedEscapeKeyUp = true
-            return EscapeCancelDecision(consumeEvent: true, shouldCancelMagnifier: true)
+            if isMagnifierEnabled {
+                pendingSuppressedEscapeKeyUp = true
+                return EscapeCancelDecision(consumeEvent: true, target: .magnifier)
+            }
+            if isPanelOpen {
+                pendingSuppressedEscapeKeyUp = true
+                return EscapeCancelDecision(consumeEvent: true, target: .panel)
+            }
+            if !isAutoRepeat {
+                pendingSuppressedEscapeKeyUp = false
+            }
+            return EscapeCancelDecision(consumeEvent: false, target: .none)
         } else {
             if pendingSuppressedEscapeKeyUp {
                 pendingSuppressedEscapeKeyUp = false
-                return EscapeCancelDecision(consumeEvent: true, shouldCancelMagnifier: false)
+                return EscapeCancelDecision(consumeEvent: true, target: .none)
             }
-            return EscapeCancelDecision(consumeEvent: false, shouldCancelMagnifier: false)
+            return EscapeCancelDecision(consumeEvent: false, target: .none)
         }
     }
 
@@ -548,6 +630,10 @@ final class SidecarCoordinator: @unchecked Sendable {
     var isMagnifierEnabledProvider: (() -> Bool)?
     /// Immediate magnifier dismiss callback invoked from `CGEventTap` (`"esc"` or `"fn_right_click"`).
     var onQuickCancelMagnifier: ((String) -> Void)?
+    /// Thread-safe check whether `MenuBarHubPanel` or standalone floating deck is currently expanded.
+    var isDismissiblePanelOpenProvider: (() -> Bool)?
+    /// Immediate UI panel dismiss callback invoked from `CGEventTap` (`"esc"`).
+    var onQuickDismissPanel: ((String) -> Void)?
     /// High-frequency Quartz pointer location callback (`CGEvent.location`, top-left origin) while magnifier is open.
     var onCursorQuartzLocation: ((CGPoint) -> Void)?
     /// Notifies Boundless UI about live Fn listening state & transient intent pulse.
@@ -919,8 +1005,8 @@ final class SidecarCoordinator: @unchecked Sendable {
     // MARK: - Event Tap Callback (Dual-Signal: Mouse btn 3/4 + Fn 63 + Fn-Wheel Magnifier)
 
     /// Returns `true` when the event should be consumed (ONLY for Fn/btn4 + scrollWheel, Fn/btn4 + right-click dismiss,
-    /// conditional ESC dismiss while magnifier is open, and suppressed Tap Enter).
-    private func handleTapEvent(type: CGEventType, event: CGEvent) -> Bool {
+    /// conditional ESC dismiss while magnifier or expanded panel is open, and suppressed Tap Enter).
+    func handleTapEvent(type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             SidecarLogger.shared.warn("CGEventTap disabled (\(type.rawValue)); resetting state and re-enabling...")
             wheelGestureState.resetAll()
@@ -1013,10 +1099,9 @@ final class SidecarCoordinator: @unchecked Sendable {
             return true
         }
 
-        let cfg = currentConfig()
-
         // 1. Handle ERGO M575 side buttons (btn 3 & btn 4; btn 2 already bypassed at callback entry!)
         if type == .otherMouseDown || type == .otherMouseUp {
+            let cfg = currentConfig()
             let btn = event.getIntegerValueField(.mouseEventButtonNumber)
             let upBtn: Int64 = cfg.mouse.swapButtons ? 3 : 4
             let downBtn: Int64 = cfg.mouse.swapButtons ? 4 : 3
@@ -1027,28 +1112,34 @@ final class SidecarCoordinator: @unchecked Sendable {
             return false
         }
 
-        // 2. Conditional ESC (keyCode 53) instant dismiss ONLY when magnifier is open (100% passthrough when closed!)
-        //    and suppress synthetic Tap Enter (keyCode 36) emitted immediately after quick btn 4 + wheel/right-click.
+        // 2. Conditional ESC (keyCode 53) instant dismiss ONLY when magnifier or expanded panel is open
+        //    (100% zero-delay passthrough when closed!) and suppress synthetic Tap Enter (keyCode 36)
+        //    emitted immediately after quick btn 4 + wheel/right-click.
         if type == .keyDown || type == .keyUp {
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
             if keyCode == 53 {
                 let hasSystemModifiers = !event.flags.intersection([.maskCommand, .maskControl, .maskAlternate]).isEmpty
-                if !hasSystemModifiers {
-                    let isAutoRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-                    let magEnabled = isMagnifierEnabledProvider?() ?? false
-                    let escDecision = wheelGestureState.handleEscapeKey(
-                        isKeyDown: type == .keyDown,
-                        isAutoRepeat: isAutoRepeat,
-                        isMagnifierEnabled: magEnabled
-                    )
-                    if escDecision.shouldCancelMagnifier {
-                        SidecarLogger.shared.info("Quick-cancelled magnifier via ESC (swallowed)")
-                        onQuickCancelMagnifier?("esc")
-                    }
-                    if escDecision.consumeEvent {
-                        return true
-                    }
+                let isAutoRepeat = (type == .keyDown) && (event.getIntegerValueField(.keyboardEventAutorepeat) != 0)
+                let magEnabled = isMagnifierEnabledProvider?() ?? false
+                let panelOpen = isDismissiblePanelOpenProvider?() ?? false
+                let escDecision = wheelGestureState.handleEscapeKey(
+                    isKeyDown: type == .keyDown,
+                    isAutoRepeat: isAutoRepeat,
+                    hasSystemModifiers: hasSystemModifiers,
+                    isMagnifierEnabled: magEnabled,
+                    isPanelOpen: panelOpen
+                )
+                switch escDecision.target {
+                case .magnifier:
+                    SidecarLogger.shared.info("Quick-cancelled magnifier via ESC (swallowed)")
+                    onQuickCancelMagnifier?("esc")
+                case .panel:
+                    SidecarLogger.shared.info("Quick-dismissed SuperFn panel via ESC (swallowed)")
+                    onQuickDismissPanel?("esc")
+                case .none:
+                    break
                 }
+                return escDecision.consumeEvent
             } else if keyCode == 36 {
                 let now = ProcessInfo.processInfo.systemUptime
                 if wheelGestureState.shouldSuppressReturnKey(isKeyDown: type == .keyDown, now: now) {
