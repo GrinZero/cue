@@ -27,6 +27,12 @@ if [ ! -f "$MODEL_SRC" ]; then
     exit 1
 fi
 
+LICENSE_SRC="$ROOT_DIR/LICENSE"
+if [ ! -s "$LICENSE_SRC" ]; then
+    echo "[build-cue] ERROR: Missing LICENSE file at $LICENSE_SRC" >&2
+    exit 1
+fi
+
 echo "[build-cue] Building Cue.app v${VERSION} (${BUILD_NUMBER}) -> $APP_DIR (live daemon untouched)..."
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RES_DIR"
@@ -85,6 +91,7 @@ swiftc -O -parse-as-library \
     -o "$MACOS_DIR/Cue"
 
 cp "$MODEL_SRC" "$RES_DIR/voice_command_model.bin"
+cp "$LICENSE_SRC" "$RES_DIR/LICENSE"
 
 cat > "$CONTENTS_DIR/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -113,6 +120,8 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 GrinZero. Licensed under GNU AGPL v3.0.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Cue 需要访问麦克风以在桌面/非输入框场景下识别语音意图。</string>
     <key>NSSpeechRecognitionUsageDescription</key>
@@ -125,6 +134,7 @@ EOF
 
 test -x "$MACOS_DIR/Cue"
 test -s "$RES_DIR/voice_command_model.bin"
+test -s "$RES_DIR/LICENSE"
 test -s "$CONTENTS_DIR/Info.plist"
 
 codesign -f -s - --identifier io.grinzero.cue "$APP_DIR"

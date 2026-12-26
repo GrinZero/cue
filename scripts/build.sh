@@ -23,6 +23,12 @@ if [ ! -f "$MODEL_SRC" ]; then
     exit 1
 fi
 
+LICENSE_SRC="$ROOT_DIR/LICENSE"
+if [ ! -s "$LICENSE_SRC" ]; then
+    echo "[build] ERROR: Missing LICENSE file at $LICENSE_SRC" >&2
+    exit 1
+fi
+
 echo "[build] Building $APP_DIR ..."
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RES_DIR"
@@ -60,6 +66,7 @@ swiftc -O -parse-as-library \
     -o "$MACOS_DIR/VoiceCommandSidecar"
 
 cp "$MODEL_SRC" "$RES_DIR/voice_command_model.bin"
+cp "$LICENSE_SRC" "$RES_DIR/LICENSE"
 
 cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -88,6 +95,8 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 GrinZero. Licensed under GNU AGPL v3.0.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>VoiceCommandSidecar 需要访问麦克风以实现双路并行收音，在无输入框桌面场景或交叉验证时识别您的语音指令。</string>
     <key>NSSpeechRecognitionUsageDescription</key>

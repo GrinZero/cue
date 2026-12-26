@@ -74,3 +74,7 @@ make test   # Verifies PyTorch <-> Swift parity across resources/test_vectors.js
 3. `make test` reports 0 failures across both suites.
 4. `make package` produces a clean `.zip`, `.dmg`, and `SHA256SUMS.txt` in `build/release/`.
 5. CI workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) passes on `main`.
+
+## Licensing
+
+Cue is licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). By submitting a contribution, you agree that your work will be licensed under the same terms.
