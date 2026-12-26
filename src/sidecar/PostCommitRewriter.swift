@@ -368,6 +368,54 @@ final class PostCommitRewriter {
         )
     }
 
+    /// Safely erases WeType's committed command text (with full P0-2 / P0-3 verification and selection restore)
+    /// without dispatching any system shortcut — used for in-app intents such as controlling the Boundless Magnifier.
+    func eraseCommittedUtteranceOnly(
+        snapshot: AXTextSnapshot,
+        diff: TextDiffResult,
+        expectedAfterValue: String?
+    ) -> (ok: Bool, backspacesSent: Int, abortReason: String?) {
+        let deleteCount = diff.charCount
+        guard deleteCount > 0 else {
+            return (true, 0, nil)
+        }
+        guard diff.isIntegrityValid else {
+            return (false, 0, diff.integrityFailureReason ?? "diff_integrity_invalid")
+        }
+        guard let expectedVal = expectedAfterValue else {
+            return (false, 0, "missing_expected_after_value")
+        }
+        let verification = targetVerifier.verifyTarget(
+            snapshot: snapshot,
+            expectedValue: expectedVal,
+            expectedCaretUTF16: diff.expectedCaretUTF16
+        )
+        if case .failed(let reason) = verification {
+            return (false, 0, reason)
+        }
+
+        for i in 0..<deleteCount {
+            keyPoster.postKeyTap(keyCode: VirtualKey.deleteKey, flags: [])
+            if i + 1 < deleteCount {
+                keyPoster.sleepMs(backspaceDelayMs)
+            }
+        }
+        keyPoster.sleepMs(postBackspaceSettleMs)
+
+        if let origSel = snapshot.beforeSelectedText, !origSel.isEmpty {
+            let savedClip = pasteboard.saveSnapshot()
+            pasteboard.setString(origSel)
+            keyPoster.sleepMs(15)
+            keyPoster.postKeyTap(keyCode: VirtualKey.ansiV, flags: [.maskCommand])
+            let verified = verifyRestoredValue(snapshot: snapshot)
+            pasteboard.restoreSnapshot(savedClip)
+            if verified, let origRange = snapshot.beforeRange {
+                targetVerifier.restoreSelectedRange(origRange, for: snapshot)
+            }
+        }
+        return (true, deleteCount, nil)
+    }
+
     /// Polls `targetVerifier.readCurrentValue` (up to 6 × 20ms = 120ms) to confirm `beforeValue`
     /// has been losslessly restored before firing any follow-up shortcut like `⌘S`.
     private func verifyRestoredValue(snapshot: AXTextSnapshot) -> Bool {
