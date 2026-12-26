@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ERGO M575 · 2 Side Buttons → 6 Actions</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--foreground, #0f172a);
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif);
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .board {
+    background: var(--card, #f8fafc);
+    color: var(--card-foreground, #0f172a);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: var(--radius, 12px);
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border, #e2e8f0);
+  }
+
+  .title-group {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .eyebrow {
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--chart-1, #2563eb);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .eyebrow-sep {
+    color: var(--muted-foreground, #94a3b8);
+  }
+
+  .headline {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 800;
+    letter-spacing: -0.015em;
+    color: var(--foreground, #0f172a);
+  }
+
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .spec-chip {
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted-foreground, #64748b);
+    background: var(--background, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    padding: 4px 9px;
+    border-radius: 6px;
+  }
+
+  .lang-switch {
+    display: inline-flex;
+    background: var(--muted, #e2e8f0);
+    padding: 2px;
+    border-radius: 7px;
+    gap: 2px;
+  }
+
+  .lang-btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground, #64748b);
+    font-family: var(--font-mono, ui-monospace, Menlo, monospace);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+
+  .lang-btn:hover {
+    background: var(--accent, #cbd5e1);
+    color: var(--accent-foreground, #0f172a);
+  }
+
+  .lang-btn.active {
+    background: var(--primary, #0f172a);
+    color: var(--primary-foreground, #ffffff);
+  }
+
+  .main-grid {
+    display: grid;
+    grid-template-columns: 248px 1fr;
+    gap: 14px;
+    align-items: stretch;
+  }
+
+  @media (max-width: 700px) {
+    .main-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .cad-box {
+    background: var(--background, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: calc(var(--radius, 12px) - 2px);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    position: relative;
+  }
+
+  .cad-top {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--font-mono, ui-monospace, Menlo, monospace);
+    font-size: 10.5px;
+    color: var(--muted-foreground, #64748b);
+    font-weight: 600;
+  }
+
+  .svg-wrap {
+    width: 100%;
+    max-width: 215px;
+    margin: 4px auto;
+  }
+
+  .cad-foot {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    border-top: 1px dashed var(--border, #e2e8f0);
+    padding-top: 8px;
+    font-size: 11.5px;
+    color: var(--muted-foreground, #64748b);
+  }
+
+  .cad-foot-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .matrix-col {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    justify-content: space-between;
+  }
+
+  .row-card {
+    background: var(--background, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: calc(var(--radius, 12px) - 2px);
+    padding: 12px 14px;
+    transition: border-color 0.15s ease;
+  }
+
+  .row-up { border-left: 4px solid var(--chart-1, #2563eb); }
+  .row-down { border-left: 4px solid var(--chart-2, #d97706); }
+  .row-chord { border-left: 4px solid var(--chart-3, #7c3aed); }
+
+  .row-card.pulsed {
+    border-color: var(--ring, #2563eb);
+  }
+
+  .row-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .row-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13.5px;
+    font-weight: 700;
+  }
+
+  .pill-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  .d-up { background: var(--chart-1, #2563eb); }
+  .d-down { background: var(--chart-2, #d97706); }
+  .d-chord { background: var(--chart-3, #7c3aed); }
+
+  .hid-meta {
+    font-family: var(--font-mono, ui-monospace, Menlo, monospace);
+    font-size: 10.5px;
+    color: var(--muted-foreground, #64748b);
+    background: var(--muted, #f1f5f9);
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-weight: 600;
+  }
+
+  .cells {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  @media (max-width: 500px) {
+    .cells {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .cell {
+    background: var(--card, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 7px;
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .cell-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .gesture-tag {
+    font-family: var(--font-mono, ui-monospace, Menlo, monospace);
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--muted-foreground, #64748b);
+    letter-spacing: 0.01em;
+  }
+
+  .kbd {
+    font-family: var(--font-mono, ui-monospace, Menlo, monospace);
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--background, #ffffff);
+    color: var(--foreground, #0f172a);
+    border: 1px solid var(--border, #cbd5e1);
+  }
+
+  .cell-act {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--foreground, #0f172a);
+  }
+
+  .cell-sub {
+    font-size: 11.5px;
+    color: var(--muted-foreground, #64748b);
+  }
+
+  .rail {
+    background: var(--background, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: calc(var(--radius, 12px) - 2px);
+    padding: 11px 14px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .rail-flow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .r-step {
+    background: var(--card, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+    padding: 3px 9px;
+    border-radius: 999px;
+  }
+
+  .r-sep {
+    color: var(--muted-foreground, #94a3b8);
+    font-family: var(--font-mono, monospace);
+  }
+
+  .rail-note {
+    font-family: var(--font-mono, ui-monospace, Menlo, monospace);
+    font-size: 11px;
+    color: var(--muted-foreground, #64748b);
+    font-weight: 600;
+  }
+
+  .svg-hit { cursor: pointer; transition: filter 0.14s ease; }
+  .svg-hit:hover { filter: brightness(1.12); }
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="header">
+    <div class="title-group">
+      <div class="eyebrow">
+        <span>LOGITECH ERGO M575</span>
+        <span class="eyebrow-sep">/</span>
+        <span id="eyebrow-sub">2 SIDE BUTTONS × TAP/HOLD = 6 ACTIONS</span>
+      </div>
+      <h1 class="headline" id="main-title">单手语音输入与截图闭环 · 3×2 空间状态机</h1>
+    </div>
+    <div class="header-right">
+      <span class="spec-chip">Swift CGEventTap · 60 KB</span>
+      <span class="spec-chip" id="chip-mid">中键 100% 原生直通</span>
+      <div class="lang-switch">
+        <button class="lang-btn active" id="l-zh" onclick="setLang('zh')">中文</button>
+        <button class="lang-btn" id="l-en" onclick="setLang('en')">EN</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="main-grid">
+    <!-- Left: Precision Hardware Schematic -->
+    <div class="cad-box">
+      <div class="cad-top">
+        <span>BLE HID 046D:B027</span>
+        <span>R = 5mm ZONE</span>
+      </div>
+
+      <div class="svg-wrap">
+        <svg viewBox="0 0 230 272" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg">
+          <!-- Sculpted M575 chassis -->
+          <path d="M76,18 C126,10 182,28 198,80 C212,126 214,192 194,236 C176,268 130,274 90,267 C54,260 35,231 35,194 C35,169 19,151 17,121 C15,83 39,56 60,47 C64,30 66,20 76,18 Z"
+                fill="var(--secondary, #e2e8f0)" stroke="var(--border, #94a3b8)" stroke-width="1.8"/>
+
+          <!-- Ergonomic palm ridge line -->
+          <path d="M94,122 C118,162 124,212 108,262" fill="none" stroke="var(--border, #94a3b8)" stroke-width="1" stroke-dasharray="3,3" opacity="0.7"/>
+
+          <!-- Trackball cavity + Cobalt Trackball -->
+          <circle cx="50" cy="120" r="35" fill="var(--muted, #cbd5e1)" stroke="var(--border, #94a3b8)" stroke-width="1.4"/>
+          <circle cx="48" cy="120" r="30.5" fill="var(--chart-4, #0284c7)"/>
+          <ellipse cx="39" cy="109" rx="10" ry="6" transform="rotate(-25 39 109)" fill="#ffffff" opacity="0.34"/>
+          <text x="48" y="124" text-anchor="middle" font-size="9.5" font-weight="700" fill="#ffffff" id="svg-ball">轨迹球</text>
+
+          <!-- Left Button (Button 1) -->
+          <path d="M96,19 C113,16 129,18 131,20 L131,106 L94,106 L94,69 L78,69 L78,28 C82,22 89,20 96,19 Z"
+                fill="var(--background, #ffffff)" stroke="var(--border, #94a3b8)" stroke-width="1.4"/>
+          <text x="113" y="90" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--muted-foreground, #64748b)" id="svg-lmb">左键</text>
+
+          <!-- Right Button (Button 2) -->
+          <path d="M153,22 C175,29 190,49 196,78 L194,106 L153,106 Z"
+                fill="var(--background, #ffffff)" stroke="var(--border, #94a3b8)" stroke-width="1.4"/>
+          <text x="174" y="90" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--muted-foreground, #64748b)" id="svg-rmb">右键</text>
+
+          <!-- Scroll Wheel / Middle Button (Passthrough) -->
+          <rect x="134" y="34" width="16" height="44" rx="8"
+                fill="var(--muted, #cbd5e1)" stroke="var(--border, #64748b)" stroke-width="1.4" stroke-dasharray="3,2"/>
+          <text x="142" y="120" text-anchor="middle" font-size="9" font-weight="700" fill="var(--muted-foreground, #64748b)" id="svg-mmb">中键直通</text>
+
+          <!-- Upper Side Button (Button 5 -> ▲) -->
+          <g class="svg-hit" onclick="pulse('r-up')">
+            <rect x="71" y="28" width="20" height="24" rx="4.5"
+                  fill="var(--chart-1, #2563eb)" stroke="#ffffff" stroke-width="1.5"/>
+            <text x="81" y="44" text-anchor="middle" font-size="9.5" font-weight="800" fill="#ffffff">▲5</text>
+          </g>
+
+          <!-- Seam Chord Marker (▲+▼) -->
+          <g class="svg-hit" onclick="pulse('r-chord')">
+            <circle cx="67" cy="54" r="7" fill="var(--chart-3, #7c3aed)" stroke="#ffffff" stroke-width="1.3"/>
+            <text x="67" y="57" text-anchor="middle" font-size="8.5" font-weight="800" fill="#ffffff">+</text>
+          </g>
+
+          <!-- Lower Side Button (Button 4 -> ▼) -->
+          <g class="svg-hit" onclick="pulse('r-down')">
+            <rect x="71" y="55" width="20" height="24" rx="4.5"
+                  fill="var(--chart-2, #d97706)" stroke="#ffffff" stroke-width="1.5"/>
+            <text x="81" y="71" text-anchor="middle" font-size="9.5" font-weight="800" fill="#ffffff">▼4</text>
+          </g>
+
+          <!-- 5mm Index Finger Ergonomic Arc -->
+          <circle cx="88" cy="54" r="32" fill="none" stroke="var(--chart-1, #2563eb)" stroke-width="1.2" stroke-dasharray="4,3" opacity="0.65"/>
+
+          <!-- Callout text inside palm area -->
+          <text x="122" y="176" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--foreground, #0f172a)" id="svg-cap1">食指微移 5mm 盲操全覆盖</text>
+          <text x="122" y="193" text-anchor="middle" font-size="10" fill="var(--muted-foreground, #64748b)" id="svg-cap2">▲ 前推输入 · ▼ 后退删改</text>
+          <text x="122" y="209" text-anchor="middle" font-size="10" fill="var(--muted-foreground, #64748b)" id="svg-cap3">+ 骑缝双按：截图与退出</text>
+        </svg>
+      </div>
+
+      <div class="cad-foot">
+        <div class="cad-foot-row">
+          <span id="foot-k1">Unity / Blender 视口</span>
+          <strong style="color:var(--foreground,#0f172a);" id="foot-v1">零冲突</strong>
+        </div>
+        <div class="cad-foot-row">
+          <span id="foot-k2">后台常驻内存</span>
+          <strong style="font-family:var(--font-mono,monospace);color:var(--foreground,#0f172a);">&lt; 11 MB · 0% CPU</strong>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: 3x2 Spatial-Temporal Matrix -->
+    <div class="matrix-col">
+      <!-- Row 1: Upper Button -->
+      <div class="row-card row-up" id="r-up">
+        <div class="row-head">
+          <div class="row-title">
+            <span class="pill-dot d-up"></span>
+            <span id="r1-title">▲ 上侧键 · 正向推进（输入 &amp; 发送）</span>
+          </div>
+          <span class="hid-meta">Button 5 · btn=4</span>
+        </div>
+        <div class="cells">
+          <div class="cell">
+            <div class="cell-top">
+              <span class="gesture-tag" id="r1-c1-g">HOLD ≥ 190ms · 按住</span>
+              <span class="kbd">Hold Fn</span>
+            </div>
+            <div class="cell-act" id="r1-c1-a">按住语音输入，松手上屏</div>
+            <div class="cell-sub" id="r1-c1-s">对讲机直觉，说完松开食指即转文字</div>
+          </div>
+          <div class="cell">
+            <div class="cell-top">
+              <span class="gesture-tag" id="r1-c2-g">TAP &lt; 190ms · 轻点</span>
+              <span class="kbd">Enter ↵</span>
+            </div>
+            <div class="cell-act" id="r1-c2-a">确认 / 直接发送</div>
+            <div class="cell-sub" id="r1-c2-s">手指免换键即发；配键盘 ⇧Shift 换行</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Row 2: Lower Button -->
+      <div class="row-card row-down" id="r-down">
+        <div class="row-head">
+          <div class="row-title">
+            <span class="pill-dot d-down"></span>
+            <span id="r2-title">▼ 下侧键 · 反向回退（精修 &amp; 快删）</span>
+          </div>
+          <span class="hid-meta">Button 4 · btn=3</span>
+        </div>
+        <div class="cells">
+          <div class="cell">
+            <div class="cell-top">
+              <span class="gesture-tag" id="r2-c1-g">TAP &lt; 240ms · 轻点</span>
+              <span class="kbd">⌫ Delete</span>
+            </div>
+            <div class="cell-act" id="r2-c1-a">退格删单字</div>
+            <div class="cell-sub" id="r2-c1-s">修句末标点或错字，高频连点零误触</div>
+          </div>
+          <div class="cell">
+            <div class="cell-top">
+              <span class="gesture-tag" id="r2-c2-g">HOLD ≥ 240ms · 按住</span>
+              <span class="kbd">Auto ⌫</span>
+            </div>
+            <div class="cell-act" id="r2-c2-a">高速连续退格 (~22字/秒)</div>
+            <div class="cell-sub" id="r2-c2-s">整句快速回删，松手立停不粘连</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Row 3: Seam Chord -->
+      <div class="row-card row-chord" id="r-chord">
+        <div class="row-head">
+          <div class="row-title">
+            <span class="pill-dot d-chord"></span>
+            <span id="r3-title">▲ + ▼ 骑缝同按 · 视觉截捕与退出</span>
+          </div>
+          <span class="hid-meta">Seam Chord</span>
+        </div>
+        <div class="cells">
+          <div class="cell">
+            <div class="cell-top">
+              <span class="gesture-tag" id="r3-c1-g">CHORD TAP &lt; 240ms · 骑缝点</span>
+              <span class="kbd">F1</span>
+            </div>
+            <div class="cell-act" id="r3-c1-a">Snipaste 区域截图</div>
+            <div class="cell-sub" id="r3-c1-s">食指压两键缝隙一按出准星，点 ▲ 确认</div>
+          </div>
+          <div class="cell">
+            <div class="cell-top">
+              <span class="gesture-tag" id="r3-c2-g">CHORD HOLD ≥ 240ms · 骑缝按</span>
+              <span class="kbd">ESC</span>
+            </div>
+            <div class="cell-act" id="r3-c2-a">退出截图 / 关弹窗 / 取消</div>
+            <div class="cell-sub" id="r3-c2-s">按满 0.24s 当场触发，彻底告别伸手够键盘</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom Single-Hand Loop Rail -->
+  <div class="rail">
+    <div class="rail-flow" id="rail-steps">
+      <span class="r-step">按住 ▲ 说话 (Fn)</span>
+      <span class="r-sep">→</span>
+      <span class="r-step">点 ▼ 修错字 (⌫)</span>
+      <span class="r-sep">→</span>
+      <span class="r-step">点 ▲ 发送 (↵)</span>
+      <span class="r-sep">｜</span>
+      <span class="r-step">骑缝点 ▲+▼ 截图 (F1)</span>
+      <span class="r-sep">/</span>
+      <span class="r-step">骑缝按 ▲+▼ 退出 (ESC)</span>
+    </div>
+    <span class="rail-note" id="rail-right">ONE-HAND AI WORKFLOW · ZERO KEYBOARD REACH</span>
+  </div>
+</div>
+
+<script>
+  const i18n = {
+    zh: {
+      eyebrowSub: '2 SIDE BUTTONS × TAP/HOLD = 6 ACTIONS',
+      mainTitle: '单手语音输入与截图闭环 · 3×2 空间状态机',
+      chipMid: '中键 100% 原生直通',
+      svgBall: '轨迹球', svgLmb: '左键', svgRmb: '右键', svgMmb: '中键直通',
+      svgCap1: '食指微移 5mm 盲操全覆盖',
+      svgCap2: '▲ 前推输入 · ▼ 后退删改',
+      svgCap3: '+ 骑缝双按：截图与退出',
+      footK1: 'Unity / Blender 视口', footV1: '零冲突',
+      footK2: '后台常驻内存',
+      r1Title: '▲ 上侧键 · 正向推进（输入 & 发送）',
+      r1c1g: 'HOLD ≥ 190ms · 按住', r1c1a: '按住语音输入，松手上屏', r1c1s: '对讲机直觉，说完松开食指即转文字',
+      r1c2g: 'TAP < 190ms · 轻点', r1c2a: '确认 / 直接发送', r1c2s: '手指免换键即发；配键盘 ⇧Shift 换行',
+      r2Title: '▼ 下侧键 · 反向回退（精修 & 快删）',
+      r2c1g: 'TAP < 240ms · 轻点', r2c1a: '退格删单字', r2c1s: '修句末标点或错字，高频连点零误触',
+      r2c2g: 'HOLD ≥ 240ms · 按住', r2c2a: '高速连续退格 (~22字/秒)', r2c2s: '整句快速回删，松手立停不粘连',
+      r3Title: '▲ + ▼ 骑缝同按 · 视觉截捕与退出',
+      r3c1g: 'CHORD TAP < 240ms · 骑缝点', r3c1a: 'Snipaste 区域截图', r3c1s: '食指压两键缝隙一按出准星，点 ▲ 确认',
+      r3c2g: 'CHORD HOLD ≥ 240ms · 骑缝按', r3c2a: '退出截图 / 关弹窗 / 取消', r3c2s: '按满 0.24s 当场触发，彻底告别伸手够键盘',
+      rail: [
+        '按住 ▲ 说话 (Fn)', '→', '点 ▼ 修错字 (⌫)', '→', '点 ▲ 发送 (↵)',
+        '｜', '骑缝点 ▲+▼ 截图 (F1)', '/', '骑缝按 ▲+▼ 退出 (ESC)'
+      ],
+      railRight: 'ONE-HAND AI WORKFLOW · ZERO KEYBOARD REACH'
+    },
+    en: {
+      eyebrowSub: '2 SIDE BUTTONS × TAP/HOLD = 6 ACTIONS',
+      mainTitle: 'One-Hand Voice & Capture Loop · 3×2 State Machine',
+      chipMid: 'Middle-Click 100% Passthrough',
+      svgBall: 'Trackball', svgLmb: 'LMB', svgRmb: 'RMB', svgMmb: 'MMB Direct',
+      svgCap1: '5mm Index Reach · Blind Control',
+      svgCap2: '▲ Forward Input · ▼ Back Revise',
+      svgCap3: '+ Seam Chord: Snip & Escape',
+      footK1: 'Unity / Blender Viewport', footV1: 'Zero Conflict',
+      footK2: 'Resident Footprint',
+      r1Title: '▲ Upper Side · Forward Flow (Talk & Send)',
+      r1c1g: 'HOLD ≥ 190ms', r1c1a: 'Push-to-Talk Voice (Hold Fn)', r1c1s: 'Walkie-talkie feel: release finger to transcribe',
+      r1c2g: 'TAP < 190ms', r1c2a: 'Confirm / Send (Enter)', r1c2s: 'Zero finger travel after speaking; ⇧+Tap for newline',
+      r2Title: '▼ Lower Side · Backward Flow (Trim & Wipe)',
+      r2c1g: 'TAP < 240ms', r2c1a: 'Single Backspace', r2c1s: 'Trim trailing typos; rapid multi-tap never misfires',
+      r2c2g: 'HOLD ≥ 240ms', r2c2a: 'Fast Repeat Delete (~22 ch/s)', r2c2s: 'Wipe whole clauses smoothly, instant stop on release',
+      r3Title: '▲ + ▼ Seam Chord · Screen Capture & Dismiss',
+      r3c1g: 'CHORD TAP < 240ms', r3c1a: 'Snipaste Screenshot (F1)', r3c1s: 'Press across the button seam; tap ▲ to confirm region',
+      r3c2g: 'CHORD HOLD ≥ 240ms', r3c2a: 'Dismiss / Cancel (ESC)', r3c2s: 'Fires live at 240ms — no more reaching for top-left ESC',
+      rail: [
+        'Hold ▲ Talk (Fn)', '→', 'Tap ▼ Trim (⌫)', '→', 'Tap ▲ Send (↵)',
+        '｜', 'Seam Tap ▲+▼ Snip (F1)', '/', 'Seam Hold ▲+▼ Dismiss (ESC)'
+      ],
+      railRight: 'NATIVE MACOS CGEVENTTAP · NO BLOATWARE'
+    }
+  };
+
+  function setLang(lang) {
+    const t = i18n[lang];
+    document.getElementById('l-zh').classList.toggle('active', lang === 'zh');
+    document.getElementById('l-en').classList.toggle('active', lang === 'en');
+    const map = {
+      'eyebrow-sub': t.eyebrowSub, 'main-title': t.mainTitle, 'chip-mid': t.chipMid,
+      'svg-ball': t.svgBall, 'svg-lmb': t.svgLmb, 'svg-rmb': t.svgRmb, 'svg-mmb': t.svgMmb,
+      'svg-cap1': t.svgCap1, 'svg-cap2': t.svgCap2, 'svg-cap3': t.svgCap3,
+      'foot-k1': t.footK1, 'foot-v1': t.footV1, 'foot-k2': t.footK2,
+      'r1-title': t.r1Title,
+      'r1-c1-g': t.r1c1g, 'r1-c1-a': t.r1c1a, 'r1-c1-s': t.r1c1s,
+      'r1-c2-g': t.r1c2g, 'r1-c2-a': t.r1c2a, 'r1-c2-s': t.r1c2s,
+      'r2-title': t.r2Title,
+      'r2-c1-g': t.r2c1g, 'r2-c1-a': t.r2c1a, 'r2-c1-s': t.r2c1s,
+      'r2-c2-g': t.r2c2g, 'r2-c2-a': t.r2c2a, 'r2-c2-s': t.r2c2s,
+      'r3-title': t.r3Title,
+      'r3-c1-g': t.r3c1g, 'r3-c1-a': t.r3c1a, 'r3-c1-s': t.r3c1s,
+      'r3-c2-g': t.r3c2g, 'r3-c2-a': t.r3c2a, 'r3-c2-s': t.r3c2s,
+      'rail-right': t.railRight
+    };
+    for (const [id, val] of Object.entries(map)) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = val;
+    }
+    const railEl = document.getElementById('rail-steps');
+    railEl.innerHTML = t.rail.map(item =>
+      (item === '→' || item === '｜' || item === '/')
+        ? `<span class="r-sep">${item}</span>`
+        : `<span class="r-step">${item}</span>`
+    ).join('');
+  }
+
+  function pulse(id) {
+    ['r-up', 'r-down', 'r-chord'].forEach(cid => document.getElementById(cid).classList.remove('pulsed'));
+    const el = document.getElementById(id);
+    if (el) {
+      el.classList.add('pulsed');
+      setTimeout(() => el.classList.remove('pulsed'), 900);
+    }
+  }
+</script>
+</body>
+</html>

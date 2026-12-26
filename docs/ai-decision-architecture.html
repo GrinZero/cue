@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>语音 + AI Decision API 兼容架构对比</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--foreground, #0f172a);
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .pipeline {
+    background: var(--card, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: var(--radius, 12px);
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .sec-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .sec-title {
+    font-size: 15px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .tag {
+    font-family: var(--font-mono, ui-monospace, Menlo, monospace);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--secondary, #e2e8f0);
+    color: var(--secondary-foreground, #0f172a);
+  }
+
+  .tag-rec {
+    background: var(--chart-1, #2563eb);
+    color: #ffffff;
+  }
+
+  .flow-grid {
+    display: grid;
+    grid-template-columns: 1.1fr auto 1.2fr auto 1.3fr;
+    gap: 8px;
+    align-items: center;
+  }
+
+  @media (max-width: 720px) {
+    .flow-grid {
+      grid-template-columns: 1fr;
+    }
+    .flow-arrow { display: none; }
+  }
+
+  .stage {
+    background: var(--background, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: calc(var(--radius, 12px) - 3px);
+    padding: 12px;
+  }
+
+  .stage-label {
+    font-family: var(--font-mono, ui-monospace, Menlo, monospace);
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--muted-foreground, #64748b);
+    text-transform: uppercase;
+    margin-bottom: 4px;
+  }
+
+  .stage-main {
+    font-size: 13.5px;
+    font-weight: 700;
+    margin-bottom: 4px;
+  }
+
+  .stage-desc {
+    font-size: 12px;
+    color: var(--muted-foreground, #64748b);
+  }
+
+  .flow-arrow {
+    font-family: var(--font-mono, monospace);
+    font-weight: 800;
+    color: var(--muted-foreground, #94a3b8);
+    font-size: 16px;
+    text-align: center;
+  }
+
+  .routes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  @media (max-width: 680px) {
+    .routes {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .route-card {
+    background: var(--card, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: var(--radius, 12px);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .r-a { border-top: 3px solid var(--chart-1, #2563eb); }
+  .r-b { border-top: 3px solid var(--chart-3, #7c3aed); }
+
+  .r-list {
+    margin: 0;
+    padding-left: 16px;
+    font-size: 12.5px;
+    color: var(--foreground, #0f172a);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .r-list span {
+    color: var(--muted-foreground, #64748b);
+  }
+
+  .warn-bar {
+    background: var(--card, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+    border-left: 4px solid var(--chart-2, #d97706);
+    border-radius: var(--radius, 12px);
+    padding: 13px 16px;
+    font-size: 12.5px;
+  }
+
+  .kbd {
+    font-family: var(--font-mono, ui-monospace, Menlo, monospace);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--secondary, #f1f5f9);
+    border: 1px solid var(--border, #cbd5e1);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- Core Decision Router Pipeline -->
+  <div class="pipeline">
+    <div class="sec-head">
+      <div class="sec-title">
+        <span>核心机制：Context + 两级 Decision Router（既懂自然语言，又保 0ms 手感）</span>
+      </div>
+      <span class="tag tag-rec">先裁决 · 后动作/上屏</span>
+    </div>
+
+    <div class="flow-grid">
+      <div class="stage">
+        <div class="stage-label">1. 语音 + 上下文快照 (&lt;2ms)</div>
+        <div class="stage-main">转写文本 + 焦点状态</div>
+        <div class="stage-desc">采集：说话时长、当前前台 App、是否框选了文本、剪贴板状态</div>
+      </div>
+      <div class="flow-arrow">→</div>
+      <div class="stage">
+        <div class="stage-label">2. 双层裁决 (L0 + L1 AI)</div>
+        <div class="stage-main">0ms 快路 + Decision API</div>
+        <div class="stage-desc">
+          • <strong>L0 本地 (&lt;1ms)</strong>：短句精确口令（“粘贴/复制/全选/撤销/贴图”）秒转键码<br>
+          • <strong>L1 AI (~250ms)</strong>：复合句（“粘贴完直接发出去”）输出 JSON 动作链
+        </div>
+      </div>
+      <div class="flow-arrow">→</div>
+      <div class="stage">
+        <div class="stage-label">3. 干净分流执行</div>
+        <div class="stage-main">指令走键码 · 正文走上屏</div>
+        <div class="stage-desc">
+          • 判为 <span class="kbd">COMMAND</span> → 注入 <span class="kbd">⌘V</span> / <span class="kbd">⌘C</span> / <span class="kbd">⌘Z</span><br>
+          • 判为 <span class="kbd">TEXT</span> → “这里的粘贴有 bug”正常作为文字输入
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Why post-hoc backspace fails -->
+  <div class="warn-bar">
+    <strong>避坑前提：为什么不能“让微信输入法先打出‘粘贴’二字，再自动退格删掉改发 ⌘V”？</strong><br>
+    <span style="color:var(--muted-foreground,#64748b);">因为微信输入法是闭源黑盒——比如你框选了一段代码想开口说“复制”，如果先走输入法上屏“复制”两个字，<strong>你刚选中的那段代码当场就被覆盖顶掉了</strong>。所以指令流必须在「文字上屏前」完成拦截裁决。</span>
+  </div>
+
+  <!-- Two Architectural Routes -->
+  <div class="routes">
+    <div class="route-card r-a">
+      <div class="sec-head">
+        <span class="sec-title">路线 A：单轨全接管（一个 ▲ 键通吃）</span>
+        <span class="tag">最极客 / 像 Super-LOOI</span>
+      </div>
+      <ul class="r-list">
+        <li><strong>交互不变</strong>：还是只<strong>按住 ▲ 说话</strong>，手势零新增。</li>
+        <li><strong>接管收音</strong>：按住 ▲ 不再调微信输入法，改由我们的守护进程直接收音 → 极速 ASR → Decision API 裁决是发 <span class="kbd">⌘V</span> 还是打字上屏。</li>
+        <li><strong>优势</strong>：体验最统一，甚至支持一句话混说：<span>“粘贴一下然后换行写帮我看看这个报错”</span>。</li>
+        <li><strong>代价</strong>：需要配一套低延迟 ASR + 极速小模型 API（不复用微信输入法自带词库）。</li>
+      </ul>
+    </div>
+
+    <div class="route-card r-b">
+      <div class="sec-head">
+        <span class="sec-title">路线 B：双轨并存（保留微信输入法 + 独立口令态）</span>
+        <span class="tag">最稳妥 / 100% 兼容</span>
+      </div>
+      <ul class="r-list">
+        <li><strong>按住 ▲ 说话</strong>：<strong>100% 保持现状</strong>（走微信输入法纯打字，绝对不会把正文误判成快捷键）。</li>
+        <li><strong>按住「口令键」说话</strong>（例如<strong>按住 ▼ 说话</strong>，把连删改成“轻点后按住”；或<strong>按住中键 / 右键+▲</strong>）：进入 <strong>AI Command 模式</strong>，说“粘贴 / 复制 / 全选删掉 / 切上个窗口”直接出指令。</li>
+        <li><strong>优势</strong>：微信输入法的高准度打字完全保留，且意图由手指物理隔离，<strong>误判率为 0%</strong>。</li>
+        <li><strong>代价</strong>：脑子里要区分“说正文按 ▲”和“下指令按口令键”。</li>
+      </ul>
+    </div>
+  </div>
+</div>
+</body>
+</html>
