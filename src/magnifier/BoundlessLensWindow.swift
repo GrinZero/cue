@@ -51,7 +51,7 @@ public final class BoundlessLensWindowController {
     }
 
     public init() {
-        let initialRect = NSRect(x: 240, y: 240, width: 360, height: 230)
+        let initialRect = NSRect(x: 240, y: 240, width: 820, height: 520)
         let p = BoundlessLensPanel(
             contentRect: initialRect,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -138,7 +138,7 @@ public final class BoundlessLensWindowController {
         reticle.opacity = 0.0
         root.layer?.addSublayer(reticle)
 
-        // 7. Region-first optical readout badge (`560×360 · 1.45×` or `已钉住 · 560×360`)
+        // 7. Region-first optical readout badge (`820×520 · 1.25×` or `已钉住 · 820×520`)
         let badge = NSView(frame: NSRect(x: 0, y: 0, width: 156, height: 26))
         badge.wantsLayer = true
         badge.layer?.backgroundColor = Self.glassVoid.withAlphaComponent(0.84).cgColor
@@ -148,7 +148,7 @@ public final class BoundlessLensWindowController {
         badge.layer?.borderColor = Self.opticCyan.withAlphaComponent(0.55).cgColor
         badge.alphaValue = 0.0
 
-        let label = NSTextField(labelWithString: "560×360 · 1.45×")
+        let label = NSTextField(labelWithString: "820×520 · 1.25×")
         label.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
         label.textColor = Self.porcelainInk
         label.alignment = .center
@@ -286,6 +286,10 @@ public final class BoundlessLensWindowController {
             text = "已钉住 · \(config.formattedSize) · \(config.formattedZoom)"
             badgeContainer.layer?.borderColor = Self.focalAmber.withAlphaComponent(0.75).cgColor
             fresnelRingLayer.strokeColor = Self.focalAmber.withAlphaComponent(0.65).cgColor
+        } else if config.isAtMinimumArea {
+            text = "\(config.formattedSize) · 再回滚收起"
+            badgeContainer.layer?.borderColor = Self.focalAmber.withAlphaComponent(0.62).cgColor
+            fresnelRingLayer.strokeColor = Self.focalAmber.withAlphaComponent(0.75).cgColor
         } else {
             text = "\(config.formattedSize) · \(config.formattedZoom)"
             badgeContainer.layer?.borderColor = Self.opticCyan.withAlphaComponent(0.55).cgColor

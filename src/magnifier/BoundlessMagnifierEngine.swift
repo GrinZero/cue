@@ -44,6 +44,8 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     public var onSnapshotChanged: ((MagnifierRuntimeSnapshot) -> Void)?
     /// Optional hotkey trigger to toggle the Boundless Micro-Deck.
     public var onToggleDeckRequested: (() -> Void)?
+    /// Optional concise feedback hook when zero-click Fn+wheel opens/closes the lens.
+    public var onWheelFeedback: ((String) -> Void)?
 
     public init(config: MagnifierConfig, configPath: String, lockPath: String, port: UInt16) {
         var sanitized = config
@@ -138,6 +140,63 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
                 flashLens: true
             )
             return self.buildSnapshotOnMain()
+        }
+        if Thread.isMainThread { return runner() }
+        return DispatchQueue.main.sync(execute: runner)
+    }
+
+    /// Handles zero-click `Fn` (or mouse `btn 4`) + scroll wheel steps:
+    /// - `steps > 0`: opens immediately at cursor if closed; otherwise smoothly enlarges reading pane.
+    /// - `steps < 0`: shrinks reading pane; once at minimum threshold, continuing to scroll back closes it smoothly.
+    @discardableResult
+    public func handleFnWheelStepsSync(_ steps: Int) -> MagnifierRuntimeSnapshot {
+        let runner: () -> MagnifierRuntimeSnapshot = {
+            guard steps != 0 else { return self.buildSnapshotOnMain() }
+            if steps > 0 {
+                if !self.config.enabled {
+                    var next = self.config
+                    next.enabled = true
+                    next.pinned = false
+                    if steps > 1 {
+                        next.stepAreaProportional(steps: steps - 1)
+                    }
+                    self.applyPatchOnMain(
+                        MagnifierConfigPatch(
+                            enabled: true,
+                            lensWidth: next.lensWidth,
+                            lensHeight: next.lensHeight,
+                            pinned: false
+                        ),
+                        flashLens: true
+                    )
+                    let snap = self.buildSnapshotOnMain()
+                    self.onWheelFeedback?("◎ 视窗已开启 · \(snap.config.formattedSize)")
+                    return snap
+                } else {
+                    var next = self.config
+                    next.stepAreaProportional(steps: steps)
+                    self.applyPatchOnMain(
+                        MagnifierConfigPatch(lensWidth: next.lensWidth, lensHeight: next.lensHeight),
+                        flashLens: true
+                    )
+                    return self.buildSnapshotOnMain()
+                }
+            } else {
+                guard self.config.enabled else { return self.buildSnapshotOnMain() }
+                if self.config.isAtMinimumArea {
+                    self.applyPatchOnMain(MagnifierConfigPatch(enabled: false, pinned: false), flashLens: false)
+                    let snap = self.buildSnapshotOnMain()
+                    self.onWheelFeedback?("◎ 视窗已收起")
+                    return snap
+                }
+                var next = self.config
+                next.stepAreaProportional(steps: steps)
+                self.applyPatchOnMain(
+                    MagnifierConfigPatch(lensWidth: next.lensWidth, lensHeight: next.lensHeight),
+                    flashLens: true
+                )
+                return self.buildSnapshotOnMain()
+            }
         }
         if Thread.isMainThread { return runner() }
         return DispatchQueue.main.sync(execute: runner)

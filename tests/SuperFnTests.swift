@@ -82,17 +82,24 @@ private func testMagnifierGeometryAndSelfExclusion() {
 
     // Default config is gentle far-view reading with spacious pane
     var cfg = MagnifierConfig()
-    checkEqual(cfg.zoomFactor, 1.45, "default gentle zoom is 1.45x")
-    checkEqual(cfg.lensWidth, 560, "default reading pane width is 560")
-    checkEqual(cfg.lensHeight, 360, "default reading pane height is 360")
+    checkEqual(cfg.schemaVersion, MagnifierConfig.currentSchemaVersion, "default schemaVersion is v2")
+    checkEqual(cfg.zoomFactor, 1.25, "default gentle zoom is 1.25x")
+    checkEqual(cfg.lensWidth, 820, "default reading pane width is 820")
+    checkEqual(cfg.lensHeight, 520, "default reading pane height is 520")
     checkEqual(cfg.pinned, false, "default not pinned")
-    checkEqual(cfg.formattedZoom, "1.45×", "formattedZoom preserves 1.45×")
+    checkEqual(cfg.formattedZoom, "1.25×", "formattedZoom preserves 1.25×")
+    checkEqual(cfg.activePreset, .balanced, "820x520 matches balanced preset")
+    checkEqual(MagnifierConfig.minZoom, 1.10, "minZoom supports 1.10x")
+    checkEqual(MagnifierConfig.maxWidth, 1440, "maxWidth widened to 1440")
+    checkEqual(MagnifierConfig.maxHeight, 900, "maxHeight widened to 900")
+    checkEqual(LensSizePreset.large.lensSize, CGSize(width: 1120, height: 700), "large preset is 1120x700")
+    checkEqual(LensSizePreset.codeStrip.lensSize, CGSize(width: 1280, height: 420), "codeStrip preset is 1280x420")
 
     // Legacy 3.0x zoom is clamped cleanly into comfortable mild reading range (<= 2.20x)
     cfg.zoomFactor = 3.0
     cfg.sanitize()
     checkEqual(cfg.zoomFactor, MagnifierConfig.maxZoom, "legacy 3.0x clamped to gentle maxZoom")
-    check(MagnifierConfig.maxWidth >= 1200 && MagnifierConfig.maxHeight >= 760, "area bounds support large half-screen pane")
+    check(MagnifierConfig.maxWidth >= 1400 && MagnifierConfig.maxHeight >= 880, "area bounds support spacious half-screen pane")
 
     // Area scale slider smoothly expands from compact card to large pane
     cfg.setAreaScale(0.0)
@@ -101,10 +108,16 @@ private func testMagnifierGeometryAndSelfExclusion() {
     let largeArea = cfg.lensWidth * cfg.lensHeight
     check(largeArea > smallArea * 8.0, "area slider spans large dynamic range")
 
+    // Proportional stepping hits minimum area threshold cleanly
+    cfg.lensWidth = 260
+    cfg.lensHeight = 165
+    cfg.stepAreaProportional(steps: -2)
+    check(cfg.isAtMinimumArea, "shrinking past floor marks isAtMinimumArea")
+
     // Restore working values for layout tests
     cfg.lensWidth = 820
     cfg.lensHeight = 520
-    cfg.zoomFactor = 1.45
+    cfg.zoomFactor = 1.25
 
     let display = DisplayDescriptor(displayID: 1, frame: CGRect(x: 0, y: 0, width: 1728, height: 1117), backingScaleFactor: 2.0)
 
@@ -206,6 +219,223 @@ private func testRealNeuralModelAndIsolation(rootDir: String) {
     checkEqual(MouseButtonConfig().middleButtonPassthrough, true, "middle mouse passthrough iron rule")
 }
 
+private func testConfigSchemaMigration() {
+    print("--- [5/6] Testing MagnifierConfig Schema Migration (v0/v1 -> v2) ---")
+    let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("superfn-mig-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+    try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+
+    // 1. Legacy v1 unversioned config (560x360, 1.45x) auto-upgrades to 820x520 / 1.25x and persists v2
+    let v1Path = tmpDir.appendingPathComponent("v1.json").path
+    let v1JSON = """
+    {"enabled":true,"httpPort":18775,"lensHeight":360,"lensWidth":560,"pinned":false,"placement":"centered","shape":"roundedRect","zoomFactor":1.45}
+    """
+    try? v1JSON.write(toFile: v1Path, atomically: true, encoding: .utf8)
+    let migratedV1 = MagnifierConfig.load(from: v1Path)
+    checkEqual(migratedV1.schemaVersion, 2, "v1 migrated to schemaVersion 2")
+    checkEqual(migratedV1.lensWidth, 820, "v1 560 width migrated to 820")
+    checkEqual(migratedV1.lensHeight, 520, "v1 360 height migrated to 520")
+    checkEqual(migratedV1.zoomFactor, 1.25, "v1 1.45x zoom migrated to 1.25x")
+    checkEqual(migratedV1.enabled, true, "v1 preserves enabled flag")
+
+    // Verify persisted file now carries schemaVersion 2
+    let persistedData = try? Data(contentsOf: URL(fileURLWithPath: v1Path))
+    let persistedStr = persistedData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    check(persistedStr.contains("\"schemaVersion\" : 2"), "migrated config persisted schemaVersion 2 to disk")
+
+    // 2. Legacy v0 config (360x230, 2.2x) auto-upgrades to 820x520 / 1.25x
+    let v0Path = tmpDir.appendingPathComponent("v0.json").path
+    let v0JSON = """
+    {"enabled":true,"httpPort":18769,"lensHeight":230,"lensWidth":360,"placement":"centered","shape":"roundedRect","zoomFactor":2.2}
+    """
+    try? v0JSON.write(toFile: v0Path, atomically: true, encoding: .utf8)
+    let migratedV0 = MagnifierConfig.load(from: v0Path)
+    checkEqual(migratedV0.schemaVersion, 2, "v0 migrated to schemaVersion 2")
+    checkEqual(migratedV0.lensWidth, 820, "v0 360 width migrated to 820")
+    checkEqual(migratedV0.lensHeight, 520, "v0 230 height migrated to 520")
+    checkEqual(migratedV0.zoomFactor, 1.25, "v0 2.2x zoom migrated to 1.25x")
+
+    // 3. Unversioned config with genuinely custom user size/zoom preserves user values while bumping schema
+    let customPath = tmpDir.appendingPathComponent("custom.json").path
+    let customJSON = """
+    {"enabled":true,"lensHeight":640,"lensWidth":1020,"zoomFactor":1.55}
+    """
+    try? customJSON.write(toFile: customPath, atomically: true, encoding: .utf8)
+    let migratedCustom = MagnifierConfig.load(from: customPath)
+    checkEqual(migratedCustom.schemaVersion, 2, "custom migrated to schemaVersion 2")
+    checkEqual(migratedCustom.lensWidth, 1020, "custom width preserved")
+    checkEqual(migratedCustom.lensHeight, 640, "custom height preserved")
+    checkEqual(migratedCustom.zoomFactor, 1.55, "custom zoom preserved")
+
+    // 4. Explicit v2 config that intentionally chooses 560x360 / 1.45x is NOT overwritten
+    let v2Path = tmpDir.appendingPathComponent("v2.json").path
+    let v2JSON = """
+    {"schemaVersion":2,"enabled":true,"lensHeight":360,"lensWidth":560,"zoomFactor":1.45}
+    """
+    try? v2JSON.write(toFile: v2Path, atomically: true, encoding: .utf8)
+    let loadedV2 = MagnifierConfig.load(from: v2Path)
+    checkEqual(loadedV2.lensWidth, 560, "explicit v2 width NOT overwritten")
+    checkEqual(loadedV2.zoomFactor, 1.45, "explicit v2 zoom NOT overwritten")
+}
+
+private func testFnWheelGestureStateMachine() {
+    print("--- [6/6] Testing Fn + Scroll Wheel State Machine & Tap Enter Suppression ---")
+    let state = FnWheelGestureState()
+
+    // Ordinary scroll with neither Fn nor btn 4 passes through untouched
+    let plain = state.handleScrollWheel(
+        rawDeltaAxis1: 1,
+        rawPointDeltaAxis1: 10,
+        isContinuous: false,
+        isDirectionInvertedFromDevice: false,
+        isMomentum: false,
+        hasSecondaryFnFlag: false
+    )
+    checkEqual(plain.consumeEvent, false, "plain scroll passes through")
+    checkEqual(plain.steps, 0, "plain scroll emits 0 steps")
+
+    // Physical Fn held + discrete traditional scroll UP (+1) => consume +1
+    state.setFnKeyDown(true)
+    let fnUpTrad = state.handleScrollWheel(
+        rawDeltaAxis1: 1,
+        rawPointDeltaAxis1: 0,
+        isContinuous: false,
+        isDirectionInvertedFromDevice: false,
+        isMomentum: false,
+        hasSecondaryFnFlag: true
+    )
+    checkEqual(fnUpTrad.consumeEvent, true, "Fn+wheel consumes event")
+    checkEqual(fnUpTrad.steps, 1, "traditional scroll up gives +1 step")
+    checkEqual(fnUpTrad.triggeredFirstWheelInHold, true, "first wheel marked")
+
+    // Natural scrolling ON flips rawDeltaAxis1 (-1 for physical push forward/up) => still +1
+    let fnUpNat = state.handleScrollWheel(
+        rawDeltaAxis1: -1,
+        rawPointDeltaAxis1: 0,
+        isContinuous: false,
+        isDirectionInvertedFromDevice: true,
+        isMomentum: false,
+        hasSecondaryFnFlag: true
+    )
+    checkEqual(fnUpNat.consumeEvent, true, "Fn+wheel natural consumes")
+    checkEqual(fnUpNat.steps, 1, "natural scroll push-up normalized to +1")
+    checkEqual(fnUpNat.triggeredFirstWheelInHold, false, "subsequent wheel not marked first")
+
+    // Reverse natural scroll (+1 raw) => -1 (shrink / close)
+    let fnDownNat = state.handleScrollWheel(
+        rawDeltaAxis1: 1,
+        rawPointDeltaAxis1: 0,
+        isContinuous: false,
+        isDirectionInvertedFromDevice: true,
+        isMomentum: false,
+        hasSecondaryFnFlag: true
+    )
+    checkEqual(fnDownNat.steps, -1, "natural scroll pull-back normalized to -1")
+
+    // Trackpad continuous accumulation & momentum swallowing
+    let subThresh = state.handleScrollWheel(
+        rawDeltaAxis1: 0,
+        rawPointDeltaAxis1: -16.0,
+        isContinuous: true,
+        isDirectionInvertedFromDevice: true,
+        isMomentum: false,
+        hasSecondaryFnFlag: true
+    )
+    checkEqual(subThresh.consumeEvent, true, "continuous sub-threshold still consumed")
+    checkEqual(subThresh.steps, 0, "sub-threshold emits 0 steps")
+
+    let crossThresh = state.handleScrollWheel(
+        rawDeltaAxis1: 0,
+        rawPointDeltaAxis1: -16.0,
+        isContinuous: true,
+        isDirectionInvertedFromDevice: true,
+        isMomentum: false,
+        hasSecondaryFnFlag: true
+    )
+    checkEqual(crossThresh.steps, 1, "accumulated natural swipe emits +1 step")
+
+    let mom = state.handleScrollWheel(
+        rawDeltaAxis1: 0,
+        rawPointDeltaAxis1: -80.0,
+        isContinuous: true,
+        isDirectionInvertedFromDevice: true,
+        isMomentum: true,
+        hasSecondaryFnFlag: true
+    )
+    checkEqual(mom.consumeEvent, true, "momentum swallowed while Fn held")
+    checkEqual(mom.steps, 0, "momentum never steps lens size")
+
+    // Release Fn -> plain scroll passes through again
+    state.setFnKeyDown(false)
+    let afterRelease = state.handleScrollWheel(
+        rawDeltaAxis1: 1,
+        rawPointDeltaAxis1: 0,
+        isContinuous: false,
+        isDirectionInvertedFromDevice: false,
+        isMomentum: false,
+        hasSecondaryFnFlag: false
+    )
+    checkEqual(afterRelease.consumeEvent, false, "plain scroll resumes immediately after Fn release")
+
+    // Mouse btn 4 quick hold + wheel => suppresses immediately following synthetic Return keyDown/keyUp pair
+    state.setUpButtonDown(true, now: 10.0, upHoldFnMs: 190)
+    let btn4Wheel = state.handleScrollWheel(
+        rawDeltaAxis1: -1,
+        rawPointDeltaAxis1: 0,
+        isContinuous: false,
+        isDirectionInvertedFromDevice: true,
+        isMomentum: false,
+        hasSecondaryFnFlag: false
+    )
+    checkEqual(btn4Wheel.consumeEvent, true, "btn 4 + wheel consumes scroll")
+    checkEqual(btn4Wheel.steps, 1, "btn 4 + wheel push-up opens/expands")
+    checkEqual(state.wasWheelUsedInCurrentHold, true, "wheel flag recorded on btn 4 hold")
+    state.setUpButtonDown(false, now: 10.12, upHoldFnMs: 190)
+
+    checkEqual(state.shouldSuppressReturnKey(isKeyDown: true, now: 10.13), true, "suppresses synthetic Return keyDown")
+    checkEqual(state.shouldSuppressReturnKey(isKeyDown: false, now: 10.14), true, "suppresses matching synthetic Return keyUp")
+    checkEqual(state.shouldSuppressReturnKey(isKeyDown: true, now: 10.16), false, "real Return after pair is NOT suppressed")
+
+    // Quick btn 4 tap WITHOUT wheel => does NOT suppress Return (Tap Enter stays intact!)
+    state.setUpButtonDown(true, now: 12.0, upHoldFnMs: 190)
+    state.setUpButtonDown(false, now: 12.08, upHoldFnMs: 190)
+    checkEqual(state.shouldSuppressReturnKey(isKeyDown: true, now: 12.09), false, "btn 4 tap without wheel preserves Tap Enter")
+
+    // Implicit Fn flag on scroll event releases cleanly when flag disappears
+    let implicitOn = state.handleScrollWheel(
+        rawDeltaAxis1: 1,
+        rawPointDeltaAxis1: 0,
+        isContinuous: false,
+        isDirectionInvertedFromDevice: false,
+        isMomentum: false,
+        hasSecondaryFnFlag: true
+    )
+    checkEqual(implicitOn.consumeEvent, true, "implicit .maskSecondaryFn scroll activates wheel gesture")
+    let implicitOff = state.handleScrollWheel(
+        rawDeltaAxis1: 1,
+        rawPointDeltaAxis1: 0,
+        isContinuous: false,
+        isDirectionInvertedFromDevice: false,
+        isMomentum: false,
+        hasSecondaryFnFlag: false
+    )
+    checkEqual(implicitOff.consumeEvent, false, "implicit Fn clears cleanly when flag drops")
+
+    // Chord (btn 4 + btn 3) suspends wheel gesture
+    state.setUpButtonDown(true, now: 15.0, upHoldFnMs: 190)
+    state.setChordActive(true)
+    let duringChord = state.handleScrollWheel(
+        rawDeltaAxis1: 1,
+        rawPointDeltaAxis1: 0,
+        isContinuous: false,
+        isDirectionInvertedFromDevice: false,
+        isMomentum: false,
+        hasSecondaryFnFlag: false
+    )
+    checkEqual(duringChord.consumeEvent, false, "chord suspends wheel gesture")
+    state.resetAll()
+}
+
 @main
 enum SuperFnTestRunner {
     static func main() {
@@ -214,6 +444,8 @@ enum SuperFnTestRunner {
         testMagnifierGeometryAndSelfExclusion()
         testAdaptiveRefreshController()
         testRealNeuralModelAndIsolation(rootDir: rootDir)
+        testConfigSchemaMigration()
+        testFnWheelGestureStateMachine()
 
         print("\n=== SuperFnTests Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 { exit(1) }

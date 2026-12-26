@@ -74,10 +74,10 @@ public enum LensSizePreset: String, Codable, CaseIterable, Equatable, Sendable {
 
     public var lensSize: CGSize {
         switch self {
-        case .compact: return CGSize(width: 340, height: 210)
-        case .balanced: return CGSize(width: 560, height: 360)
-        case .large: return CGSize(width: 820, height: 520)
-        case .codeStrip: return CGSize(width: 960, height: 340)
+        case .compact: return CGSize(width: 480, height: 300)
+        case .balanced: return CGSize(width: 820, height: 520)
+        case .large: return CGSize(width: 1120, height: 700)
+        case .codeStrip: return CGSize(width: 1280, height: 420)
         }
     }
 
@@ -94,20 +94,23 @@ public enum LensSizePreset: String, Codable, CaseIterable, Equatable, Sendable {
 
 /// Persistent configuration for the standalone Cursor Magnifier module.
 /// Region-first philosophy: the reading pane footprint (`lensWidth × lensHeight`) is the primary control axis,
-/// while magnification stays in a gentle, natural far-view reading range (`1.15×–2.20×`, default `1.45×`).
+/// while magnification stays in a gentle, natural far-view reading range (`1.10×–2.20×`, default `1.25×`).
 public struct MagnifierConfig: Codable, Equatable, Sendable {
-    public static let minWidth: Double = 220
-    public static let maxWidth: Double = 1280
-    public static let minHeight: Double = 140
-    public static let maxHeight: Double = 820
-    public static let defaultWidth: Double = 560
-    public static let defaultHeight: Double = 360
+    public static let currentSchemaVersion: Int = 2
 
-    public static let minZoom: Double = 1.15
+    public static let minWidth: Double = 220
+    public static let maxWidth: Double = 1440
+    public static let minHeight: Double = 140
+    public static let maxHeight: Double = 900
+    public static let defaultWidth: Double = 820
+    public static let defaultHeight: Double = 520
+
+    public static let minZoom: Double = 1.10
     public static let maxZoom: Double = 2.20
-    public static let defaultZoom: Double = 1.45
+    public static let defaultZoom: Double = 1.25
     public static let defaultPort: Int = 18769
 
+    public var schemaVersion: Int = MagnifierConfig.currentSchemaVersion
     public var enabled: Bool = true
     public var lensWidth: Double = MagnifierConfig.defaultWidth
     public var lensHeight: Double = MagnifierConfig.defaultHeight
@@ -127,6 +130,7 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         lensWidth = try c.decodeIfPresent(Double.self, forKey: .lensWidth) ?? Self.defaultWidth
         lensHeight = try c.decodeIfPresent(Double.self, forKey: .lensHeight) ?? Self.defaultHeight
@@ -142,6 +146,33 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
         crispPixelMode = try c.decodeIfPresent(Bool.self, forKey: .crispPixelMode) ?? false
         httpPort = try c.decodeIfPresent(Int.self, forKey: .httpPort) ?? MagnifierConfig.defaultPort
         sanitize()
+    }
+
+    /// Migrates legacy schema versions (e.g. unversioned v1 `560×360` / `1.45×` or v0 `360×230` / `2.2×`)
+    /// to the spacious v2 defaults (`820×520` / `1.25×`) while preserving genuinely custom user sizes/zooms.
+    @discardableResult
+    public mutating func migrateToCurrentSchemaIfNeeded() -> Bool {
+        guard schemaVersion < Self.currentSchemaVersion else {
+            return false
+        }
+
+        let legacyDefaultSizes: [(Double, Double)] = [
+            (560, 360),
+            (360, 230),
+        ]
+        if legacyDefaultSizes.contains(where: { abs(lensWidth - $0.0) <= 4.0 && abs(lensHeight - $0.1) <= 4.0 }) {
+            lensWidth = Self.defaultWidth
+            lensHeight = Self.defaultHeight
+        }
+
+        let legacyDefaultZooms: [Double] = [1.45, 2.20, 2.40, 3.00]
+        if legacyDefaultZooms.contains(where: { abs(zoomFactor - $0) <= 0.02 }) {
+            zoomFactor = Self.defaultZoom
+        }
+
+        schemaVersion = Self.currentSchemaVersion
+        sanitize()
+        return true
     }
 
     public mutating func sanitize() {
@@ -167,6 +198,22 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
     public mutating func stepSize(deltaWidth: Double, deltaHeight: Double) {
         lensWidth += deltaWidth
         lensHeight += deltaHeight
+        sanitize()
+    }
+
+    public var isAtMinimumArea: Bool {
+        lensWidth <= Self.minWidth + 2.0 || lensHeight <= Self.minHeight + 2.0
+    }
+
+    /// Smoothly steps reading pane size proportionally (preserving current aspect ratio) for wheel gestures.
+    public mutating func stepAreaProportional(steps: Int, widthStep: Double = 96.0) {
+        guard steps != 0 else { return }
+        let aspect = max(0.65, min(3.2, lensHeight > 1 ? lensWidth / lensHeight : defaultAspect))
+        let maxW = min(Self.maxWidth, Self.maxHeight * aspect)
+        let minW = max(Self.minWidth, Self.minHeight * aspect)
+        let nextW = min(maxW, max(minW, lensWidth + Double(steps) * widthStep))
+        lensWidth = nextW
+        lensHeight = nextW / aspect
         sanitize()
     }
 
@@ -255,7 +302,11 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
         do {
             let data = try Data(contentsOf: url)
             var cfg = try JSONDecoder().decode(MagnifierConfig.self, from: data)
+            let migrated = cfg.migrateToCurrentSchemaIfNeeded()
             cfg.sanitize()
+            if migrated {
+                _ = cfg.save(to: path)
+            }
             return cfg
         } catch {
             return MagnifierConfig()

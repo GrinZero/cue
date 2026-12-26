@@ -274,6 +274,17 @@ final class BoundlessViewModel: ObservableObject {
             return self.magnifierEngine.handleVoiceIntent(intent)
         }
 
+        coordinator.onFnScrollWheel = { [weak self] steps in
+            guard let self = self else { return }
+            self.magnifier = self.magnifierEngine.handleFnWheelStepsSync(steps)
+        }
+
+        magnifierEngine.onWheelFeedback = { [weak self] msg in
+            DispatchQueue.main.async {
+                self?.triggerPulse(msg, amber: false, duration: 1.6)
+            }
+        }
+
         magnifierEngine.onSnapshotChanged = { [weak self] snap in
             DispatchQueue.main.async {
                 self?.magnifier = snap

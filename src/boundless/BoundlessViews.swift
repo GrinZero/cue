@@ -789,7 +789,7 @@ struct IntentEvaluationCard: View {
 struct OpticsDeckView: View {
     @ObservedObject var viewModel: BoundlessViewModel
 
-    private let gentleZoomStops: [Double] = [1.25, 1.45, 1.65, 1.9]
+    private let gentleZoomStops: [Double] = [1.15, 1.25, 1.4, 1.6]
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -899,7 +899,7 @@ struct OpticsDeckView: View {
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(BoundlessTheme.surfaceQuiet))
 
-                // 4. Gentle Far-View Magnification (1.15×–2.20×)
+                // 4. Gentle Far-View Magnification (1.10×–2.20×)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("轻倍率")
@@ -972,9 +972,9 @@ struct OpticsDeckView: View {
 
                 Label(
                     viewModel.magnifier.config.enabled
-                        ? (viewModel.magnifier.config.pinned ? "已钉在原地 · 鼠标可自由点击 · \(viewModel.magnifier.targetFPS)Hz" : "点击穿透 · 自排除防套娃 · \(viewModel.magnifier.targetFPS)Hz")
-                        : "已暂停采集 · 0% 额外 GPU 占用",
-                    systemImage: "checkmark.shield"
+                        ? (viewModel.magnifier.config.pinned ? "已钉原地 · 鼠标可自由点击 · \(viewModel.magnifier.targetFPS)Hz" : "按住 Fn/上侧键 + 滚轮调大小/收起 · \(viewModel.magnifier.targetFPS)Hz")
+                        : "按住 Fn / 上侧键 + 滚轮上推，零点击即开视窗",
+                    systemImage: viewModel.magnifier.config.enabled ? "checkmark.shield" : "computermouse"
                 )
                 .font(.system(size: 10, weight: .medium))
                 .foregroundColor(BoundlessTheme.mistSlate.opacity(0.82))
@@ -1021,7 +1021,7 @@ struct OpticsDeckView: View {
     }
 }
 
-/// Interactive proportional mini-screen pad for dragging exact reading-pane area (region-first, supports up to 1280×820).
+/// Interactive proportional mini-screen pad for dragging exact reading-pane area (region-first, supports up to 1440×900).
 struct SpatialLensSizerPad: View {
     let lensWidth: Double
     let lensHeight: Double

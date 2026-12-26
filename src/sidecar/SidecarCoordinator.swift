@@ -7,19 +7,244 @@ private final class ActiveSession: @unchecked Sendable {
     let triggerSource: String
     let snapshot: AXTextSnapshot
     let clipboardSnapshot: PasteboardSnapshot
+    var wheelGestureUsed: Bool = false
 
     init(
         id: UInt64,
         startTime: TimeInterval,
         triggerSource: String,
         snapshot: AXTextSnapshot,
-        clipboardSnapshot: PasteboardSnapshot
+        clipboardSnapshot: PasteboardSnapshot,
+        wheelGestureUsed: Bool = false
     ) {
         self.id = id
         self.startTime = startTime
         self.triggerSource = triggerSource
         self.snapshot = snapshot
         self.clipboardSnapshot = clipboardSnapshot
+        self.wheelGestureUsed = wheelGestureUsed
+    }
+}
+
+/// Output of evaluating a `.scrollWheel` event against the Fn / mouse `btn 4` hold gesture state.
+struct FnWheelScrollDecision: Equatable, Sendable {
+    let consumeEvent: Bool
+    /// Positive = open/enlarge reading area, negative = shrink/close reading area, 0 = consume without stepping.
+    let steps: Int
+    /// True on the first wheel event seen during the current hold gesture.
+    let triggeredFirstWheelInHold: Bool
+}
+
+/// Pure, unit-testable state machine for zero-click `Fn` (physical `keyCode 63 / .maskSecondaryFn` OR mouse `btn 4`)
+/// + scroll wheel control of the reading magnifier, with Natural/Traditional scroll normalization,
+/// trackpad momentum filtering, and synthetic `Tap Enter` suppression after quick `btn 4 + wheel`.
+final class FnWheelGestureState: @unchecked Sendable {
+    static let continuousPointsPerStep: Double = 28.0
+    static let tapEnterSuppressionWindowSec: TimeInterval = 0.35
+
+    private let lock = NSLock()
+    private var fnKeyDown = false
+    private var fnImplicitFromFlag = false
+    private var upButtonDown = false
+    private var chordActive = false
+    private var wheelUsedDuringHold = false
+    private var continuousAccumulator: Double = 0.0
+    private var suppressTapEnterUntil: TimeInterval = 0.0
+    private var pendingSuppressedReturnKeyUp = false
+    private var upDownAt: TimeInterval?
+
+    var isHoldActive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return (fnKeyDown || upButtonDown) && !chordActive
+    }
+
+    var wasWheelUsedInCurrentHold: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return wheelUsedDuringHold
+    }
+
+    func setFnKeyDown(_ down: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if down {
+            let wasInactive = !fnKeyDown && !upButtonDown
+            fnKeyDown = true
+            fnImplicitFromFlag = false
+            if wasInactive {
+                wheelUsedDuringHold = false
+                continuousAccumulator = 0.0
+            }
+        } else {
+            fnKeyDown = false
+            fnImplicitFromFlag = false
+            if !upButtonDown {
+                wheelUsedDuringHold = false
+                continuousAccumulator = 0.0
+            }
+        }
+    }
+
+    func syncFnFlagIfImplicit(_ hasFnFlag: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if fnImplicitFromFlag && !hasFnFlag {
+            fnKeyDown = false
+            fnImplicitFromFlag = false
+            if !upButtonDown {
+                wheelUsedDuringHold = false
+                continuousAccumulator = 0.0
+            }
+        }
+    }
+
+    func setUpButtonDown(_ down: Bool, now: TimeInterval, upHoldFnMs: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        if down {
+            if !upButtonDown {
+                upButtonDown = true
+                upDownAt = now
+                if !fnKeyDown {
+                    wheelUsedDuringHold = false
+                    continuousAccumulator = 0.0
+                }
+            }
+        } else {
+            let heldMs = upDownAt.map { max(0.0, (now - $0) * 1000.0) } ?? 0.0
+            let hadWheel = wheelUsedDuringHold
+            upButtonDown = false
+            upDownAt = nil
+            if hadWheel && !chordActive && heldMs < Double(upHoldFnMs + 120) {
+                suppressTapEnterUntil = now + Self.tapEnterSuppressionWindowSec
+                pendingSuppressedReturnKeyUp = false
+            }
+            if !fnKeyDown {
+                wheelUsedDuringHold = false
+                continuousAccumulator = 0.0
+            }
+        }
+    }
+
+    func setChordActive(_ active: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        chordActive = active
+        if active {
+            continuousAccumulator = 0.0
+        }
+    }
+
+    func handleScrollWheel(
+        rawDeltaAxis1: Int64,
+        rawPointDeltaAxis1: Double,
+        isContinuous: Bool,
+        isDirectionInvertedFromDevice: Bool,
+        isMomentum: Bool,
+        hasSecondaryFnFlag: Bool
+    ) -> FnWheelScrollDecision {
+        lock.lock()
+        defer { lock.unlock() }
+
+        // If Fn was only inferred implicitly from a previous scroll event's flag and is now gone, release cleanly.
+        if fnImplicitFromFlag && !hasSecondaryFnFlag {
+            fnKeyDown = false
+            fnImplicitFromFlag = false
+            if !upButtonDown {
+                wheelUsedDuringHold = false
+                continuousAccumulator = 0.0
+            }
+        }
+
+        let active = (fnKeyDown || upButtonDown || hasSecondaryFnFlag) && !chordActive
+        guard active else {
+            return FnWheelScrollDecision(consumeEvent: false, steps: 0, triggeredFirstWheelInHold: false)
+        }
+
+        if hasSecondaryFnFlag && !fnKeyDown {
+            fnKeyDown = true
+            fnImplicitFromFlag = true
+        }
+
+        let isFirst = !wheelUsedDuringHold
+        wheelUsedDuringHold = true
+
+        // Always swallow momentum events while Fn is held so underlying page never scrolls
+        // and lens doesn't keep resizing after fingers lift off the trackpad.
+        if isMomentum {
+            return FnWheelScrollDecision(consumeEvent: true, steps: 0, triggeredFirstWheelInHold: isFirst)
+        }
+
+        if isContinuous {
+            let physicalPointDelta = isDirectionInvertedFromDevice ? -rawPointDeltaAxis1 : rawPointDeltaAxis1
+            guard abs(physicalPointDelta) > 0.01 else {
+                return FnWheelScrollDecision(consumeEvent: true, steps: 0, triggeredFirstWheelInHold: isFirst)
+            }
+            if (continuousAccumulator > 0 && physicalPointDelta < 0) ||
+                (continuousAccumulator < 0 && physicalPointDelta > 0) {
+                continuousAccumulator = 0.0
+            }
+            continuousAccumulator += physicalPointDelta
+            var steps = 0
+            while continuousAccumulator >= Self.continuousPointsPerStep {
+                steps += 1
+                continuousAccumulator -= Self.continuousPointsPerStep
+            }
+            while continuousAccumulator <= -Self.continuousPointsPerStep {
+                steps -= 1
+                continuousAccumulator += Self.continuousPointsPerStep
+            }
+            steps = max(-3, min(3, steps))
+            return FnWheelScrollDecision(consumeEvent: true, steps: steps, triggeredFirstWheelInHold: isFirst)
+        } else {
+            let physicalDelta = isDirectionInvertedFromDevice ? -rawDeltaAxis1 : rawDeltaAxis1
+            guard physicalDelta != 0 else {
+                return FnWheelScrollDecision(consumeEvent: true, steps: 0, triggeredFirstWheelInHold: isFirst)
+            }
+            continuousAccumulator = 0.0
+            let steps = Int(max(-3, min(3, physicalDelta)))
+            return FnWheelScrollDecision(consumeEvent: true, steps: steps, triggeredFirstWheelInHold: isFirst)
+        }
+    }
+
+    func shouldSuppressReturnKey(isKeyDown: Bool, now: TimeInterval) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if now > suppressTapEnterUntil {
+            pendingSuppressedReturnKeyUp = false
+            return false
+        }
+        if isKeyDown {
+            pendingSuppressedReturnKeyUp = true
+            return true
+        } else if pendingSuppressedReturnKeyUp {
+            pendingSuppressedReturnKeyUp = false
+            suppressTapEnterUntil = 0.0
+            return true
+        }
+        return false
+    }
+
+    func clearReturnSuppression() {
+        lock.lock()
+        defer { lock.unlock() }
+        suppressTapEnterUntil = 0.0
+        pendingSuppressedReturnKeyUp = false
+    }
+
+    func resetAll() {
+        lock.lock()
+        defer { lock.unlock() }
+        fnKeyDown = false
+        fnImplicitFromFlag = false
+        upButtonDown = false
+        chordActive = false
+        wheelUsedDuringHold = false
+        continuousAccumulator = 0.0
+        suppressTapEnterUntil = 0.0
+        pendingSuppressedReturnKeyUp = false
+        upDownAt = nil
     }
 }
 
@@ -183,6 +408,7 @@ final class SidecarCoordinator: @unchecked Sendable {
     private let prewarmQueue = DispatchQueue(label: "com.yuanxinsuo.VoiceCommandSidecar.axprewarm", qos: .utility)
 
     private var activeSessions: [UInt64: ActiveSession] = [:]
+    private let wheelGestureState = FnWheelGestureState()
     private lazy var fnState = FnSessionWatchdogState(
         maxHoldSeconds: TimeInterval(currentConfig().maxFnHoldSec),
         onImmediateStopAudio: { [weak self] sid in
@@ -212,6 +438,8 @@ final class SidecarCoordinator: @unchecked Sendable {
     var onConfigChanged: ((SidecarConfig) -> Void)?
     /// Optional in-app magnifier intent handler (returns human-readable result message).
     var onMagnifierIntent: ((MagnifierVoiceIntent) -> String)?
+    /// Optional zero-click `Fn` (or mouse `btn 4`) + scroll wheel handler (`steps > 0` open/enlarge, `steps < 0` shrink/close).
+    var onFnScrollWheel: ((Int) -> Void)?
     /// Notifies Boundless UI about live Fn listening state & transient intent pulse.
     var onVoiceActivityChanged: ((Bool, String?) -> Void)?
 
@@ -471,7 +699,8 @@ final class SidecarCoordinator: @unchecked Sendable {
             (1 << CGEventType.keyDown.rawValue) |
             (1 << CGEventType.keyUp.rawValue) |
             (1 << CGEventType.otherMouseDown.rawValue) |
-            (1 << CGEventType.otherMouseUp.rawValue)
+            (1 << CGEventType.otherMouseUp.rawValue) |
+            (1 << CGEventType.scrollWheel.rawValue)
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
 
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
@@ -485,7 +714,9 @@ final class SidecarCoordinator: @unchecked Sendable {
                 return Unmanaged.passUnretained(event)
             }
             let coord = Unmanaged<SidecarCoordinator>.fromOpaque(userInfo).takeUnretainedValue()
-            coord.handleTapEvent(type: type, event: event)
+            if coord.handleTapEvent(type: type, event: event) {
+                return nil
+            }
             return Unmanaged.passUnretained(event)
         }
 
@@ -535,7 +766,7 @@ final class SidecarCoordinator: @unchecked Sendable {
         CGEvent.tapEnable(tap: tap, enable: true)
 
         SidecarLogger.shared.info(
-            "SidecarCoordinator active (lossless defaultTap on cgSessionEventTap: btn 3/4 + keyCode=63; btn 2 untouched; mode=\(currentConfig().executionMode.rawValue))"
+            "SidecarCoordinator active (defaultTap on cgSessionEventTap: btn 3/4 + keyCode=63 + Fn-wheel magnifier; btn 2 & plain scroll untouched; mode=\(currentConfig().executionMode.rawValue))"
         )
         return true
     }
@@ -543,6 +774,7 @@ final class SidecarCoordinator: @unchecked Sendable {
     func stop() {
         stopKeyTicker()
         cancelUpHoldTimer()
+        wheelGestureState.resetAll()
         fnState.resetAll(reason: "coordinator_stop")
         if let obs = workspaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
@@ -564,17 +796,60 @@ final class SidecarCoordinator: @unchecked Sendable {
         sessionLock.unlock()
     }
 
-    // MARK: - Passive Event Tap Callback (Dual-Signal: Mouse btn 3/4 + Fn 63)
+    // MARK: - Event Tap Callback (Dual-Signal: Mouse btn 3/4 + Fn 63 + Fn-Wheel Magnifier)
 
-    private func handleTapEvent(type: CGEventType, event: CGEvent) {
+    /// Returns `true` when the event should be consumed (ONLY for Fn/btn4 + scrollWheel and suppressed Tap Enter).
+    private func handleTapEvent(type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             SidecarLogger.shared.warn("CGEventTap disabled (\(type.rawValue)); resetting state and re-enabling...")
+            wheelGestureState.resetAll()
             fnState.resetAll(reason: "tap_disabled_\(type.rawValue)")
             resetKeyTelemetry(reason: "Tap 重置")
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
-            return
+            return false
+        }
+
+        // 0. Zero-click Fn / mouse btn 4 + scroll wheel magnifier control (swallows wheel event only while held)
+        if type == .scrollWheel {
+            guard let wheelHandler = onFnScrollWheel else { return false }
+            let hasFnFlag = event.flags.contains(.maskSecondaryFn)
+            guard wheelGestureState.isHoldActive || hasFnFlag else { return false }
+
+            let isContinuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
+            let rawDelta = event.getIntegerValueField(.scrollWheelEventDeltaAxis1)
+            let rawPointDelta = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)
+            let nsEvent = NSEvent(cgEvent: event)
+            let isInverted = nsEvent?.isDirectionInvertedFromDevice ?? false
+            let isMomentum = !(nsEvent?.momentumPhase.isEmpty ?? true)
+
+            let decision = wheelGestureState.handleScrollWheel(
+                rawDeltaAxis1: rawDelta,
+                rawPointDeltaAxis1: rawPointDelta,
+                isContinuous: isContinuous,
+                isDirectionInvertedFromDevice: isInverted,
+                isMomentum: isMomentum,
+                hasSecondaryFnFlag: hasFnFlag
+            )
+            guard decision.consumeEvent else { return false }
+
+            if decision.triggeredFirstWheelInHold {
+                markActiveSessionsWheelGestureUsed()
+                cancelUpHoldTimer()
+                rightPathASR.cancelAllSessions()
+                DispatchQueue.main.async { [weak self] in
+                    self?.onVoiceActivityChanged?(false, nil)
+                }
+            }
+
+            if decision.steps != 0 {
+                let steps = decision.steps
+                DispatchQueue.main.async {
+                    wheelHandler(steps)
+                }
+            }
+            return true
         }
 
         let cfg = currentConfig()
@@ -584,17 +859,36 @@ final class SidecarCoordinator: @unchecked Sendable {
             let btn = event.getIntegerValueField(.mouseEventButtonNumber)
             let upBtn: Int64 = cfg.mouse.swapButtons ? 3 : 4
             let downBtn: Int64 = cfg.mouse.swapButtons ? 4 : 3
-            guard btn == upBtn || btn == downBtn else { return }
+            guard btn == upBtn || btn == downBtn else { return false }
 
             let isDown = (type == .otherMouseDown)
             handleSideButtonEdge(isUpButton: btn == upBtn, isDown: isDown, config: cfg)
-            return
+            return false
         }
 
-        // 2. Handle physical or PID 49284 synthetic Fn (keyCode == 63)
-        guard type == .flagsChanged || type == .keyDown || type == .keyUp else { return }
+        // 2. Suppress synthetic Tap Enter (keyCode 36) emitted by mouse daemon immediately after quick btn 4 + wheel
+        if type == .keyDown || type == .keyUp {
+            let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+            if keyCode == 36 {
+                let now = ProcessInfo.processInfo.systemUptime
+                if wheelGestureState.shouldSuppressReturnKey(isKeyDown: type == .keyDown, now: now) {
+                    SidecarLogger.shared.info("Suppressed synthetic Tap Enter after btn 4 + wheel gesture")
+                    return true
+                }
+            } else if keyCode != 63 && type == .keyDown {
+                wheelGestureState.clearReturnSuppression()
+            }
+        }
+
+        // 3. Handle physical or PID 49284 synthetic Fn (keyCode == 63)
+        guard type == .flagsChanged || type == .keyDown || type == .keyUp else { return false }
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-        guard keyCode == 63 else { return }
+        if keyCode != 63 {
+            if type == .flagsChanged {
+                wheelGestureState.syncFnFlagIfImplicit(event.flags.contains(.maskSecondaryFn))
+            }
+            return false
+        }
 
         let isDownEdge: Bool
         switch type {
@@ -605,13 +899,16 @@ final class SidecarCoordinator: @unchecked Sendable {
         case .keyUp:
             isDownEdge = false
         default:
-            return
+            return false
         }
 
+        let wheelUsedBeforeFnEdge = wheelGestureState.wasWheelUsedInCurrentHold
+        wheelGestureState.setFnKeyDown(isDownEdge)
         updateFnKeyTelemetry(isDown: isDownEdge)
 
         if isDownEdge {
-            if let newId = fnState.handleFnDown() {
+            // If user already triggered btn 4 + wheel during this hold, do not open a voice session.
+            if !wheelUsedBeforeFnEdge, let newId = fnState.handleFnDown() {
                 SidecarLogger.shared.info(
                     String(format: "[Session #%llu] Captured Fn DOWN (type=%u keyCode=63 flags=0x%llx)", newId, type.rawValue, event.flags.rawValue)
                 )
@@ -622,9 +919,18 @@ final class SidecarCoordinator: @unchecked Sendable {
                 SidecarLogger.shared.info(
                     String(format: "[Session #%llu] Captured Fn UP (type=%u keyCode=63 flags=0x%llx)", endedId, type.rawValue, event.flags.rawValue)
                 )
-                onSessionUp(sessionId: endedId)
+                onSessionUp(sessionId: endedId, wheelGestureUsedHint: wheelUsedBeforeFnEdge)
             }
         }
+        return false
+    }
+
+    private func markActiveSessionsWheelGestureUsed() {
+        sessionLock.lock()
+        for session in activeSessions.values {
+            session.wheelGestureUsed = true
+        }
+        sessionLock.unlock()
     }
 
     private func handleSideButtonEdge(isUpButton: Bool, isDown: Bool, config: SidecarConfig) {
@@ -670,7 +976,14 @@ final class SidecarCoordinator: @unchecked Sendable {
         keyState.timestampMs = Int64(Date().timeIntervalSince1970 * 1000)
         snapshotToBroadcast = keyState
         let anyPressed = keyState.upPressed || keyState.downPressed || keyState.fnPressed
+        let chordNow = keyState.chordActive
         telemetryLock.unlock()
+
+        wheelGestureState.setChordActive(chordNow)
+        let wheelUsedBeforeBtnEdge = wheelGestureState.wasWheelUsedInCurrentHold
+        if isUpButton {
+            wheelGestureState.setUpButtonDown(isDown, now: now, upHoldFnMs: config.mouse.upHoldFnMs)
+        }
 
         if anyPressed {
             ensureKeyTickerRunning()
@@ -683,13 +996,15 @@ final class SidecarCoordinator: @unchecked Sendable {
         // Ensures 100% session capture even if PID 49284 synthetic Fn was posted below session tap!
         if isUpButton {
             if isDown {
-                armUpHoldSessionTimer(delayMs: config.mouse.upHoldFnMs)
+                if !chordNow {
+                    armUpHoldSessionTimer(delayMs: config.mouse.upHoldFnMs)
+                }
             } else {
                 cancelUpHoldTimer()
                 if fnState.isFnDown {
                     if let endedId = fnState.handleFnUp() {
                         SidecarLogger.shared.info("[Session #\(endedId)] Captured Mouse ▲ UP ending voice session")
-                        onSessionUp(sessionId: endedId)
+                        onSessionUp(sessionId: endedId, wheelGestureUsedHint: wheelUsedBeforeBtnEdge)
                     }
                 }
             }
@@ -759,7 +1074,7 @@ final class SidecarCoordinator: @unchecked Sendable {
             self.telemetryLock.lock()
             let stillUpOnly = self.keyState.upPressed && !self.keyState.downPressed && !self.keyState.chordActive
             self.telemetryLock.unlock()
-            guard stillUpOnly else { return }
+            guard stillUpOnly && !self.wheelGestureState.wasWheelUsedInCurrentHold else { return }
             if let newId = self.fnState.handleFnDown() {
                 SidecarLogger.shared.info("[Session #\(newId)] Captured Mouse ▲ hold (>=\(delayMs)ms) starting voice session")
                 self.onSessionDown(sessionId: newId, triggerSource: "mouse_up_hold")
@@ -825,14 +1140,15 @@ final class SidecarCoordinator: @unchecked Sendable {
                 startTime: now,
                 triggerSource: triggerSource,
                 snapshot: snapshot,
-                clipboardSnapshot: clipSnapshot
+                clipboardSnapshot: clipSnapshot,
+                wheelGestureUsed: self.wheelGestureState.wasWheelUsedInCurrentHold
             )
 
             self.sessionLock.lock()
             self.activeSessions[sessionId] = session
             self.sessionLock.unlock()
 
-            if self.fnState.isFnDown && self.fnState.isSessionStillCurrent(sessionId) {
+            if self.fnState.isFnDown && self.fnState.isSessionStillCurrent(sessionId) && !session.wheelGestureUsed {
                 if cfg.copilotEnabled && cfg.enableRightPathASR {
                     self.rightPathASR.startSession(sessionId: sessionId)
                 }
@@ -846,7 +1162,7 @@ final class SidecarCoordinator: @unchecked Sendable {
         }
     }
 
-    private func onSessionUp(sessionId: UInt64) {
+    private func onSessionUp(sessionId: UInt64, wheelGestureUsedHint: Bool = false) {
         let upTime = ProcessInfo.processInfo.systemUptime
         onVoiceActivityChanged?(false, nil)
 
@@ -871,6 +1187,45 @@ final class SidecarCoordinator: @unchecked Sendable {
             let durationMs = max(0.0, (upTime - session.startTime) * 1000.0)
             let beforeSelCount = session.snapshot.beforeSelectedText?.count ?? (session.snapshot.beforeRange?.length ?? 0)
             let beforeLen = session.snapshot.beforeValue?.count ?? 0
+
+            // If this hold triggered an Fn/btn4 + scroll wheel magnifier gesture, close silently
+            // without waiting on WeType or touching the current input box.
+            if session.wheelGestureUsed || wheelGestureUsedHint {
+                self.rightPathASR.cancelSession(sessionId: sessionId)
+                let rec = SessionRecord(
+                    id: sessionId,
+                    timestampMs: Int64(Date().timeIntervalSince1970 * 1000),
+                    triggerSource: session.triggerSource,
+                    holdDurationMs: Int(durationMs),
+                    appName: session.snapshot.appName.isEmpty ? "桌面" : session.snapshot.appName,
+                    bundleId: session.snapshot.bundleId,
+                    inTextField: session.snapshot.inTextField,
+                    beforeLength: beforeLen,
+                    beforeSelectionCount: beforeSelCount,
+                    insertedText: "",
+                    insertedCharCount: 0,
+                    commitWaitMs: 0,
+                    commitStatus: "wheel_gesture",
+                    utteranceSource: "fn_wheel",
+                    phonemes: [],
+                    top3: [],
+                    probabilities: [],
+                    neuralLatencyMs: 0,
+                    guardrailRejection: nil,
+                    rawTopCommand: VoiceCommand.passDictation.canonicalName,
+                    rawTopProb: 1.0,
+                    passProb: 1.0,
+                    finalCommand: VoiceCommand.passDictation.canonicalName,
+                    finalLabel: VoiceCommand.passDictation.displayName,
+                    finalShortcut: "—",
+                    decisionSource: "magnifier_wheel",
+                    executionMode: cfg.executionMode.rawValue,
+                    actionKind: "magnifier_wheel",
+                    actionResult: "Fn + 滚轮调节阅读视窗，静默收尾未干预输入"
+                )
+                self.recordSession(rec)
+                return
+            }
 
             if !cfg.copilotEnabled {
                 self.rightPathASR.cancelSession(sessionId: sessionId)
