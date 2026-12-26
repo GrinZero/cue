@@ -725,7 +725,9 @@ public final class CueRuntime: @unchecked Sendable {
                     "CueRuntime received \(sigName) (pid=\(getpid()), ppid=\(getppid())); shutting down cleanly and restoring hardware cursor."
                 )
                 self?.shutdown()
-                Darwin.exit(0)
+                // After synchronous Swift cleanup (cursor restore, EventTap/SCStream stop, flock unlock, logSync),
+                // use _exit(0) to avoid Rust/NSH thread-local destructor ordering panics during C atexit teardown.
+                Darwin._exit(0)
             }
             src.resume()
             signalSources.append(src)
