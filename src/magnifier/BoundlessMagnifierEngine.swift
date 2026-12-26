@@ -38,19 +38,25 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     private var hotLock = os_unfair_lock_s()
     private var enabledThreadSafeFlag: Bool = false
     private var pendingQuartzCursor: CGPoint?
+    private var pendingUserInteraction: Bool = false
     private var pendingCursorDispatchScheduled: Bool = false
     private var pendingSurface: IOSurface?
     private var pendingSurfaceDisplayID: CGDirectDisplayID = 0
     private var pendingSurfaceDispatchScheduled: Bool = false
 
     private var config: MagnifierConfig
-    private var refreshController = AdaptiveRefreshController()
+    private var refreshController = AdaptiveRefreshController(
+        movementDeadzonePt: 0.75,
+        idleThresholdSec: 1.5,
+        deepIdleThresholdSec: 6.0
+    )
     private var displayLink: CADisplayLink?
     private var displayLinkProxy: DisplayLinkProxy?
     private var displayLinkScreenID: CGDirectDisplayID = 0
     private var displayLinkHighRate: Bool = false
     private var fallbackTrackingTimer: DispatchSourceTimer?
     private var screenParamsObserver: NSObjectProtocol?
+    private var appActivateObserver: NSObjectProtocol?
     private var saveWorkItem: DispatchWorkItem?
     private var snapshotThrottleWorkItem: DispatchWorkItem?
     private var lastSnapshotEmitUptime: TimeInterval = 0
@@ -70,6 +76,9 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     private var lastConfiguredBackingScale: CGFloat = 0
     private var lastConfiguredTargetFPS: Int = -1
     private var lastCursor: CGPoint = .zero
+    private var lastQuartzAppKitCursor: CGPoint?
+    private var lastQuartzCursorUptime: TimeInterval = 0
+    private var lastHideFailureLogUptime: TimeInterval = 0
     private var lastLayout: MagnifierFrameLayout?
     private var lastRenderUptime: TimeInterval = 0
     private var previewOverridePoint: CGPoint?
@@ -128,6 +137,23 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
                 }
             }
         }
+        if appActivateObserver == nil {
+            appActivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self = self, self.config.enabled else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                _ = self.refreshController.noteInteraction(now: now)
+                self.tickTracking(forceRedraw: false, allowCaptureReconfigure: true)
+                // Re-check 50ms later in case WindowServer resets cursor visibility after app activation finishes
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    guard let self = self, self.config.enabled else { return }
+                    self.tickTracking(forceRedraw: false, allowCaptureReconfigure: true)
+                }
+            }
+        }
         hotkeyManager.registerAll()
 
         // Zero-overhead idle start when magnifier defaults to disabled: no DisplayLink, no timer, no capture stream!
@@ -148,6 +174,12 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
             NotificationCenter.default.removeObserver(obs)
             screenParamsObserver = nil
         }
+        if let obs = appActivateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            appActivateObserver = nil
+        }
+        lastQuartzAppKitCursor = nil
+        lastQuartzCursorUptime = 0
         saveWorkItem?.cancel()
         snapshotThrottleWorkItem?.cancel()
         setEnabledThreadSafeFlag(false)
@@ -169,6 +201,32 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
             return
         }
         pendingQuartzCursor = quartzPoint
+        let shouldDispatch = !pendingCursorDispatchScheduled
+        if shouldDispatch {
+            pendingCursorDispatchScheduled = true
+        }
+        os_unfair_lock_unlock(&hotLock)
+
+        if shouldDispatch {
+            DispatchQueue.main.async { [weak self] in
+                self?.flushPendingQuartzCursorOnMain()
+            }
+        }
+    }
+
+    /// Ultra-lightweight (~25 ns) hook called from `CGEventTap` on clicks, plain scrollWheel, and typing
+    /// while the magnifier is open so `SCStream` stays at native 120Hz (never lags at 3-6Hz behind visual cursor)
+    /// and `SystemCursorGuard` immediately re-checks hardware cursor visibility after keystroke/click events.
+    public func noteUserInteractionFromEventTap(quartzPoint: CGPoint?) {
+        os_unfair_lock_lock(&hotLock)
+        guard enabledThreadSafeFlag else {
+            os_unfair_lock_unlock(&hotLock)
+            return
+        }
+        if let pt = quartzPoint {
+            pendingQuartzCursor = pt
+        }
+        pendingUserInteraction = true
         let shouldDispatch = !pendingCursorDispatchScheduled
         if shouldDispatch {
             pendingCursorDispatchScheduled = true
@@ -559,6 +617,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         enabledThreadSafeFlag = enabled
         if !enabled {
             pendingQuartzCursor = nil
+            pendingUserInteraction = false
             pendingSurface = nil
         }
         os_unfair_lock_unlock(&hotLock)
@@ -593,6 +652,8 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
             stopDisplayDriver()
             viewportController.reset()
             cursorGuard.restoreHardwareCursorIfNeeded()
+            lastQuartzAppKitCursor = nil
+            lastQuartzCursorUptime = 0
             _ = refreshController.tick(cursor: lastCursor, enabled: false, now: now)
             lensController.hide()
             latestSurface = nil
@@ -717,6 +778,8 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         os_unfair_lock_lock(&hotLock)
         let qpt = pendingQuartzCursor
         pendingQuartzCursor = nil
+        let hadInteraction = pendingUserInteraction
+        pendingUserInteraction = false
         let surf = pendingSurface
         let surfDisp = pendingSurfaceDisplayID
         pendingSurface = nil
@@ -731,16 +794,24 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
 
         let cursorOverride: CGPoint?
         if let q = qpt {
-            cursorOverride = MagnifierGeometry.appKitPoint(
+            let pt = MagnifierGeometry.appKitPoint(
                 fromQuartz: q,
                 primaryDisplayHeight: cachedPrimaryDisplayHeight
             )
+            lastQuartzAppKitCursor = pt
+            lastQuartzCursorUptime = ProcessInfo.processInfo.systemUptime
+            cursorOverride = pt
         } else {
             cursorOverride = nil
         }
 
+        var interactionTierChanged = false
+        if hadInteraction {
+            interactionTierChanged = refreshController.noteInteraction(now: ProcessInfo.processInfo.systemUptime)
+        }
+
         tickTracking(
-            forceRedraw: false,
+            forceRedraw: interactionTierChanged,
             cursorOverride: cursorOverride,
             surfaceUpdated: surfaceUpdated,
             allowCaptureReconfigure: true
@@ -751,18 +822,41 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         os_unfair_lock_lock(&hotLock)
         let quartzPt = pendingQuartzCursor
         pendingQuartzCursor = nil
+        let hadInteraction = pendingUserInteraction
+        pendingUserInteraction = false
         pendingCursorDispatchScheduled = false
         os_unfair_lock_unlock(&hotLock)
 
-        guard config.enabled, let qpt = quartzPt else { return }
+        guard config.enabled else { return }
+        guard quartzPt != nil || hadInteraction else { return }
         if cachedDisplays.isEmpty {
             refreshCachedDisplaysOnMain()
         }
-        let appKitPt = MagnifierGeometry.appKitPoint(
-            fromQuartz: qpt,
-            primaryDisplayHeight: cachedPrimaryDisplayHeight
+
+        let now = ProcessInfo.processInfo.systemUptime
+        var interactionTierChanged = false
+        if hadInteraction {
+            interactionTierChanged = refreshController.noteInteraction(now: now)
+        }
+
+        let appKitPt: CGPoint?
+        if let qpt = quartzPt {
+            let pt = MagnifierGeometry.appKitPoint(
+                fromQuartz: qpt,
+                primaryDisplayHeight: cachedPrimaryDisplayHeight
+            )
+            lastQuartzAppKitCursor = pt
+            lastQuartzCursorUptime = now
+            appKitPt = pt
+        } else {
+            appKitPt = nil
+        }
+        tickTracking(
+            forceRedraw: interactionTierChanged,
+            cursorOverride: appKitPt,
+            surfaceUpdated: false,
+            allowCaptureReconfigure: true
         )
-        tickTracking(forceRedraw: false, cursorOverride: appKitPt, surfaceUpdated: false, allowCaptureReconfigure: true)
     }
 
     private func flushPendingSurfaceOnMain() {
@@ -773,17 +867,36 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         pendingSurfaceDispatchScheduled = false
         let quartzPt = pendingQuartzCursor
         pendingQuartzCursor = nil
+        let hadInteraction = pendingUserInteraction
+        pendingUserInteraction = false
         os_unfair_lock_unlock(&hotLock)
 
         guard config.enabled, let surface = surf else { return }
         latestSurface = surface
         latestSurfaceDisplayID = surfDisp
 
-        let cursorOverride = quartzPt.map {
-            MagnifierGeometry.appKitPoint(fromQuartz: $0, primaryDisplayHeight: cachedPrimaryDisplayHeight)
+        let now = ProcessInfo.processInfo.systemUptime
+        var interactionTierChanged = false
+        if hadInteraction {
+            interactionTierChanged = refreshController.noteInteraction(now: now)
+        }
+
+        let cursorOverride: CGPoint?
+        if let q = quartzPt {
+            let pt = MagnifierGeometry.appKitPoint(fromQuartz: q, primaryDisplayHeight: cachedPrimaryDisplayHeight)
+            lastQuartzAppKitCursor = pt
+            lastQuartzCursorUptime = now
+            cursorOverride = pt
+        } else {
+            cursorOverride = nil
         }
         // Single atomic transaction: updates texture AND freshest cursor layout together!
-        tickTracking(forceRedraw: false, cursorOverride: cursorOverride, surfaceUpdated: true, allowCaptureReconfigure: false)
+        tickTracking(
+            forceRedraw: interactionTierChanged,
+            cursorOverride: cursorOverride,
+            surfaceUpdated: true,
+            allowCaptureReconfigure: interactionTierChanged
+        )
     }
 
     private func refreshCachedDisplaysOnMain() {
@@ -825,7 +938,14 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
             isPreviewOverride = true
         } else {
             previewOverridePoint = nil
-            effectiveCursor = cursorOverride ?? NSEvent.mouseLocation
+            if let explicit = cursorOverride {
+                effectiveCursor = explicit
+            } else if let recentTapPt = lastQuartzAppKitCursor, (now - lastQuartzCursorUptime) < 0.035 {
+                // Prevent lagging AppKit NSEvent.mouseLocation from pulling the cursor backward behind .headInsertEventTap!
+                effectiveCursor = recentTapPt
+            } else {
+                effectiveCursor = NSEvent.mouseLocation
+            }
             isPreviewOverride = false
         }
         let cursor = effectiveCursor
@@ -844,10 +964,11 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         let moved = hypot(cursor.x - lastCursor.x, cursor.y - lastCursor.y) > 0.1
         let needClearPushGlow = !moved && (lastLayout?.isPushingEdge == true)
         let cursorShapeChanged = (lastLayout?.isUsingVisualCursor == true) && cursorGuard.hasCursorShapeChanged()
-        guard moved || forceRedraw || tierChanged || surfaceUpdated || needClearPushGlow || cursorShapeChanged else { return }
+        let needReassertCursorHide = (lastLayout?.isUsingVisualCursor == true) && !isPreviewOverride && cursorGuard.needsHideReassert()
+        guard moved || forceRedraw || tierChanged || surfaceUpdated || needClearPushGlow || cursorShapeChanged || needReassertCursorHide else { return }
         lastCursor = cursor
 
-        let layout: MagnifierFrameLayout
+        var layout: MagnifierFrameLayout
         if !moved && !forceRedraw && !needClearPushGlow, let cached = lastLayout {
             layout = cached
         } else {
@@ -868,7 +989,6 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
             cursorGuard.invalidateCachedSprite()
         }
         activeDisplay = layout.display
-        lastLayout = layout
 
         let targetFPS = tier.targetFPS(forMaxDisplayHz: layout.display.maxRefreshRateHz)
 
@@ -883,14 +1003,35 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
                     visualSprite = cursorGuard.currentCursorSprite(backingScale: layout.display.backingScaleFactor)
                 } else {
                     let hiddenOK = cursorGuard.setHardwareCursorHidden(true)
-                    visualSprite = hiddenOK
-                        ? cursorGuard.currentCursorSprite(backingScale: layout.display.backingScaleFactor)
-                        : nil
+                    if hiddenOK {
+                        visualSprite = cursorGuard.currentCursorSprite(backingScale: layout.display.backingScaleFactor)
+                    } else {
+                        // Fail-closed: if WindowServer refuses background cursor hiding, fall back immediately to
+                        // zero-parallax continuous follow so the visible hardware cursor ALWAYS matches 0.00pt!
+                        if (now - lastHideFailureLogUptime) > 5.0 {
+                            lastHideFailureLogUptime = now
+                            SidecarLogger.shared.warn("Hardware cursor hide unavailable; falling back to zero-parallax alignment for this frame.")
+                        }
+                        var fallbackCfg = config
+                        fallbackCfg.trackingMode = .continuousFollow
+                        fallbackCfg.pinned = false
+                        if let fallbackLayout = MagnifierGeometry.computeLayout(
+                            cursor: cursor,
+                            config: fallbackCfg,
+                            displays: displays,
+                            controlPanelFrame: hostPanelFrameProvider?()
+                        ) {
+                            layout = fallbackLayout
+                        }
+                        visualSprite = nil
+                    }
                 }
             } else {
                 cursorGuard.restoreHardwareCursorIfNeeded()
                 visualSprite = nil
             }
+
+            lastLayout = layout
 
             let matchingSurface: IOSurface? = (latestSurfaceDisplayID == layout.display.displayID) ? latestSurface : nil
             lensController.applySurfaceAndLayout(
@@ -901,6 +1042,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
             )
             lastRenderUptime = now
         } else {
+            lastLayout = layout
             cursorGuard.restoreHardwareCursorIfNeeded()
         }
 

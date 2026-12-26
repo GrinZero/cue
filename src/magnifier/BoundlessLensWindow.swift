@@ -127,7 +127,7 @@ public final class BoundlessLensWindowController {
     private var currentReticlePos: CGPoint = CGPoint(x: -10_000, y: -10_000)
     private var currentVisualCursorVisible: Bool = false
     private var currentVisualCursorPos: CGPoint = CGPoint(x: -10_000, y: -10_000)
-    private var lastVisualCursorImagePtr: UnsafeMutableRawPointer?
+    private var lastVisualCursorRevision: UInt64 = 0
     private var lastVisualCursorHotSpot: CGPoint = CGPoint(x: -1, y: -1)
     private var lastVisualCursorSize: CGSize = .zero
     private var currentPushEdgeMask: PushEdgeMask = []
@@ -342,6 +342,7 @@ public final class BoundlessLensWindowController {
         vCursor.magnificationFilter = .linear
         vCursor.minificationFilter = .trilinear
         vCursor.contentsScale = initialScale
+        vCursor.zPosition = 1000
         vCursor.isHidden = true
         vCursor.actions = Self.noActions
         rLayer.addSublayer(vCursor)
@@ -535,13 +536,12 @@ public final class BoundlessLensWindowController {
                 x: layout.visualCursorScreenPoint.x - df.minX,
                 y: layout.visualCursorScreenPoint.y - df.minY
             )
-            let imgPtr = Unmanaged.passUnretained(sprite.cgImage).toOpaque()
-            if imgPtr != lastVisualCursorImagePtr
+            if sprite.revision != lastVisualCursorRevision
                 || abs(lastVisualCursorHotSpot.x - sprite.hotSpotTopLeft.x) > 0.01
                 || abs(lastVisualCursorHotSpot.y - sprite.hotSpotTopLeft.y) > 0.01
                 || abs(lastVisualCursorSize.width - sprite.sizePoints.width) > 0.01
                 || abs(lastVisualCursorSize.height - sprite.sizePoints.height) > 0.01 {
-                lastVisualCursorImagePtr = imgPtr
+                lastVisualCursorRevision = sprite.revision
                 lastVisualCursorHotSpot = sprite.hotSpotTopLeft
                 lastVisualCursorSize = sprite.sizePoints
                 visualCursorLayer.bounds = CGRect(origin: .zero, size: sprite.sizePoints)

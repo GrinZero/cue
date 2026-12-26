@@ -1,5 +1,12 @@
 import { expect, open, test } from "nsh/test";
 import { Cue } from "cue-native";
+import { isAlreadyRunningError } from "../src/store";
+
+test("isAlreadyRunningError detects single-instance lock conflicts reliably", () => {
+  expect(isAlreadyRunningError(new Error('{"code":"E_ALREADY_RUNNING","message":"Cue instance already active (/tmp/cue-app.lock)"}'))).toBe(true);
+  expect(isAlreadyRunningError("Cue instance already active (/tmp/cue-app.lock)")).toBe(true);
+  expect(isAlreadyRunningError(new Error("generic transient failure"))).toBe(false);
+});
 
 test("Cue native bridge boots cleanly, predicts intents, and toggles magnifier & orb modes", async () => {
   const snap = await Cue.start({ fake: true });

@@ -13,6 +13,7 @@ public struct DeadzoneViewportController: Sendable {
     public private(set) var lockedDisplayID: CGDirectDisplayID?
     public private(set) var lockedSourceRect: CGRect?
     public private(set) var lockedLensFrame: CGRect?
+    private var wasParkedForControlPanel: Bool = false
 
     public init() {}
 
@@ -25,6 +26,7 @@ public struct DeadzoneViewportController: Sendable {
         lockedDisplayID = nil
         lockedSourceRect = nil
         lockedLensFrame = nil
+        wasParkedForControlPanel = false
     }
 
     /// Evaluates one frame for physical cursor `realCursor` (AppKit screen coordinates) and returns
@@ -97,13 +99,19 @@ public struct DeadzoneViewportController: Sendable {
         )
 
         // 3. Hovering Cue's own control panel -> park lens beside panel & restore native hardware cursor!
+        //    Mark `wasParkedForControlPanel` so when the pointer leaves the panel, we cleanly re-anchor at
+        //    the current cursor location with zero jump instead of snapping to a stale pre-panel anchor.
         if Self.isHoveringPanel(cursor: clampedCursor, panelFrame: controlPanelFrame) {
+            wasParkedForControlPanel = true
             return MagnifierGeometry.computeLayout(
                 cursor: clampedCursor,
                 config: config,
                 displays: displays,
                 controlPanelFrame: controlPanelFrame
             )
+        }
+        if wasParkedForControlPanel {
+            reset()
         }
 
         let rawLensSize = config.effectiveLensSize
@@ -165,17 +173,20 @@ public struct DeadzoneViewportController: Sendable {
             || abs(currentSource.height - targetSrcSize.height) > 0.25
 
         if lensSizeChanged || sourceSizeChanged {
-            let resizedOrigin = MagnifierGeometry.clampOrigin(
-                CGPoint(
-                    x: currentSource.midX - targetSrcSize.width * 0.5,
-                    y: currentSource.midY - targetSrcSize.height * 0.5
-                ),
-                size: targetSrcSize,
-                inside: df,
-                inset: 0.0
+            // Zero-parallax live resize / zoom: keep the exact pixel directly under `clampedCursor`
+            // locked in place (`Phi(clampedCursor) == clampedCursor`, 0.00pt cursor jump) even near screen borders!
+            let idealLensOrigin = CGPoint(
+                x: clampedCursor.x - lensSize.width * 0.5,
+                y: clampedCursor.y - lensSize.height * 0.5
             )
-            currentSource = CGRect(origin: resizedOrigin, size: targetSrcSize)
-            currentLens = MagnifierGeometry.lensFrame(forSourceRect: currentSource, lensSize: lensSize, inside: df)
+            let resizedLensOrigin = MagnifierGeometry.clampOrigin(idealLensOrigin, size: lensSize, inside: df, inset: 0.0)
+            currentLens = CGRect(origin: resizedLensOrigin, size: lensSize)
+            currentSource = MagnifierGeometry.zeroParallaxSourceRect(
+                anchor: clampedCursor,
+                lensFrame: currentLens,
+                zoom: zoom,
+                displayFrame: df
+            )
             geometryChanged = true
         }
 

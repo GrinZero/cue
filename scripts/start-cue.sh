@@ -38,6 +38,19 @@ fi
 
 # 2. Respect existing Cue instance unless --replace was explicitly requested
 LOCK_PATH="${CUE_LOCK_PATH:-/tmp/cue-app.lock}"
+terminate_pid_if_cue() {
+    local target_pid="$1"
+    [ -n "$target_pid" ] || return 0
+    kill -0 "$target_pid" 2>/dev/null || return 0
+    local proc_cmd
+    proc_cmd="$(ps -p "$target_pid" -o args= 2>/dev/null || true)"
+    # IRON RULE: NEVER touch m575-voice-helper or VoiceMouse!
+    if [[ "$proc_cmd" == *"m575-voice-helper"* ]] || [[ "$proc_cmd" == *"VoiceMouse"* ]]; then
+        return 0
+    fi
+    kill -TERM "$target_pid" 2>/dev/null || true
+}
+
 if [ "$REPLACE" -eq 0 ] && [ -f "$LOCK_PATH" ]; then
     EXISTING_PID="$(cat "$LOCK_PATH" 2>/dev/null || true)"
     if [ -n "$EXISTING_PID" ] && kill -0 "$EXISTING_PID" 2>/dev/null; then
@@ -46,15 +59,16 @@ if [ "$REPLACE" -eq 0 ] && [ -f "$LOCK_PATH" ]; then
     fi
 fi
 
-if [ "$REPLACE" -eq 1 ] && [ -f "$LOCK_PATH" ]; then
-    EXISTING_PID="$(cat "$LOCK_PATH" 2>/dev/null || true)"
-    if [ -n "$EXISTING_PID" ] && kill -0 "$EXISTING_PID" 2>/dev/null; then
-        PROC_PATH="$(ps -p "$EXISTING_PID" -o comm= 2>/dev/null || true)"
-        if [[ "$PROC_PATH" != *"m575-voice-helper"* ]]; then
-            kill -TERM "$EXISTING_PID" 2>/dev/null || true
-            sleep 0.4
-        fi
+if [ "$REPLACE" -eq 1 ]; then
+    if [ -f "$LOCK_PATH" ]; then
+        EXISTING_PID="$(cat "$LOCK_PATH" 2>/dev/null || true)"
+        terminate_pid_if_cue "$EXISTING_PID"
     fi
+    # Also clean up any stray/duplicate Cue.app processes while strictly sparing m575-voice-helper & VoiceMouse
+    while IFS= read -r stray_pid; do
+        terminate_pid_if_cue "$stray_pid"
+    done < <(pgrep -f 'Cue\.app/Contents/MacOS/Cue' 2>/dev/null || true)
+    sleep 0.5
 fi
 
 mkdir -p "$(dirname "$LOG_FILE")"

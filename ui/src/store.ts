@@ -97,15 +97,29 @@ export function applySnapshot(next: CueSnapshot) {
   snapshot.set(next);
 }
 
-export async function bootRuntime(options?: StartOptions): Promise<CueSnapshot> {
+export interface BootResult {
+  ok: boolean;
+  alreadyRunning: boolean;
+  snapshot: CueSnapshot;
+  error: string | null;
+}
+
+export function isAlreadyRunningError(err: unknown): boolean {
+  const msg = String((err as Error)?.message ?? err ?? "");
+  return msg.includes("E_ALREADY_RUNNING") || msg.includes("already active");
+}
+
+export async function bootRuntime(options?: StartOptions): Promise<BootResult> {
   try {
     const snap = await Cue.start(options);
     applySnapshot(snap);
     lastError.set(null);
-    return snap;
+    return { ok: true, alreadyRunning: false, snapshot: snap, error: null };
   } catch (e) {
-    lastError.set(String((e as Error)?.message ?? e));
-    return snapshot();
+    const msg = String((e as Error)?.message ?? e);
+    const alreadyRunning = isAlreadyRunningError(e);
+    lastError.set(msg);
+    return { ok: false, alreadyRunning, snapshot: snapshot(), error: msg };
   }
 }
 

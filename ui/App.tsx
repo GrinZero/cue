@@ -110,11 +110,21 @@ export function CueApp() {
   });
 
   // Start idempotent single-process native runtime.
-  void bootRuntime();
+  // Single-instance enforcement: if another Cue instance already holds /tmp/cue-app.lock,
+  // exit immediately without creating a duplicate menu-bar tray icon or zombie process!
+  void bootRuntime().then((res) => {
+    if (res.alreadyRunning) {
+      quitting = true;
+      Tray.set(null);
+      Application.quit();
+    }
+  });
 
   // Keep macOS NSStatusItem icon & menu reactive to listening / magnifier / paused states.
+  // Never mount a tray icon until the native single-instance lock is confirmed acquired!
   effect(() => {
     const s = snapshot();
+    if (!s.running) return;
     const icon = resolveTrayIcon({
       isListening: s.isListening,
       magnifierEnabled: s.magnifier.enabled,

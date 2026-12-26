@@ -637,6 +637,8 @@ final class SidecarCoordinator: @unchecked Sendable {
     var onQuickDismissPanel: ((String) -> Void)?
     /// High-frequency Quartz pointer location callback (`CGEvent.location`, top-left origin) while magnifier is open.
     var onCursorQuartzLocation: ((CGPoint) -> Void)?
+    /// Ultra-lightweight interaction wake callback (clicks, plain scroll, typing while magnifier is open).
+    var onUserInteractionWhileMagnifierOpen: ((CGPoint?) -> Void)?
     /// Notifies Boundless UI about live Fn listening state & transient intent pulse.
     var onVoiceActivityChanged: ((Bool, String?) -> Void)?
 
@@ -938,6 +940,8 @@ final class SidecarCoordinator: @unchecked Sendable {
             .flagsChanged,
             .keyDown,
             .keyUp,
+            .leftMouseDown,
+            .leftMouseUp,
             .mouseMoved,
             .leftMouseDragged,
             .rightMouseDragged,
@@ -1078,10 +1082,17 @@ final class SidecarCoordinator: @unchecked Sendable {
             return false
         }
 
-        // 0A. High-frequency zero-lag pointer sync (always passthrough; zero work when magnifier is off!)
+        // 0A. High-frequency zero-lag pointer & click interaction sync (always 100% passthrough; zero work when magnifier is off!)
         if type == .mouseMoved || type == .leftMouseDragged || type == .rightMouseDragged || type == .otherMouseDragged {
             if isMagnifierEnabledProvider?() == true {
                 onCursorQuartzLocation?(event.location)
+            }
+            return false
+        }
+
+        if type == .leftMouseDown || type == .leftMouseUp {
+            if isMagnifierEnabledProvider?() == true {
+                onUserInteractionWhileMagnifierOpen?(event.location)
             }
             return false
         }
@@ -1108,6 +1119,8 @@ final class SidecarCoordinator: @unchecked Sendable {
             if decision.shouldCancelMagnifier {
                 SidecarLogger.shared.info("Quick-cancelled magnifier via Fn/btn 4 + right-click")
                 onQuickCancelMagnifier?("fn_right_click")
+            } else if magEnabled && !decision.consumeEvent {
+                onUserInteractionWhileMagnifierOpen?(event.location)
             }
             return decision.consumeEvent
         }
@@ -1115,11 +1128,16 @@ final class SidecarCoordinator: @unchecked Sendable {
         // 0C. Zero-click Fn / mouse btn 4 + scroll wheel magnifier control (swallows wheel event only while held)
         if type == .scrollWheel {
             let magEnabled = isMagnifierEnabledProvider?() ?? false
+            let hasFnFlag = event.flags.contains(.maskSecondaryFn)
+            let isFnWheelCandidate = (onFnScrollWheel != nil) && (wheelGestureState.isHoldActive || hasFnFlag)
             if magEnabled {
-                onCursorQuartzLocation?(event.location)
+                if isFnWheelCandidate {
+                    onCursorQuartzLocation?(event.location)
+                } else {
+                    onUserInteractionWhileMagnifierOpen?(event.location)
+                }
             }
             guard let wheelHandler = onFnScrollWheel else { return false }
-            let hasFnFlag = event.flags.contains(.maskSecondaryFn)
             guard wheelGestureState.isHoldActive || hasFnFlag else { return false }
 
             let isContinuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
@@ -1208,6 +1226,9 @@ final class SidecarCoordinator: @unchecked Sendable {
                 }
             } else if keyCode != 63 && type == .keyDown {
                 wheelGestureState.clearReturnSuppression()
+                if isMagnifierEnabledProvider?() == true {
+                    onUserInteractionWhileMagnifierOpen?(nil)
+                }
             }
         }
 

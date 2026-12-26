@@ -1203,6 +1203,149 @@ private func testDeadzoneAnchorPushAndInverseMapping() {
     check(avgUs < 50.0, "DeadzoneViewportController.step avg < 50 us (got \(String(format: "%.2f", avgUs)) us)")
 }
 
+private final class MockCursorBackend: CursorSystemBackend {
+    var backgroundPermCalls = 0
+    var hideCalls = 0
+    var showCalls = 0
+    var cursorVisible = true
+    var refuseHide = false
+    var hideError: CGError = .success
+    var seed: Int32 = 100
+
+    func configureBackgroundCursorPermission() {
+        backgroundPermCalls += 1
+    }
+
+    func hideCursor() -> CGError {
+        hideCalls += 1
+        if hideError != .success {
+            return hideError
+        }
+        if !refuseHide {
+            cursorVisible = false
+        }
+        return .success
+    }
+
+    func showCursor() -> CGError {
+        showCalls += 1
+        cursorVisible = true
+        return .success
+    }
+
+    func isCursorVisible() -> Bool {
+        cursorVisible
+    }
+
+    func currentCursorSeed() -> Int32? {
+        seed
+    }
+
+    func captureSystemCursorSprite(backingScale: CGFloat, revision: UInt64) -> VisualCursorSprite? {
+        SystemCursorGuard.makeFallbackArrowSprite(backingScale: backingScale, revision: revision)
+    }
+}
+
+private func testCursorSyncRegressionsAndSingleInstanceGuard() {
+    print("--- [12/12] Testing Cursor Sync Regressions (Unhide Recovery, Zero-Parallax Resize, Interaction Wake, Single-Instance Error) ---")
+
+    let display = DisplayDescriptor(
+        displayID: 1,
+        frame: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+        backingScaleFactor: 2.0,
+        maxRefreshRateHz: 120
+    )
+
+    // 1. SystemCursorGuard: WindowServer unhide mid-session (e.g., typing / app-switch) triggers balanced re-hide
+    let mock = MockCursorBackend()
+    let guardObj = SystemCursorGuard(backend: mock, observeTermination: false, visibilityGraceSec: 0.025, maxConsecutiveVisibilityFailures: 3)
+    checkEqual(guardObj.setHardwareCursorHidden(true, now: 10.0), true, "initial hardware cursor hide succeeds")
+    checkEqual(guardObj.hideBalanceCount, 1, "hideBalanceCount == 1 after initial hide")
+    checkEqual(guardObj.needsHideReassert(now: 10.05), false, "no reassert needed while hidden")
+
+    // Simulate macOS WindowServer unhiding cursor after keystroke / WeType / app focus switch
+    mock.cursorVisible = true
+    checkEqual(guardObj.needsHideReassert(now: 10.01), false, "respects 25ms WindowServer shared-memory grace window")
+    checkEqual(guardObj.needsHideReassert(now: 10.05), true, "detects WindowServer cursor unhide after grace window")
+    checkEqual(guardObj.setHardwareCursorHidden(true, now: 10.05), true, "re-hides hardware cursor cleanly after unhide")
+    checkEqual(guardObj.hideBalanceCount, 1, "hideBalanceCount stays balanced at 1 (no hide refcount leak!)")
+    checkEqual(guardObj.reassertCount, 1, "tracks recovery reassert count")
+    checkEqual(mock.hideCalls, 2, "called hide twice total")
+    checkEqual(mock.showCalls, 1, "unwound stale hide once before re-hiding")
+
+    // Restore balances hide == show identically
+    guardObj.restoreHardwareCursorIfNeeded()
+    checkEqual(guardObj.isHardwareCursorHidden, false, "cursor guard restored")
+    checkEqual(guardObj.hideBalanceCount, 0, "hideBalanceCount == 0 after restore")
+    checkEqual(mock.hideCalls, mock.showCalls, "exact hide/show call parity guarantees cursor can never stay stuck hidden")
+
+    // 2. Fail-closed when WindowServer persistently refuses background hide (must NEVER loop-spam or leak hide count!)
+    let stubborn = MockCursorBackend()
+    stubborn.refuseHide = true
+    let failClosedGuard = SystemCursorGuard(backend: stubborn, observeTermination: false, visibilityGraceSec: 0.0, maxConsecutiveVisibilityFailures: 2)
+    _ = failClosedGuard.setHardwareCursorHidden(true, now: 20.0)
+    checkEqual(failClosedGuard.setHardwareCursorHidden(true, now: 20.1), false, "fail-closed returns false when OS blocks hiding")
+    checkEqual(failClosedGuard.isHardwareCursorHidden, false, "fail-closed clears hidden flag")
+    checkEqual(failClosedGuard.hideBalanceCount, 0, "fail-closed unwinds hideBalanceCount to 0")
+    checkEqual(stubborn.hideCalls, stubborn.showCalls, "fail-closed balances hide/show calls")
+
+    // 3. Monotonic VisualCursorSprite.revision advances when cursor seed changes (prevents raw CGImage ptr collision)
+    let sprite1 = guardObj.currentCursorSprite(backingScale: 2.0)
+    let sprite1Cached = guardObj.currentCursorSprite(backingScale: 2.0)
+    checkEqual(sprite1.revision, sprite1Cached.revision, "same seed reuses cached sprite revision")
+    mock.seed = 101
+    checkEqual(guardObj.hasCursorShapeChanged(), true, "detects cursor seed change")
+    let sprite2 = guardObj.currentCursorSprite(backingScale: 2.0)
+    check(sprite2.revision > sprite1.revision, "new cursor shape allocates strictly higher revision")
+
+    // 4. Zero-parallax live resize (Fn+wheel 820x520 -> 1440x900) near screen edge causes 0.00pt visual cursor jump!
+    var resizeCtrl = DeadzoneViewportController()
+    var cfg = MagnifierConfig()
+    cfg.enabled = true
+    cfg.trackingMode = .deadzonePush
+    cfg.placement = .centered
+    cfg.lensWidth = 820
+    cfg.lensHeight = 520
+    cfg.zoomFactor = 1.25
+
+    let edgeCursor = CGPoint(x: 1320, y: 280)
+    let openL = resizeCtrl.step(realCursor: edgeCursor, config: cfg, displays: [display])!
+    check(hypot(openL.visualCursorScreenPoint.x - edgeCursor.x, openL.visualCursorScreenPoint.y - edgeCursor.y) < 0.05, "open anchor zero parallax near bottom-right")
+
+    for stepW in [916.0, 1012.0, 1108.0, 1204.0, 1300.0, 1440.0] {
+        cfg.lensWidth = stepW
+        cfg.lensHeight = min(900.0, (stepW / 1.6).rounded())
+        let resizedL = resizeCtrl.step(realCursor: edgeCursor, config: cfg, displays: [display])!
+        let jumpErr = hypot(resizedL.visualCursorScreenPoint.x - edgeCursor.x, resizedL.visualCursorScreenPoint.y - edgeCursor.y)
+        check(jumpErr < 0.05, "Fn+wheel live resize to \(Int(stepW))w keeps 0.00pt cursor sync (err=\(jumpErr))")
+    }
+
+    // 5. Leaving control panel cleanly re-anchors at new cursor point instead of snapping to stale pre-panel anchor
+    let panelFrame = CGRect(x: 1300, y: 40, width: 392, height: 568)
+    _ = resizeCtrl.step(realCursor: CGPoint(x: 1480, y: 260), config: cfg, displays: [display], controlPanelFrame: panelFrame)!
+    let afterPanelPt = CGPoint(x: 350, y: 800)
+    let afterPanelL = resizeCtrl.step(realCursor: afterPanelPt, config: cfg, displays: [display], controlPanelFrame: panelFrame)!
+    let afterPanelErr = hypot(afterPanelL.visualCursorScreenPoint.x - afterPanelPt.x, afterPanelL.visualCursorScreenPoint.y - afterPanelPt.y)
+    check(afterPanelErr < 0.05, "leaving HubPanel cleanly re-anchors with 0.00pt parallax at \(afterPanelPt) (err=\(afterPanelErr))")
+
+    // 6. SidecarCoordinator passthrough interaction wake on leftMouseDown/Up & plain scroll while magnifier is open (middle button still untouched!)
+    let coord = SidecarCoordinator(config: SidecarConfig(), model: nil, enforceL1Disabled: true)
+    var wakeCount = 0
+    coord.isMagnifierEnabledProvider = { true }
+    coord.onUserInteractionWhileMagnifierOpen = { _ in wakeCount += 1 }
+
+    if let lDown = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: CGPoint(x: 500, y: 500), mouseButton: .left),
+       let lUp = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: CGPoint(x: 500, y: 500), mouseButton: .left) {
+        checkEqual(coord.handleTapEvent(type: .leftMouseDown, event: lDown), false, "leftMouseDown stays 100% passthrough")
+        checkEqual(coord.handleTapEvent(type: .leftMouseUp, event: lUp), false, "leftMouseUp stays 100% passthrough")
+        checkEqual(wakeCount, 2, "leftMouseDown/Up wake magnifier 120Hz capture")
+    }
+    if let midDown = CGEvent(mouseEventSource: nil, mouseType: .otherMouseDown, mouseCursorPosition: CGPoint(x: 500, y: 500), mouseButton: .center) {
+        let res = SidecarCoordinator.dispatchOuterEventTap(type: .otherMouseDown, event: midDown, userInfo: nil)
+        check(res != nil, "middle button (btn 2) remains 100% untouched passthrough")
+    }
+}
+
 @main
 enum CueTestRunner {
     static func main() {
@@ -1218,6 +1361,7 @@ enum CueTestRunner {
         testProMotion120HzAndPerformanceInvariants()
         testCueConfigMigrationAndLegacyLockTakeover()
         testDeadzoneAnchorPushAndInverseMapping()
+        testCursorSyncRegressionsAndSingleInstanceGuard()
 
         print("\n=== CueTests Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 { exit(1) }

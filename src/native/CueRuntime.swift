@@ -189,6 +189,17 @@ public struct CueEventDTO: Codable, Sendable {
     public let amber: Bool?
 }
 
+public enum CueRuntimeStartError: LocalizedError, Equatable, Sendable {
+    case alreadyRunning(holder: String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .alreadyRunning(let holder):
+            return "Cue instance already active (\(holder))"
+        }
+    }
+}
+
 /// Process-wide native singleton owned by the single-process NSH host.
 /// Owns CGEventTap, WeType AX diff + clipboard guard, VCM1 neural net, 120Hz magnifier, and 46pt orb.
 /// Contains ZERO TCP listeners, ZERO HTTP/WS servers, and ZERO secondary child processes.
@@ -262,7 +273,8 @@ public final class CueRuntime: @unchecked Sendable {
         let envNoTap = (env["CUE_NO_TAP"] == "1" || env["CUE_TEST_MODE"] == "1")
         let effectiveNoTap = options.noTap ?? envNoTap
         let effectiveNoPrompt = options.noPrompt ?? (envNoTap || env["CUE_NO_PROMPT"] == "1")
-        let effectiveShouldReplace = options.shouldReplace ?? false
+        let envReplace = (env["CUE_REPLACE"] == "1" || CommandLine.arguments.contains("--replace"))
+        let effectiveShouldReplace = options.shouldReplace ?? (!effectiveNoTap && envReplace)
 
         let resolvedConfigDir: String
         if let dir = options.configDir, !dir.isEmpty {
@@ -296,11 +308,8 @@ public final class CueRuntime: @unchecked Sendable {
         )
         guard lockResult.acquired else {
             let holder = lockResult.blockingLockPath ?? resolvedLockPath
-            throw NSError(
-                domain: "io.grinzero.cue",
-                code: 409,
-                userInfo: [NSLocalizedDescriptionKey: "Cue instance already active (\(holder))"]
-            )
+            SidecarLogger.shared.info("Cue single-instance guard: another instance holds \(holder); refusing duplicate start.")
+            throw CueRuntimeStartError.alreadyRunning(holder: holder)
         }
 
         if !effectiveNoTap && resolvedConfigDir == CueAppPaths.defaultConfigDir {
@@ -453,7 +462,7 @@ public final class CueRuntime: @unchecked Sendable {
                     }
                 }
                 guard let orb = orb else { return nil }
-                return MainActor.assumeIsolated { orb.visibleContentFrame }
+                return MainActor.assumeIsolated { orb.interactivePanelFrame }
             }
             if Thread.isMainThread {
                 return resolveFrame()
@@ -556,6 +565,10 @@ public final class CueRuntime: @unchecked Sendable {
 
         coord.onCursorQuartzLocation = { [weak self] pt in
             self?.magnifierEngine?.updateCursorFromQuartzEvent(pt)
+        }
+
+        coord.onUserInteractionWhileMagnifierOpen = { [weak self] pt in
+            self?.magnifierEngine?.noteUserInteractionFromEventTap(quartzPoint: pt)
         }
 
         magEngine.onWheelFeedback = { [weak self] msg in

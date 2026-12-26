@@ -435,6 +435,14 @@ public final class OrbController {
         return panel.frame.insetBy(dx: BoundlessTheme.shadowPadding, dy: BoundlessTheme.shadowPadding)
     }
 
+    /// Returns the orb's frame ONLY when the user intentionally keeps the orb visible (`alwaysCompact`, `peek`, or `listening`),
+    /// NOT during transient feedback toasts (`Fn+wheel` resize banners) so toasts never hijack magnifier anchoring.
+    public var interactivePanelFrame: CGRect? {
+        guard isShown, panel.isVisible else { return nil }
+        guard state.orbDisplayMode == .alwaysCompact || state.isOrbPeekActive else { return nil }
+        return panel.frame.insetBy(dx: BoundlessTheme.shadowPadding, dy: BoundlessTheme.shadowPadding)
+    }
+
     public var orbDisplayMode: OrbDisplayMode {
         state.orbDisplayMode
     }

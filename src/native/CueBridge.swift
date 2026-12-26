@@ -92,6 +92,9 @@ public func cue_start(
         let data = try JSONEncoder().encode(snapshot)
         outJSON?.pointee = allocCString(data)
         return 0
+    } catch let startErr as CueRuntimeStartError {
+        outJSON?.pointee = allocErrorJSON("E_ALREADY_RUNNING", startErr.localizedDescription)
+        return -409
     } catch {
         outJSON?.pointee = allocErrorJSON("E_START", error.localizedDescription)
         return -1
