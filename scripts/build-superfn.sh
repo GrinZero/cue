@@ -44,6 +44,8 @@ SOURCES=(
     "$ROOT_DIR/src/boundless/BoundlessTheme.swift"
     "$ROOT_DIR/src/boundless/BoundlessViewModel.swift"
     "$ROOT_DIR/src/boundless/BoundlessViews.swift"
+    "$ROOT_DIR/src/boundless/MenuBarHubViews.swift"
+    "$ROOT_DIR/src/boundless/MenuBarHubPanel.swift"
     "$ROOT_DIR/src/boundless/BoundlessWindowController.swift"
     "$ROOT_DIR/src/boundless/SuperFnServer.swift"
     "$ROOT_DIR/src/boundless/SuperFnAppMain.swift"

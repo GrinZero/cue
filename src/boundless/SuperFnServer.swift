@@ -5,6 +5,10 @@ import Network
 public struct SuperFnUIControlRequest: Codable, Sendable {
     public var expanded: Bool?
     public var tab: BoundlessDeckTab?
+    public var hubOpen: Bool?
+    public var hubTab: MenuBarHubTab?
+    public var orbMode: OrbDisplayMode?
+    public var previewOrb: Bool?
     public var playgroundText: String?
     public var demoListening: Bool?
     public var demoBanner: String?
@@ -190,6 +194,21 @@ final class SuperFnServer: @unchecked Sendable {
             let sem = DispatchSemaphore(value: 0)
             DispatchQueue.main.async {
                 if let vm = self.viewModel {
+                    if let orbMode = req.orbMode {
+                        vm.setOrbDisplayMode(orbMode, persist: false)
+                    }
+                    if req.previewOrb == true {
+                        vm.previewOrbBriefly(duration: 8.0)
+                    }
+                    if let hubOpen = req.hubOpen {
+                        if hubOpen {
+                            vm.openHub(tab: req.hubTab)
+                        } else {
+                            vm.closeHub()
+                        }
+                    } else if let hubTab = req.hubTab {
+                        vm.hubTab = hubTab
+                    }
                     if let exp = req.expanded {
                         vm.setExpanded(exp, tab: req.tab)
                     } else if let tab = req.tab {

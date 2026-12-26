@@ -124,8 +124,11 @@ private func testRealNeuralModelAndIsolation(rootDir: String) {
     }
 
     // Verify isolation constants never collide with live daemon or parallel branches
+    check(BoundlessTheme.orbSize.width <= 48 && BoundlessTheme.orbSize.height <= 48, "floating micro-orb stays genuinely tiny")
+    check(BoundlessTheme.orbPillSize.width <= 260, "transient listening pill stays slim")
     check(BoundlessTheme.capsuleSize.width <= 340, "ambient capsule stays genuinely compact")
     check(BoundlessTheme.deckSize.width <= 400, "expanded micro-deck stays compact")
+    check(BoundlessTheme.hubSize.width <= 390 && BoundlessTheme.hubSize.height <= 580, "menu bar hub stays compact and balanced")
     checkEqual(MouseButtonConfig().middleButtonPassthrough, true, "middle mouse passthrough iron rule")
 }
 

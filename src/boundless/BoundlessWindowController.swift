@@ -11,16 +11,23 @@ private final class BoundlessHostPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// Transparent hosting view that handles smooth dragging on empty/header areas and instant mouse-wheel
-/// magnification adjustment right over the capsule (lazy-first ergonomics!).
+private final class OrbFirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Transparent hosting view that ensures first-click responsiveness, gentle scroll-wheel zoom,
+/// and drag threshold >= 4pt so micro-jitters never swallow button clicks.
 private final class BoundlessInteractionView<Content: View>: NSView {
-    private let hostingView: NSHostingView<Content>
-    private var dragStartLocationInWindow: NSPoint?
+    private let hostingView: OrbFirstMouseHostingView<Content>
+    private var dragStartScreenPoint: NSPoint?
+    private var windowStartOrigin: NSPoint?
+    private var isDraggingWindow: Bool = false
+
     var onWheelZoomDelta: ((Double) -> Void)?
     var onUserClickTextInputCheck: ((NSPoint) -> Void)?
 
     init(rootView: Content) {
-        self.hostingView = NSHostingView(rootView: rootView)
+        self.hostingView = OrbFirstMouseHostingView(rootView: rootView)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
@@ -40,8 +47,9 @@ private final class BoundlessInteractionView<Content: View>: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func scrollWheel(with event: NSEvent) {
-        // Gentle scroll wheel over the ambient capsule adjusts magnifier zoom immediately.
         let dy = event.scrollingDeltaY
         if abs(dy) > 0.25 {
             let step = (dy > 0 ? 0.1 : -0.1)
@@ -51,21 +59,30 @@ private final class BoundlessInteractionView<Content: View>: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        dragStartLocationInWindow = event.locationInWindow
+        dragStartScreenPoint = NSEvent.mouseLocation
+        windowStartOrigin = window?.frame.origin
+        isDraggingWindow = false
         onUserClickTextInputCheck?(event.locationInWindow)
         super.mouseDown(with: event)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let panel = window, let start = dragStartLocationInWindow else {
+        guard let panel = window, let startPt = dragStartScreenPoint, let startOrigin = windowStartOrigin else {
             super.mouseDragged(with: event)
             return
         }
-        let current = event.locationInWindow
-        var origin = panel.frame.origin
-        origin.x += (current.x - start.x)
-        origin.y += (current.y - start.y)
+        let current = NSEvent.mouseLocation
+        let dx = current.x - startPt.x
+        let dy = current.y - startPt.y
 
+        if !isDraggingWindow {
+            if hypot(dx, dy) < 4.0 {
+                return
+            }
+            isDraggingWindow = true
+        }
+
+        var origin = NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy)
         if let screen = panel.screen ?? NSScreen.main {
             let vf = screen.visibleFrame
             let pad = BoundlessTheme.shadowPadding
@@ -80,34 +97,45 @@ private final class BoundlessInteractionView<Content: View>: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        dragStartLocationInWindow = nil
+        dragStartScreenPoint = nil
+        windowStartOrigin = nil
+        isDraggingWindow = false
         super.mouseUp(with: event)
     }
 }
 
-/// Manages the completely frameless floating Super Fn host window + minimal macOS menu bar anchor.
+/// Manages both the ultra-compact on-demand desktop orb (plus optional standalone deck)
+/// and the expressive macOS Menu Bar Hub popover.
 @MainActor
 final class BoundlessWindowController {
     private let viewModel: BoundlessViewModel
     private let panel: BoundlessHostPanel
-    private var statusItem: NSStatusItem?
-    private var isWindowShown: Bool = false
+    private let menuBarHub: MenuBarHubController
+    private var isOrbShown: Bool = false
 
-    public var onQuitRequested: (() -> Void)?
+    public var onQuitRequested: (() -> Void)? {
+        didSet {
+            viewModel.onQuitRequested = onQuitRequested
+        }
+    }
 
     public var windowID: CGWindowID {
         CGWindowID(panel.windowNumber)
     }
 
+    public var hubWindowID: CGWindowID {
+        menuBarHub.windowID
+    }
+
     public var visibleContentFrame: CGRect? {
-        guard isWindowShown, panel.isVisible else { return nil }
+        guard isOrbShown, panel.isVisible else { return nil }
         return panel.frame.insetBy(dx: BoundlessTheme.shadowPadding, dy: BoundlessTheme.shadowPadding)
     }
 
     init(viewModel: BoundlessViewModel) {
         self.viewModel = viewModel
 
-        let initialSize = BoundlessTheme.capsuleWindowSize
+        let initialSize = BoundlessTheme.orbWindowSize
         let startOrigin = Self.defaultBottomRightOrigin(for: initialSize)
         let p = BoundlessHostPanel(
             contentRect: NSRect(origin: startOrigin, size: initialSize),
@@ -124,6 +152,8 @@ final class BoundlessWindowController {
         p.isMovableByWindowBackground = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         self.panel = p
+
+        self.menuBarHub = MenuBarHubController(viewModel: viewModel)
 
         let rootView = BoundlessRootView(viewModel: viewModel)
         let interactionView = BoundlessInteractionView(rootView: rootView)
@@ -145,37 +175,87 @@ final class BoundlessWindowController {
         p.contentView = interactionView
 
         viewModel.onExpansionChanged = { [weak self] expanded in
-            self?.animateWindowFrame(expanded: expanded)
+            self?.animateWindowFrame(targetSize: expanded ? BoundlessTheme.deckWindowSize : self?.currentCompactTargetSize() ?? BoundlessTheme.orbWindowSize, allowsKey: expanded)
+        }
+        viewModel.onOrbPresentationChanged = { [weak self] in
+            self?.syncOrbPresentation()
         }
         viewModel.onRequestKeyboardFocus = { [weak self] in
             self?.enableTransientKeyboardFocus()
         }
-
-        setupMenuBarAnchor()
     }
 
     public func show() {
-        panel.orderFrontRegardless()
-        isWindowShown = true
+        syncOrbPresentation(forceInitial: true)
     }
 
     public func hide() {
         panel.orderOut(nil)
-        isWindowShown = false
+        isOrbShown = false
+    }
+
+    public func openMenuBarHub(tab: MenuBarHubTab? = nil) {
+        menuBarHub.open(tab: tab)
     }
 
     public func toggleVisibility() {
-        if isWindowShown && panel.isVisible {
+        if isOrbShown && panel.isVisible {
             hide()
         } else {
-            show()
+            viewModel.previewOrbBriefly(duration: 6.0)
         }
     }
 
-    /// Positions the visible capsule/deck cleanly on screen (helpful for initial placement & edge clamping).
     public func moveVisibleOrigin(to point: CGPoint) {
         let pad = BoundlessTheme.shadowPadding
         panel.setFrameOrigin(NSPoint(x: point.x - pad, y: point.y - pad))
+    }
+
+    private func currentCompactTargetSize() -> CGSize {
+        viewModel.shouldExpandOrbToPill ? BoundlessTheme.orbPillWindowSize : BoundlessTheme.orbWindowSize
+    }
+
+    private func syncOrbPresentation(forceInitial: Bool = false) {
+        let shouldShow = viewModel.shouldShowFloatingOrb
+
+        if !shouldShow {
+            guard isOrbShown || forceInitial else { return }
+            isOrbShown = false
+            if viewModel.reduceMotion || forceInitial {
+                panel.orderOut(nil)
+                panel.alphaValue = 1.0
+            } else {
+                NSAnimationContext.runAnimationGroup({ ctx in
+                    ctx.duration = 0.22
+                    panel.animator().alphaValue = 0.0
+                }, completionHandler: { [weak self] in
+                    Task { @MainActor [weak self] in
+                        guard let self = self, !self.viewModel.shouldShowFloatingOrb else { return }
+                        self.panel.orderOut(nil)
+                        self.panel.alphaValue = 1.0
+                    }
+                })
+            }
+            return
+        }
+
+        let targetSize = viewModel.isExpanded ? BoundlessTheme.deckWindowSize : currentCompactTargetSize()
+        if !isOrbShown || !panel.isVisible {
+            isOrbShown = true
+            let origin = anchoredOrigin(for: targetSize)
+            panel.setFrame(NSRect(origin: origin, size: targetSize), display: true)
+            panel.alphaValue = viewModel.reduceMotion ? 1.0 : 0.0
+            panel.orderFrontRegardless()
+            if !viewModel.reduceMotion {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.18
+                    ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+                    panel.animator().alphaValue = 1.0
+                }
+            }
+        } else if abs(panel.frame.width - targetSize.width) > 0.5 || abs(panel.frame.height - targetSize.height) > 0.5 {
+            animateWindowFrame(targetSize: targetSize, allowsKey: viewModel.isExpanded)
+        }
     }
 
     private func updateKeyboardFocusAllowance() {
@@ -189,20 +269,20 @@ final class BoundlessWindowController {
     }
 
     private func enableTransientKeyboardFocus() {
+        if menuBarHub.isOpen {
+            menuBarHub.enableKeyboardFocus()
+            return
+        }
         panel.allowsKeyFocus = true
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
     }
 
-    /// Spatially continuous anchor expansion: grows upward and slightly inward from the capsule's bottom-right anchor
-    /// so the user's eyes and pointer never lose their place.
-    private func animateWindowFrame(expanded: Bool) {
+    private func anchoredOrigin(for targetSize: CGSize) -> NSPoint {
         let current = panel.frame
-        let targetSize = expanded ? BoundlessTheme.deckWindowSize : BoundlessTheme.capsuleWindowSize
         let screenFrame = (panel.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let pad = BoundlessTheme.shadowPadding
 
-        // Keep the right edge & bottom edge anchored when growing/shrinking!
         var newX = current.maxX - targetSize.width
         var newY = current.minY
 
@@ -212,56 +292,27 @@ final class BoundlessWindowController {
         let maxY = screenFrame.maxY - targetSize.height + pad - 10
         newX = min(maxX, max(minX, newX))
         newY = min(maxY, max(minY, newY))
+        return NSPoint(x: newX, y: newY)
+    }
 
-        let targetFrame = NSRect(x: newX, y: newY, width: targetSize.width, height: targetSize.height)
-        panel.allowsKeyFocus = expanded
+    private func animateWindowFrame(targetSize: CGSize, allowsKey: Bool) {
+        let targetOrigin = anchoredOrigin(for: targetSize)
+        let targetFrame = NSRect(origin: targetOrigin, size: targetSize)
+        panel.allowsKeyFocus = allowsKey
 
         if viewModel.reduceMotion {
             panel.setFrame(targetFrame, display: true)
         } else {
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.24
+                ctx.duration = 0.22
                 ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
                 panel.animator().setFrame(targetFrame, display: true)
             }
         }
 
-        if !expanded {
+        if !allowsKey {
             panel.resignKey()
         }
-    }
-
-    private func setupMenuBarAnchor() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let btn = item.button {
-            if let img = NSImage(systemSymbolName: "sparkle.magnifyingglass", accessibilityDescription: "Super Fn") {
-                img.isTemplate = true
-                btn.image = img
-            } else {
-                btn.title = "Fn"
-            }
-            btn.toolTip = "Super Fn · 超级 Fn 无界助手"
-        }
-
-        let menu = NSMenu()
-        let toggleShow = NSMenuItem(title: "显示 / 隐藏 超级 Fn 微核", action: #selector(MenuTarget.toggleShow), keyEquivalent: "")
-        let toggleDeck = NSMenuItem(title: "展开 / 收起 光学微盘", action: #selector(MenuTarget.toggleDeck), keyEquivalent: "")
-        let toggleMag = NSMenuItem(title: "开关 光标放大镜 (⌥⌘Z)", action: #selector(MenuTarget.toggleMag), keyEquivalent: "")
-        let quitItem = NSMenuItem(title: "退出 Super Fn", action: #selector(MenuTarget.quitApp), keyEquivalent: "q")
-
-        let target = MenuTarget(controller: self, viewModel: viewModel)
-        objc_setAssociatedObject(menu, "superFnMenuTarget", target, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        for mi in [toggleShow, toggleDeck, toggleMag, quitItem] {
-            mi.target = target
-        }
-
-        menu.addItem(toggleShow)
-        menu.addItem(toggleDeck)
-        menu.addItem(toggleMag)
-        menu.addItem(.separator())
-        menu.addItem(quitItem)
-        item.menu = menu
-        self.statusItem = item
     }
 
     private static func defaultBottomRightOrigin(for size: CGSize) -> NSPoint {
@@ -270,34 +321,5 @@ final class BoundlessWindowController {
         let x = vf.maxX - size.width + pad - 24
         let y = vf.minY - pad + 26
         return NSPoint(x: x, y: y)
-    }
-
-    @objc private final class MenuTarget: NSObject {
-        weak var controller: BoundlessWindowController?
-        weak var viewModel: BoundlessViewModel?
-
-        init(controller: BoundlessWindowController, viewModel: BoundlessViewModel) {
-            self.controller = controller
-            self.viewModel = viewModel
-        }
-
-        @objc func toggleShow() {
-            Task { @MainActor in controller?.toggleVisibility() }
-        }
-
-        @objc func toggleDeck() {
-            Task { @MainActor in
-                controller?.show()
-                viewModel?.toggleExpanded()
-            }
-        }
-
-        @objc func toggleMag() {
-            Task { @MainActor in viewModel?.toggleMagnifier() }
-        }
-
-        @objc func quitApp() {
-            Task { @MainActor in controller?.onQuitRequested?() }
-        }
     }
 }

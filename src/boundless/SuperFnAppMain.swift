@@ -1,15 +1,15 @@
 import Cocoa
 import Darwin
 
-/// Entry point for `SuperFn.app` — the completely boundless macOS Super Fn application.
+/// Entry point for `SuperFn.app` — the quiet optical-acoustic macOS Super Fn application.
 /// Strict process, port, lock, and config isolation:
-/// - Lock: `/tmp/superfn-boundless.lock` (NEVER touches `/tmp/m575-voice-helper.lock` or `/tmp/voice-command-sidecar.lock`!)
-/// - Port: `18775` (NEVER touches `18765`, `8795`, or `18769`!)
-/// - Config: `~/.config/superfn-boundless/{config.json, magnifier.json}`
+/// - Default lock: `/tmp/superfn-boundless.lock` (NEVER touches `/tmp/m575-voice-helper.lock`!)
+/// - Default port: `18775` (overridable via `--port` for parallel isolated development)
+/// - Default config: `~/.config/superfn-boundless/{config.json, magnifier.json, ui.json}`
 /// - Middle mouse button (`buttonNumber == 2`): 100% passthrough untouched.
 @main
 enum SuperFnBoundlessApp {
-    static let lockPath = "/tmp/superfn-boundless.lock"
+    static let defaultLockPath = "/tmp/superfn-boundless.lock"
     static let defaultPort: UInt16 = 18775
     static let defaultConfigDir = NSHomeDirectory() + "/.config/superfn-boundless"
 
@@ -26,8 +26,13 @@ enum SuperFnBoundlessApp {
         var shouldReplace = false
         var customModelPath: String?
         var customPort: UInt16 = defaultPort
+        var customLockPath: String = defaultLockPath
+        var customConfigDir: String = defaultConfigDir
         var noPrompt = false
         var startExpanded = false
+        var startOpenHub = false
+        var startOrbMode: OrbDisplayMode? = nil
+        var startPreviewOrb = false
         var startMagnifierOn: Bool? = nil
 
         var args = CommandLine.arguments.dropFirst()
@@ -40,6 +45,15 @@ enum SuperFnBoundlessApp {
                 noPrompt = true
             case "--expanded":
                 startExpanded = true
+            case "--open-hub":
+                startOpenHub = true
+            case "--show-orb":
+                startPreviewOrb = true
+            case "--orb-mode":
+                if let raw = args.first {
+                    startOrbMode = OrbDisplayMode(rawValue: raw)
+                    args = args.dropFirst()
+                }
             case "--magnifier-on":
                 startMagnifierOn = true
             case "--magnifier-off":
@@ -54,41 +68,52 @@ enum SuperFnBoundlessApp {
                     customPort = p
                     args = args.dropFirst()
                 }
+            case "--lock":
+                if let p = args.first {
+                    customLockPath = p
+                    args = args.dropFirst()
+                }
+            case "--config-dir":
+                if let p = args.first {
+                    customConfigDir = p
+                    args = args.dropFirst()
+                }
             default:
                 break
             }
         }
 
-        // 1. Strictly isolated single-instance lock (`/tmp/superfn-boundless.lock`)
+        // 1. Strictly isolated single-instance lock
         if shouldReplace,
-           let oldPidStr = try? String(contentsOfFile: lockPath, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+           let oldPidStr = try? String(contentsOfFile: customLockPath, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
            let oldPid = pid_t(oldPidStr), oldPid > 1, oldPid != getpid() {
             kill(oldPid, SIGTERM)
             usleep(180_000)
         }
 
-        lockFD = open(lockPath, O_CREAT | O_RDWR, 0o644)
+        lockFD = open(customLockPath, O_CREAT | O_RDWR, 0o644)
         if lockFD < 0 || flock(lockFD, LOCK_EX | LOCK_NB) != 0 {
-            SidecarLogger.shared.info("Another SuperFn instance is already running (\(lockPath)). Pass --replace to restart it.")
+            SidecarLogger.shared.info("Another SuperFn instance is already running (\(customLockPath)). Pass --replace to restart it.")
             exit(0)
         }
         _ = ftruncate(lockFD, 0)
         let pidData = "\(getpid())\n".data(using: .utf8)!
         _ = pidData.withUnsafeBytes { write(lockFD, $0.baseAddress, pidData.count) }
 
-        // 2. Configure NSApplication as borderless floating accessory (no Dock clutter, menu bar anchor included)
+        // 2. Configure NSApplication as borderless menu bar accessory
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
 
         // 3. Load isolated configs + real on-device phoneme neural network (`voice_command_model.bin`)
-        let sidecarConfigPath = defaultConfigDir + "/config.json"
-        let magnifierConfigPath = defaultConfigDir + "/magnifier.json"
+        let sidecarConfigPath = customConfigDir + "/config.json"
+        let magnifierConfigPath = customConfigDir + "/magnifier.json"
+        let uiPrefsPath = customConfigDir + "/ui.json"
 
         var sidecarConfig = SidecarConfig.load(from: sidecarConfigPath)
         if !FileManager.default.fileExists(atPath: sidecarConfigPath) {
             sidecarConfig.executionMode = .live
             sidecarConfig.workbenchPort = Int(customPort)
-            sidecarConfig.enableHudPill = false // Boundless capsule itself renders sleek inline intent pulses!
+            sidecarConfig.enableHudPill = false
             sidecarConfig.save(to: sidecarConfigPath)
         } else {
             sidecarConfig.workbenchPort = Int(customPort)
@@ -96,7 +121,7 @@ enum SuperFnBoundlessApp {
 
         var magConfig = MagnifierConfig.load(from: magnifierConfigPath)
         if !FileManager.default.fileExists(atPath: magnifierConfigPath) {
-            magConfig.enabled = false // Start calm & unobtrusive until toggled or spoken
+            magConfig.enabled = false
             magConfig.lensWidth = 380
             magConfig.lensHeight = 240
             magConfig.zoomFactor = 2.2
@@ -133,13 +158,19 @@ enum SuperFnBoundlessApp {
         let magEngine = BoundlessMagnifierEngine(
             config: magConfig,
             configPath: magnifierConfigPath,
-            lockPath: lockPath,
+            lockPath: customLockPath,
             port: customPort
         )
         self.magnifierEngine = magEngine
 
-        // 5. Initialize Boundless UI (ViewModel + Frameless Optical Window)
-        let vm = BoundlessViewModel(coordinator: coord, magnifierEngine: magEngine, port: Int(customPort))
+        // 5. Initialize Boundless UI (ViewModel + On-Demand Orb + Expressive Menu Bar Hub)
+        let vm = BoundlessViewModel(
+            coordinator: coord,
+            magnifierEngine: magEngine,
+            port: Int(customPort),
+            uiPrefsPath: uiPrefsPath,
+            initialOrbMode: startOrbMode
+        )
         self.viewModel = vm
 
         let winCtrl = BoundlessWindowController(viewModel: vm)
@@ -149,8 +180,10 @@ enum SuperFnBoundlessApp {
             winCtrl?.visibleContentFrame
         }
         magEngine.additionalExcludedWindowIDsProvider = { [weak winCtrl] in
-            guard let id = winCtrl?.windowID, id > 0 else { return [] }
-            return [id]
+            var ids = Set<CGWindowID>()
+            if let id = winCtrl?.windowID, id > 0 { ids.insert(id) }
+            if let hubId = winCtrl?.hubWindowID, hubId > 0 { ids.insert(hubId) }
+            return ids
         }
         winCtrl.onQuitRequested = {
             Self.shutdownAndExit()
@@ -160,13 +193,21 @@ enum SuperFnBoundlessApp {
         if startExpanded {
             vm.setExpanded(true, tab: .intent)
         }
+        if startPreviewOrb {
+            vm.previewOrbBriefly(duration: 10.0)
+        }
+        if startOpenHub {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                winCtrl.openMenuBarHub(tab: .hub)
+            }
+        }
 
-        // 6. Start Magnifier Engine & Local HTTP API (`127.0.0.1:18775`)
+        // 6. Start Magnifier Engine & Local HTTP API
         magEngine.start()
 
         let server = SuperFnServer(
             port: customPort,
-            lockPath: lockPath,
+            lockPath: customLockPath,
             coordinator: coord,
             magnifierEngine: magEngine,
             viewModel: vm
@@ -176,7 +217,7 @@ enum SuperFnBoundlessApp {
 
         // 7. Attach lossless CGEventTap (btn 2 100% untouched!)
         if AXIsProcessTrusted() && coord.start() {
-            SidecarLogger.shared.info("SuperFn active (PID \(getpid()), port=\(customPort), lock=\(lockPath)).")
+            SidecarLogger.shared.info("SuperFn active (PID \(getpid()), port=\(customPort), lock=\(customLockPath)).")
             vm.refreshHealth()
         } else {
             if !AXIsProcessTrusted() && !noPrompt {

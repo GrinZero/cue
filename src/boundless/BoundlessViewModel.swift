@@ -18,9 +18,95 @@ public enum BoundlessDeckTab: String, CaseIterable, Codable, Sendable {
 
     public var symbolName: String {
         switch self {
-        case .intent: return "waveform.circle"
-        case .optics: return "viewfinder.circle"
+        case .intent: return "waveform"
+        case .optics: return "viewfinder"
         case .core: return "slider.horizontal.3"
+        }
+    }
+}
+
+/// Tabs inside the expressive Menu Bar Hub popover.
+public enum MenuBarHubTab: String, CaseIterable, Codable, Sendable {
+    case hub
+    case intent
+    case optics
+    case settings
+
+    public var title: String {
+        switch self {
+        case .hub: return "总览"
+        case .intent: return "意图"
+        case .optics: return "视界"
+        case .settings: return "设置"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .hub: return "sparkles"
+        case .intent: return "waveform"
+        case .optics: return "viewfinder"
+        case .settings: return "slider.horizontal.3"
+        }
+    }
+}
+
+/// Controls when the tiny floating desktop orb appears (default: on-demand, never cluttering the desk).
+public enum OrbDisplayMode: String, CaseIterable, Codable, Sendable {
+    case smartAuto
+    case alwaysCompact
+    case hidden
+
+    public var title: String {
+        switch self {
+        case .smartAuto: return "按需浮现"
+        case .alwaysCompact: return "极简常驻"
+        case .hidden: return "纯菜单栏"
+        }
+    }
+
+    public var shortTitle: String {
+        switch self {
+        case .smartAuto: return "按需"
+        case .alwaysCompact: return "常驻"
+        case .hidden: return "隐藏"
+        }
+    }
+
+    public var detail: String {
+        switch self {
+        case .smartAuto: return "空闲自动退隐，仅在聆听或反馈时轻轻浮现"
+        case .alwaysCompact: return "保留 46pt 极简光球驻留角落，点击直开面板"
+        case .hidden: return "桌面零浮球，全部控制集中在顶部菜单栏"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .smartAuto: return "circle.dotted"
+        case .alwaysCompact: return "smallcircle.filled.circle"
+        case .hidden: return "menubar.rectangle"
+        }
+    }
+}
+
+public struct BoundlessUIPreferences: Codable, Sendable {
+    public var orbDisplayMode: OrbDisplayMode = .smartAuto
+
+    public static func load(from path: String) -> BoundlessUIPreferences {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+              let decoded = try? JSONDecoder().decode(BoundlessUIPreferences.self, from: data) else {
+            return BoundlessUIPreferences()
+        }
+        return decoded
+    }
+
+    public func save(to path: String) {
+        let url = URL(fileURLWithPath: path)
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(self) {
+            try? data.write(to: url, options: .atomic)
         }
     }
 }
@@ -44,10 +130,15 @@ final class BoundlessViewModel: ObservableObject {
     private let coordinator: SidecarCoordinator
     private let magnifierEngine: BoundlessMagnifierEngine
     private let port: Int
+    private let uiPrefsPath: String?
 
     // Presentation State
     @Published public var isExpanded: Bool = false
     @Published public var activeTab: BoundlessDeckTab = .intent
+    @Published public var isHubOpen: Bool = false
+    @Published public var hubTab: MenuBarHubTab = .hub
+    @Published public var orbDisplayMode: OrbDisplayMode
+    @Published public var isOrbPeekActive: Bool = false
     @Published public var isListeningFn: Bool = false
     @Published public var pulseBanner: String? = nil
     @Published public var isPulseAmber: Bool = true
@@ -68,17 +159,34 @@ final class BoundlessViewModel: ObservableObject {
     @Published var l1Testing: Bool = false
     @Published var l1TestResult: L1ConnectivityTestResult? = nil
 
-    // Callbacks wired by BoundlessWindowController
+    // Callbacks wired by BoundlessWindowController & MenuBarHubController
     public var onExpansionChanged: ((Bool) -> Void)?
+    public var onOrbPresentationChanged: (() -> Void)?
     public var onRequestKeyboardFocus: (() -> Void)?
+    public var onRequestHubToggle: (() -> Void)?
+    public var onRequestHubOpen: ((MenuBarHubTab?) -> Void)?
+    public var onRequestHubClose: (() -> Void)?
+    public var onQuitRequested: (() -> Void)?
 
     private var pulseClearWork: DispatchWorkItem?
+    private var orbPeekClearWork: DispatchWorkItem?
     private var healthTimer: Timer?
 
-    init(coordinator: SidecarCoordinator, magnifierEngine: BoundlessMagnifierEngine, port: Int) {
+    init(
+        coordinator: SidecarCoordinator,
+        magnifierEngine: BoundlessMagnifierEngine,
+        port: Int,
+        uiPrefsPath: String? = nil,
+        initialOrbMode: OrbDisplayMode? = nil
+    ) {
         self.coordinator = coordinator
         self.magnifierEngine = magnifierEngine
         self.port = port
+        self.uiPrefsPath = uiPrefsPath
+
+        let prefs = uiPrefsPath.map { BoundlessUIPreferences.load(from: $0) } ?? BoundlessUIPreferences()
+        self.orbDisplayMode = initialOrbMode ?? prefs.orbDisplayMode
+
         self.sidecarConfig = coordinator.currentConfig()
         self.health = coordinator.buildHealthSnapshot(port: port)
         self.keyState = coordinator.currentKeyState()
@@ -93,15 +201,40 @@ final class BoundlessViewModel: ObservableObject {
         healthTimer?.invalidate()
     }
 
+    // MARK: - Derived Floating Orb Visibility & Pill Expansion
+
+    /// True when the floating desktop orb should be rendered on screen.
+    public var shouldShowFloatingOrb: Bool {
+        if isExpanded { return true }
+        switch orbDisplayMode {
+        case .alwaysCompact:
+            return true
+        case .smartAuto:
+            return isListeningFn || pulseBanner != nil || isOrbPeekActive
+        case .hidden:
+            return false
+        }
+    }
+
+    /// When idle, the orb is a tiny 46×46 dot; when speaking or pulsing a message, it smoothly widens into a slim pill.
+    public var shouldExpandOrbToPill: Bool {
+        guard !isExpanded else { return false }
+        return isListeningFn || (pulseBanner != nil && !(pulseBanner?.isEmpty ?? true))
+    }
+
     private func wireSubsystems() {
         coordinator.onKeyStateChanged = { [weak self] state in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.keyState = state
+                let wasListening = self.isListeningFn
                 if state.fnPressed {
                     self.isListeningFn = true
                 } else if !state.upPressed {
                     self.isListeningFn = false
+                }
+                if wasListening != self.isListeningFn {
+                    self.onOrbPresentationChanged?()
                 }
             }
         }
@@ -112,6 +245,8 @@ final class BoundlessViewModel: ObservableObject {
                 self.isListeningFn = active
                 if let msg = feedback, !msg.isEmpty {
                     self.triggerPulse(msg, amber: !msg.hasPrefix("◎"))
+                } else {
+                    self.onOrbPresentationChanged?()
                 }
             }
         }
@@ -146,7 +281,7 @@ final class BoundlessViewModel: ObservableObject {
 
         magnifierEngine.onToggleDeckRequested = { [weak self] in
             DispatchQueue.main.async {
-                self?.toggleExpanded()
+                self?.onRequestHubToggle?()
             }
         }
     }
@@ -165,47 +300,101 @@ final class BoundlessViewModel: ObservableObject {
         reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
-    // MARK: - Progressive Disclosure & Optimistic Actions
+    // MARK: - Orb Display Mode & Peek
+
+    public func setOrbDisplayMode(_ mode: OrbDisplayMode, persist: Bool = true) {
+        orbDisplayMode = mode
+        if persist, let path = uiPrefsPath {
+            BoundlessUIPreferences(orbDisplayMode: mode).save(to: path)
+        }
+        onOrbPresentationChanged?()
+        triggerPulse("光球模式 · \(mode.title)", amber: false, duration: 1.8, revealOrb: mode != .hidden)
+    }
+
+    /// Briefly reveals the tiny 46pt floating orb (e.g. so the user can preview it from the Menu Bar Hub).
+    public func previewOrbBriefly(duration: TimeInterval = 4.0) {
+        orbPeekClearWork?.cancel()
+        isOrbPeekActive = true
+        onOrbPresentationChanged?()
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.isOrbPeekActive = false
+                self.onOrbPresentationChanged?()
+            }
+        }
+        orbPeekClearWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+    }
+
+    // MARK: - Progressive Disclosure & Menu Bar Hub
 
     public func setExpanded(_ expanded: Bool, tab: BoundlessDeckTab? = nil) {
         if let tab = tab {
             activeTab = tab
         }
-        guard isExpanded != expanded else { return }
+        if expanded && isHubOpen {
+            onRequestHubClose?()
+        }
+        guard isExpanded != expanded else {
+            onOrbPresentationChanged?()
+            return
+        }
         isExpanded = expanded
         onExpansionChanged?(expanded)
+        onOrbPresentationChanged?()
     }
 
     public func toggleExpanded() {
         setExpanded(!isExpanded)
     }
 
-    public func triggerPulse(_ message: String, amber: Bool = true, duration: TimeInterval = 2.0) {
+    public func openHub(tab: MenuBarHubTab? = nil) {
+        if let tab = tab {
+            hubTab = tab
+        }
+        onRequestHubOpen?(tab)
+    }
+
+    public func toggleHub() {
+        onRequestHubToggle?()
+    }
+
+    public func closeHub() {
+        onRequestHubClose?()
+    }
+
+    public func triggerPulse(_ message: String, amber: Bool = true, duration: TimeInterval = 2.0, revealOrb: Bool = true) {
         pulseClearWork?.cancel()
         isPulseAmber = amber
         pulseBanner = message
+        if revealOrb {
+            onOrbPresentationChanged?()
+        }
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor [weak self] in
-                self?.pulseBanner = nil
+                guard let self = self else { return }
+                self.pulseBanner = nil
+                self.onOrbPresentationChanged?()
             }
         }
         pulseClearWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
     }
 
-    /// Cycles Fn core mode directly from the ambient capsule: Live -> Preview -> Paused -> Live.
+    /// Cycles Fn core mode: Live -> Preview -> Paused -> Live.
     public func cycleCoreMode() {
         var next = sidecarConfig
         if !next.copilotEnabled {
             next.copilotEnabled = true
             next.executionMode = .live
-            triggerPulse("⚡ 超级 Fn · 实时执行已就绪", amber: true)
+            triggerPulse("⚡ 实时执行已就绪", amber: true)
         } else if next.executionMode == .live {
             next.executionMode = .preview
-            triggerPulse("◎ 预览模式 · 仅识别不改写", amber: false)
+            triggerPulse("◎ 预览模式 · 仅识别", amber: false)
         } else {
             next.copilotEnabled = false
-            triggerPulse("⏸ 超级 Fn 已静默暂停", amber: false)
+            triggerPulse("⏸ 已静默暂停", amber: false)
         }
         sidecarConfig = next
         _ = coordinator.updateConfig(next, persist: true)
@@ -218,7 +407,7 @@ final class BoundlessViewModel: ObservableObject {
         next.executionMode = mode
         sidecarConfig = next
         _ = coordinator.updateConfig(next, persist: true)
-        triggerPulse(mode == .live ? "⚡ 实时执行模式" : "◎ 仅预览模式", amber: mode == .live)
+        triggerPulse(mode == .live ? "⚡ 实时执行" : "◎ 仅预览", amber: mode == .live)
         refreshHealth()
     }
 
@@ -227,7 +416,7 @@ final class BoundlessViewModel: ObservableObject {
         next.copilotEnabled.toggle()
         sidecarConfig = next
         _ = coordinator.updateConfig(next, persist: true)
-        triggerPulse(next.copilotEnabled ? "⚡ 超级 Fn 已启用" : "⏸ 超级 Fn 已暂停", amber: next.copilotEnabled)
+        triggerPulse(next.copilotEnabled ? "⚡ 已启用" : "⏸ 已暂停", amber: next.copilotEnabled)
         refreshHealth()
     }
 
@@ -320,7 +509,6 @@ final class BoundlessViewModel: ObservableObject {
         )
     }
 
-    /// Fires the currently evaluated playground intent (real execution for magnifier intents; simulated telemetry/preview for system shortcuts so we never accidentally disrupt the user's current workspace).
     public func executePlaygroundIntent() {
         guard let eval = playgroundResult else { return }
         if eval.isMagnifierIntent, let intent = eval.magnifierIntent {
@@ -331,6 +519,10 @@ final class BoundlessViewModel: ObservableObject {
         } else {
             triggerPulse("静默放行 · 保持原样打字", amber: false)
         }
+    }
+
+    public func triggerQuickSample(_ phrase: String) {
+        evaluatePlayground(phrase)
     }
 
     // MARK: - Magnifier Optimistic Controls
@@ -383,9 +575,14 @@ final class BoundlessViewModel: ObservableObject {
         } else if !active {
             pulseBanner = nil
         }
+        onOrbPresentationChanged?()
     }
 
-    // MARK: - Derived Readable Status Copy (Self-Explaining, Plain Verbs)
+    public func requestQuit() {
+        onQuitRequested?()
+    }
+
+    // MARK: - Derived Readable Status Copy
 
     public var primaryStatusHeadline: String {
         if let pulse = pulseBanner, !pulse.isEmpty {
@@ -395,10 +592,10 @@ final class BoundlessViewModel: ObservableObject {
             return "聆听中 · 说出指令"
         }
         if !health.accessibilityGranted {
-            return "需开启辅助功能权限"
+            return "需辅助功能权限"
         }
         if !sidecarConfig.copilotEnabled {
-            return "超级 Fn · 已静默暂停"
+            return "已静默暂停"
         }
         if let latest = sessions.first, latest.actionKind == "executed" {
             return "⚡ \(latest.finalLabel) \(latest.finalShortcut)"
@@ -408,13 +605,13 @@ final class BoundlessViewModel: ObservableObject {
 
     public var secondaryStatusLine: String {
         if isListeningFn {
-            return "松手即执行 · 普通话原样输入"
+            return "松手执行 · 普通话原样输入"
         }
         if !health.accessibilityGranted {
-            return "展开一键前往系统设置"
+            return "打开设置授权后启用全局 Fn"
         }
         if !sidecarConfig.copilotEnabled {
-            return "单击左侧灵核随时恢复"
+            return "点击左侧徽标随时恢复"
         }
         let modeText = sidecarConfig.executionMode == .live ? "实时就绪" : "仅预览"
         if magnifier.config.enabled {
@@ -426,5 +623,10 @@ final class BoundlessViewModel: ObservableObject {
 
     public var hasMissingPermission: Bool {
         !health.accessibilityGranted || !magnifier.permissionGranted
+    }
+
+    public var statusLabelText: String {
+        if !sidecarConfig.copilotEnabled { return "暂停" }
+        return sidecarConfig.executionMode == .live ? "实时" : "预览"
     }
 }
