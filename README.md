@@ -42,12 +42,29 @@ Voice commands work alongside WeType (`微信输入法`): speak a short atomic c
 | **Magnifier voice intents** | 打开放大镜 · 关闭放大镜 · 放大一点 / 区域大一点 / 你这块的区域可以大一点（撑大区域） · 小一点 / 区域小一点 · 钉住 / 锁住这块 · 取消钉住 / 跟着鼠标 · 字大一点 / 倍率高一点（轻倍率微调） · 圆形放大镜 |
 | **Magnifier hotkeys** | `⌥⌘Z` toggle · `⌥⌘]` / `⌥⌘[` pane area · `⌥⌘P` pin / follow cursor · `⌥⌘=` / `⌥⌘-` gentle zoom · `⌥⌘,` expand/collapse deck |
 
-## Install & Auto-Start
+## Install, Packaging & Releases
 
-Package a local zip bundle with SHA-256 checksum:
+### Prebuilt Releases (GitHub Actions)
+
+Download `SuperFn-<version>-macos-<arch>.dmg` (drag **SuperFn.app** to **Applications**) or `.zip` from **GitHub Releases**, and verify integrity with `SHA256SUMS.txt`:
 
 ```bash
-make package        # Outputs dist/SuperFn-<version>-macos-<arch>.zip(.sha256)
+shasum -a 256 -c SHA256SUMS.txt
+```
+
+> Release builds are ad-hoc signed (`codesign --verify --deep --strict`). On first launch, right-click **SuperFn.app** → **Open** (or allow under **System Settings → Privacy & Security**), then grant **Accessibility** and **Screen Recording** permissions.
+
+Maintainers can trigger the automated macOS release pipeline ([`.github/workflows/release.yml`](.github/workflows/release.yml)) in two ways:
+- **Tag push**: Push a version tag (`git tag v0.1.0 && git push origin v0.1.0`) to run hygiene checks, full unit tests, build & verify `SuperFn.app`, package `.zip` + `.dmg` + `SHA256SUMS.txt`, upload Actions artifacts, and publish/update the GitHub Release.
+- **Manual dispatch**: Run the **Release** workflow from the GitHub Actions tab (`workflow_dispatch`) to produce downloadable Actions artifacts on demand, with optional version override and Draft Release publishing.
+
+### Local Packaging & Login Auto-Start
+
+Package a local signed `.zip`, drag-to-install `.dmg`, and `SHA256SUMS.txt` into `./build/release/` (untracked by Git):
+
+```bash
+make package                # Outputs build/release/SuperFn-<version>-macos-<arch>.{zip,dmg} + SHA256SUMS.txt
+make package VERSION=0.1.0  # Override bundle & archive version
 ```
 
 Start Super Fn automatically at login via macOS `LaunchAgent`:

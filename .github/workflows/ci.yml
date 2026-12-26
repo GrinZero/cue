@@ -27,12 +27,15 @@ jobs:
         run: ./scripts/build.sh
       - name: Run full Swift unit test suite
         run: ./scripts/test.sh
-      - name: Package SuperFn.app artifact
-        run: ./scripts/package-superfn.sh
-      - name: Upload SuperFn zip artifact
+      - name: Package SuperFn.app artifacts (.zip, .dmg, SHA256SUMS.txt)
+        run: ./scripts/package-superfn.sh --out-dir build/release
+      - name: Upload SuperFn build artifacts
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: SuperFn-macos
-          path: dist/SuperFn-*.zip*
+          path: |
+            build/release/SuperFn-*.zip
+            build/release/SuperFn-*.dmg
+            build/release/SHA256SUMS.txt
           retention-days: 14

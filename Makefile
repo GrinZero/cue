@@ -21,8 +21,8 @@ start: ## Launch SuperFn.app on port 18775 (never touches live m575-voice-helper
 restart: ## Rebuild SuperFn.app and smoothly replace the running SuperFn instance on port 18775
 	./scripts/start-superfn.sh --rebuild --replace
 
-package: ## Package signed SuperFn.app zip and SHA-256 checksum into ./dist/
-	./scripts/package-superfn.sh
+package: ## Package signed SuperFn.app (.zip, .dmg, SHA256SUMS.txt) into ./build/release/
+	./scripts/package-superfn.sh $(if $(VERSION),--version $(VERSION),) $(if $(OUT_DIR),--out-dir $(OUT_DIR),)
 
 install-agent: ## Install LaunchAgent to auto-start SuperFn.app at login
 	./scripts/install-launch-agent.sh

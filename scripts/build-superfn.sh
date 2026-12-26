@@ -8,13 +8,26 @@ CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RES_DIR="$CONTENTS_DIR/Resources"
 
+RAW_VERSION="${SUPERFN_VERSION:-2.0.0}"
+VERSION="${RAW_VERSION#v}"
+BUILD_NUMBER="${SUPERFN_BUILD_NUMBER:-1}"
+
+if [[ ! "$VERSION" =~ ^[0-9A-Za-z._+-]+$ ]]; then
+    echo "[build-superfn] ERROR: Invalid SUPERFN_VERSION: $RAW_VERSION" >&2
+    exit 1
+fi
+if [[ ! "$BUILD_NUMBER" =~ ^[0-9A-Za-z._-]+$ ]]; then
+    echo "[build-superfn] ERROR: Invalid SUPERFN_BUILD_NUMBER: $BUILD_NUMBER" >&2
+    exit 1
+fi
+
 MODEL_SRC="$ROOT_DIR/resources/voice_command_model.bin"
 if [ ! -f "$MODEL_SRC" ]; then
     echo "[build-superfn] ERROR: Missing trained model weights at $MODEL_SRC" >&2
     exit 1
 fi
 
-echo "[build-superfn] Building boundless SuperFn.app -> $APP_DIR (live daemon untouched)..."
+echo "[build-superfn] Building boundless SuperFn.app v${VERSION} (${BUILD_NUMBER}) -> $APP_DIR (live daemon untouched)..."
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RES_DIR"
 
@@ -72,7 +85,7 @@ swiftc -O -parse-as-library \
 
 cp "$MODEL_SRC" "$RES_DIR/voice_command_model.bin"
 
-cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
+cat > "$CONTENTS_DIR/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -92,9 +105,9 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.0.0</string>
+    <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>${BUILD_NUMBER}</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -109,5 +122,10 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
 </plist>
 EOF
 
+test -x "$MACOS_DIR/SuperFn"
+test -s "$RES_DIR/voice_command_model.bin"
+test -s "$CONTENTS_DIR/Info.plist"
+
 codesign -f -s - --identifier com.yuanxinsuo.SuperFn "$APP_DIR"
-echo "[build-superfn] Done: $APP_DIR"
+codesign --verify --deep --strict "$APP_DIR"
+echo "[build-superfn] Done: $APP_DIR (v${VERSION}, build ${BUILD_NUMBER})"

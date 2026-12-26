@@ -1,0 +1,212 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version override (e.g. 0.1.0 or v0.1.0; leave empty to use default)'
+        required: false
+        default: ''
+        type: string
+      create_draft_release:
+        description: 'Publish artifacts to a GitHub Draft Release (tag pushes always publish a Release)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-macos:
+    name: Build, Test & Package SuperFn (macOS)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show toolchain & runner environment
+        run: |
+          swift --version
+          sw_vers
+          uname -m
+
+      - name: Run repository hygiene checks
+        run: ./scripts/check-hygiene.sh
+
+      - name: Run full Swift unit test suite
+        run: ./scripts/test.sh
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DRAFT: ${{ inputs.create_draft_release }}
+        run: |
+          set -euo pipefail
+          ARCH="$(uname -m)"
+          DEFAULT_VERSION="$(sed -n 's/^RAW_VERSION="${SUPERFN_VERSION:-\([^}]*\)}"/\1/p' scripts/build-superfn.sh | head -n1)"
+          DEFAULT_VERSION="${DEFAULT_VERSION:-2.0.0}"
+
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+            VERSION="${TAG_NAME#v}"
+            SHOULD_RELEASE="true"
+            IS_DRAFT="false"
+            if [[ "$TAG_NAME" == *-* ]]; then
+              IS_PRERELEASE="true"
+            else
+              IS_PRERELEASE="false"
+            fi
+          else
+            if [ -n "$INPUT_VERSION" ]; then
+              VERSION="${INPUT_VERSION#v}"
+              TAG_NAME="v${VERSION}"
+            else
+              VERSION="${DEFAULT_VERSION}"
+              TAG_NAME="v${VERSION}-build.${GITHUB_RUN_NUMBER}"
+            fi
+
+            if [ "$INPUT_DRAFT" = "true" ]; then
+              SHOULD_RELEASE="true"
+            else
+              SHOULD_RELEASE="false"
+            fi
+            IS_DRAFT="true"
+            if [[ "$TAG_NAME" == *-* ]]; then
+              IS_PRERELEASE="true"
+            else
+              IS_PRERELEASE="false"
+            fi
+          fi
+
+          {
+            echo "arch=${ARCH}"
+            echo "version=${VERSION}"
+            echo "tag_name=${TAG_NAME}"
+            echo "should_release=${SHOULD_RELEASE}"
+            echo "is_draft=${IS_DRAFT}"
+            echo "is_prerelease=${IS_PRERELEASE}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Resolved release metadata: version=${VERSION}, tag=${TAG_NAME}, arch=${ARCH}, should_release=${SHOULD_RELEASE}, draft=${IS_DRAFT}, prerelease=${IS_PRERELEASE}"
+
+      - name: Build & package Release SuperFn.app (.zip, .dmg, SHA256SUMS.txt)
+        run: |
+          ./scripts/package-superfn.sh \
+            --rebuild \
+            --version "${{ steps.meta.outputs.version }}" \
+            --build-number "${{ github.run_number }}" \
+            --out-dir build/release
+
+      - name: Verify SuperFn.app bundle & release artifacts
+        run: |
+          set -euo pipefail
+          test -s build/SuperFn.app/Contents/Resources/voice_command_model.bin
+          test -s build/SuperFn.app/Contents/Info.plist
+          PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/SuperFn.app/Contents/Info.plist)"
+          if [ "$PLIST_VERSION" != "${{ steps.meta.outputs.version }}" ]; then
+            echo "ERROR: Info.plist version ($PLIST_VERSION) != expected (${{ steps.meta.outputs.version }})" >&2
+            exit 1
+          fi
+          codesign --verify --deep --strict --verbose=2 build/SuperFn.app
+          ls -lh build/release/
+          (
+            cd build/release
+            shasum -a 256 -c SHA256SUMS.txt
+          )
+
+      - name: Upload Actions Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuperFn-${{ steps.meta.outputs.version }}-macos-${{ steps.meta.outputs.arch }}
+          path: |
+            build/release/SuperFn-*.zip
+            build/release/SuperFn-*.dmg
+            build/release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create or update GitHub Release
+        if: steps.meta.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ steps.meta.outputs.tag_name }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          ARCH: ${{ steps.meta.outputs.arch }}
+          IS_DRAFT: ${{ steps.meta.outputs.is_draft }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="build/release-notes.md"
+          {
+            echo "## Super Fn ${TAG_NAME}"
+            echo ""
+            echo "### Install (macOS 14.0+ / ${ARCH})"
+            echo "- **DMG (recommended)**: Download \`SuperFn-${VERSION}-macos-${ARCH}.dmg\`, open it, and drag **SuperFn.app** into **Applications**."
+            echo "- **ZIP**: Download \`SuperFn-${VERSION}-macos-${ARCH}.zip\`, extract it, and move **SuperFn.app** to **Applications**."
+            echo "- Verify checksums with \`shasum -a 256 -c SHA256SUMS.txt\`."
+            echo ""
+            echo "> Note: This build is ad-hoc signed (\`codesign --verify --deep --strict\`). On first launch, right-click **SuperFn.app** -> **Open** (or allow in System Settings -> Privacy & Security), then grant **Accessibility** and **Screen Recording** permissions."
+            echo ""
+            echo "### SHA-256 Checksums"
+            echo '```text'
+            cat build/release/SHA256SUMS.txt
+            echo '```'
+          } > "$NOTES_FILE"
+
+          ASSETS=(
+            "build/release/SuperFn-${VERSION}-macos-${ARCH}.zip"
+            "build/release/SuperFn-${VERSION}-macos-${ARCH}.dmg"
+            "build/release/SHA256SUMS.txt"
+          )
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            echo "Updating existing release ${TAG_NAME}..."
+            gh release upload "$TAG_NAME" "${ASSETS[@]}" --clobber
+            EDIT_ARGS=(--title "Super Fn ${TAG_NAME}" --notes-file "$NOTES_FILE")
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              EDIT_ARGS+=(--prerelease)
+            else
+              EDIT_ARGS+=(--prerelease=false)
+            fi
+            gh release edit "$TAG_NAME" "${EDIT_ARGS[@]}"
+          else
+            echo "Creating new release ${TAG_NAME} (draft=${IS_DRAFT}, prerelease=${IS_PRERELEASE})..."
+            CREATE_ARGS=(
+              --title "Super Fn ${TAG_NAME}"
+              --notes-file "$NOTES_FILE"
+              --generate-notes
+              --target "$GITHUB_SHA"
+            )
+            if [ "$IS_DRAFT" = "true" ]; then
+              CREATE_ARGS+=(--draft)
+            fi
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              CREATE_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG_NAME" "${ASSETS[@]}" "${CREATE_ARGS[@]}"
+          fi
+
+      - name: Write workflow summary
+        run: |
+          {
+            echo "### Super Fn Release Build Summary"
+            echo ""
+            echo "- **Version**: \`${{ steps.meta.outputs.version }}\` (build \`${{ github.run_number }}\`)"
+            echo "- **Tag**: \`${{ steps.meta.outputs.tag_name }}\`"
+            echo "- **Architecture**: \`${{ steps.meta.outputs.arch }}\`"
+            echo "- **GitHub Release published**: \`${{ steps.meta.outputs.should_release }}\` (draft=\`${{ steps.meta.outputs.is_draft }}\`)"
+            echo ""
+            echo "#### SHA256SUMS.txt"
+            echo '```text'
+            cat build/release/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

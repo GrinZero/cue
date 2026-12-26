@@ -3,26 +3,177 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_DIR="$ROOT_DIR/build/SuperFn.app"
-DIST_DIR="$ROOT_DIR/dist"
+OUT_DIR="${OUT_DIR:-$ROOT_DIR/build/release}"
+REQUESTED_VERSION="${SUPERFN_VERSION:-}"
+REQUESTED_BUILD_NUMBER="${SUPERFN_BUILD_NUMBER:-}"
+REBUILD=0
 
-if [ ! -d "$APP_DIR" ]; then
-    "$ROOT_DIR/scripts/build-superfn.sh"
+usage() {
+    cat << 'EOF'
+Usage: ./scripts/package-superfn.sh [options]
+
+Options:
+  --version <ver>        Override CFBundleShortVersionString (e.g. 0.1.0 or v0.1.0)
+  --build-number <num>   Override CFBundleVersion (default: 1)
+  --out-dir <dir>        Output directory for release artifacts (default: ./build/release)
+  --rebuild              Force rebuilding build/SuperFn.app before packaging
+  -h, --help             Show this help message
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --version)
+            [ $# -ge 2 ] || { echo "[package] ERROR: --version requires a value" >&2; exit 1; }
+            REQUESTED_VERSION="$2"
+            shift 2
+            ;;
+        --build-number)
+            [ $# -ge 2 ] || { echo "[package] ERROR: --build-number requires a value" >&2; exit 1; }
+            REQUESTED_BUILD_NUMBER="$2"
+            shift 2
+            ;;
+        --out-dir)
+            [ $# -ge 2 ] || { echo "[package] ERROR: --out-dir requires a value" >&2; exit 1; }
+            OUT_DIR="$2"
+            shift 2
+            ;;
+        --rebuild)
+            REBUILD=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "[package] ERROR: Unknown argument: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+
+case "$OUT_DIR" in
+    /*) ;;
+    *) OUT_DIR="$ROOT_DIR/$OUT_DIR" ;;
+esac
+
+NORMALIZED_REQ_VERSION="${REQUESTED_VERSION#v}"
+CURRENT_VERSION=""
+CURRENT_BUILD_NUMBER=""
+if [ -f "$APP_DIR/Contents/Info.plist" ]; then
+    CURRENT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_DIR/Contents/Info.plist" 2>/dev/null || true)"
+    CURRENT_BUILD_NUMBER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_DIR/Contents/Info.plist" 2>/dev/null || true)"
 fi
 
-VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_DIR/Contents/Info.plist" 2>/dev/null || echo '2.0.0')"
+if [ "$REBUILD" -eq 1 ] || [ ! -d "$APP_DIR" ] \
+    || { [ -n "$NORMALIZED_REQ_VERSION" ] && [ "$CURRENT_VERSION" != "$NORMALIZED_REQ_VERSION" ]; } \
+    || { [ -n "$REQUESTED_BUILD_NUMBER" ] && [ "$CURRENT_BUILD_NUMBER" != "$REQUESTED_BUILD_NUMBER" ]; }; then
+    ENV_ARGS=()
+    if [ -n "$NORMALIZED_REQ_VERSION" ]; then
+        ENV_ARGS+=("SUPERFN_VERSION=$NORMALIZED_REQ_VERSION")
+    fi
+    if [ -n "$REQUESTED_BUILD_NUMBER" ]; then
+        ENV_ARGS+=("SUPERFN_BUILD_NUMBER=$REQUESTED_BUILD_NUMBER")
+    fi
+    if [ ${#ENV_ARGS[@]} -gt 0 ]; then
+        env "${ENV_ARGS[@]}" "$ROOT_DIR/scripts/build-superfn.sh"
+    else
+        "$ROOT_DIR/scripts/build-superfn.sh"
+    fi
+fi
+
+# Verify .app bundle structure, neural weights, Info.plist, and ad-hoc code signature
+BIN_PATH="$APP_DIR/Contents/MacOS/SuperFn"
+PLIST_PATH="$APP_DIR/Contents/Info.plist"
+MODEL_PATH="$APP_DIR/Contents/Resources/voice_command_model.bin"
+
+if [ ! -x "$BIN_PATH" ]; then
+    echo "[package] ERROR: Missing executable at $BIN_PATH" >&2
+    exit 1
+fi
+if [ ! -s "$PLIST_PATH" ]; then
+    echo "[package] ERROR: Missing Info.plist at $PLIST_PATH" >&2
+    exit 1
+fi
+if [ ! -s "$MODEL_PATH" ]; then
+    echo "[package] ERROR: Missing neural weights at $MODEL_PATH" >&2
+    exit 1
+fi
+
+echo "[package] Verifying code signature on $APP_DIR..."
+codesign --verify --deep --strict --verbose=2 "$APP_DIR"
+
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST_PATH")"
+if [ -z "$VERSION" ]; then
+    echo "[package] ERROR: Empty CFBundleShortVersionString in $PLIST_PATH" >&2
+    exit 1
+fi
+
 ARCH="$(uname -m)"
-OUT_ZIP="$DIST_DIR/SuperFn-${VERSION}-macos-${ARCH}.zip"
+ZIP_NAME="SuperFn-${VERSION}-macos-${ARCH}.zip"
+DMG_NAME="SuperFn-${VERSION}-macos-${ARCH}.dmg"
+OUT_ZIP="$OUT_DIR/$ZIP_NAME"
+OUT_DMG="$OUT_DIR/$DMG_NAME"
+SUMS_FILE="$OUT_DIR/SHA256SUMS.txt"
 
-mkdir -p "$DIST_DIR"
-rm -f "$OUT_ZIP" "${OUT_ZIP}.sha256"
+mkdir -p "$OUT_DIR"
+rm -f "$OUT_ZIP" "$OUT_DMG" "$SUMS_FILE"
 
-echo "[package] Packaging $APP_DIR -> $OUT_ZIP ..."
+STAGING_DIR="$(mktemp -d "$OUT_DIR/.dmg-staging.XXXXXX")"
+VERIFY_DIR="$(mktemp -d "${TMPDIR:-/tmp}/superfn-zip-verify.XXXXXX")"
+cleanup() {
+    rm -rf "$STAGING_DIR" "$VERIFY_DIR"
+}
+trap cleanup EXIT
+
+echo "[package] Creating ZIP archive -> $OUT_ZIP ..."
 ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$OUT_ZIP"
+
+echo "[package] Verifying ZIP archive extraction & signature..."
+ditto -x -k "$OUT_ZIP" "$VERIFY_DIR"
+test -s "$VERIFY_DIR/SuperFn.app/Contents/Resources/voice_command_model.bin"
+codesign --verify --deep --strict "$VERIFY_DIR/SuperFn.app"
+
+echo "[package] Preparing DMG staging folder (SuperFn.app + /Applications symlink)..."
+ditto "$APP_DIR" "$STAGING_DIR/SuperFn.app"
+ln -s /Applications "$STAGING_DIR/Applications"
+
+echo "[package] Creating drag-to-install DMG -> $OUT_DMG ..."
+DMG_CREATED=0
+for attempt in 1 2 3; do
+    if hdiutil create \
+        -volname "Super Fn ${VERSION}" \
+        -srcfolder "$STAGING_DIR" \
+        -ov \
+        -format UDZO \
+        -imagekey zlib-level=9 \
+        "$OUT_DMG"; then
+        DMG_CREATED=1
+        break
+    fi
+    echo "[package] hdiutil create attempt $attempt failed; retrying in 2s..." >&2
+    rm -f "$OUT_DMG"
+    sleep 2
+done
+
+if [ "$DMG_CREATED" -ne 1 ]; then
+    echo "[package] ERROR: Failed to create DMG image after 3 attempts" >&2
+    exit 1
+fi
+
+echo "[package] Verifying DMG image integrity..."
+hdiutil verify "$OUT_DMG"
+
+echo "[package] Generating and verifying SHA256SUMS.txt..."
 (
-    cd "$DIST_DIR"
-    shasum -a 256 "$(basename "$OUT_ZIP")" > "$(basename "$OUT_ZIP").sha256"
+    cd "$OUT_DIR"
+    shasum -a 256 "$ZIP_NAME" "$DMG_NAME" > SHA256SUMS.txt
+    shasum -a 256 -c SHA256SUMS.txt
 )
 
 echo "[package] Done:"
-echo "  - $OUT_ZIP"
-echo "  - ${OUT_ZIP}.sha256"
+echo "  - $OUT_ZIP ($(du -h "$OUT_ZIP" | awk '{print $1}'))"
+echo "  - $OUT_DMG ($(du -h "$OUT_DMG" | awk '{print $1}'))"
+echo "  - $SUMS_FILE"
