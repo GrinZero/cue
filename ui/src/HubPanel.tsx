@@ -28,8 +28,8 @@ import { HUB_PANEL_SIZE, theme } from "./theme";
 /**
  * Zero-interaction macOS NSView probe (`ext/cue-native/src/window_probe.rs`).
  * Reports this popup NSPanel's real `CGWindowID` to Swift `CueRuntime` so
- * `ScreenCaptureKit` excludes it (zero mirror recursion) and `CGEventTap` ESC
- * dismisses it synchronously.
+ * `ScreenCaptureKit` excludes it (zero mirror recursion), elevates the popup to
+ * `.popUpMenu` above all regular windows, and notifies `CGEventTap` ESC dismiss.
  */
 const CueWindowProbe = nativeComponent<{ active: boolean }>("cue-native.window-probe", {
   props: ["active"],
@@ -72,32 +72,25 @@ export function HubPanel(props: {
         height: HUB_PANEL_SIZE.height,
         borderRadius: 18,
         overflow: "hidden",
-        backgroundColor: theme.glassBase,
+        backgroundColor: theme.canvas,
         borderWidth: 1,
-        borderColor: s().isListening ? theme.rimListening : theme.rimOuter,
+        borderColor: s().isListening ? theme.rimListening : theme.shellRim,
       }}
     >
-      {/* Hidden 0x0 native NSView probe: binds this NSPanel's true CGWindowID */}
+      {/* Hidden 0x0 native NSView probe: binds CGWindowID & enforces topmost popup level */}
       <CueWindowProbe active={true} style={{ position: "absolute", width: 0, height: 0 }} />
 
-      {/* 1. Signature Optical Aperture Hero */}
-      <View style={{ paddingHorizontal: 14, paddingTop: 12, paddingBottom: 9 }}>
-        <OpticalHero onToggleMagnifier={() => void toggleMagnifier()} onCycleMode={() => void cycleCoreMode()} />
+      {/* 1. Ambient Hero — soft luminance card, zero wireframe border */}
+      <View style={{ paddingHorizontal: 14, paddingTop: 13, paddingBottom: 6 }}>
+        <OpticalHero
+          onToggleMagnifier={() => void toggleMagnifier()}
+          onCycleMode={() => void cycleCoreMode()}
+        />
       </View>
 
-      {/* 2. Restrained 4-Tab Segmented Bar */}
-      <View style={{ paddingHorizontal: 14, paddingBottom: 9 }}>
-        <View
-          style={{
-            flexDirection: "row",
-            gap: 3,
-            padding: 3,
-            borderRadius: 11,
-            backgroundColor: theme.surfaceRecessed,
-            borderWidth: 1,
-            borderColor: theme.hairline,
-          }}
-        >
+      {/* 2. Borderless Underline Tab Bar (matches reference crop-reg-optics-minimal) */}
+      <View style={{ paddingHorizontal: 14 }}>
+        <View style={{ flexDirection: "row", alignItems: "center" }}>
           {TABS.map((tab) => {
             const selected = () => activeTab() === tab.id;
             return (
@@ -108,43 +101,48 @@ export function HubPanel(props: {
                 onPress={() => activeTab.set(tab.id)}
                 style={{
                   flex: 1,
-                  height: 30,
-                  borderRadius: 8,
+                  height: 36,
                   alignItems: "center",
                   justifyContent: "center",
-                  flexDirection: "row",
-                  gap: 4,
-                  backgroundColor: selected() ? "rgba(255,255,255,0.12)" : "transparent",
-                  borderWidth: selected() ? 1 : 0,
-                  borderColor: selected() ? theme.rimOuter : "transparent",
                 }}
               >
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: selected() ? "600" : "500",
-                    color: selected() ? theme.ink : theme.slate,
-                  }}
-                >
-                  {tab.label}
-                </Text>
-                {tab.id === "settings" && missingPerm() ? (
-                  <View
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  <Text
                     style={{
-                      width: 5,
-                      height: 5,
-                      borderRadius: 3,
-                      backgroundColor: theme.amber,
+                      fontSize: 12.5,
+                      fontWeight: selected() ? "600" : "500",
+                      color: selected() ? theme.ink : theme.slate,
                     }}
-                  />
-                ) : null}
+                  >
+                    {tab.label}
+                  </Text>
+                  {tab.id === "settings" && missingPerm() ? (
+                    <View
+                      style={{
+                        width: 5,
+                        height: 5,
+                        borderRadius: 3,
+                        backgroundColor: theme.amber,
+                      }}
+                    />
+                  ) : null}
+                </View>
+                <View
+                  style={{
+                    position: "absolute",
+                    bottom: 0,
+                    width: 24,
+                    height: 2.5,
+                    borderRadius: 2,
+                    backgroundColor: selected() ? theme.cyan : "transparent",
+                  }}
+                />
               </View>
             );
           })}
         </View>
+        <View style={{ height: 1, backgroundColor: theme.whisperLine }} />
       </View>
-
-      <View style={{ height: 1, backgroundColor: theme.hairline }} />
 
       {/* 3. Active Pane */}
       <View style={{ flex: 1, overflow: "hidden" }}>
@@ -159,16 +157,15 @@ export function HubPanel(props: {
         )}
       </View>
 
-      <View style={{ height: 1, backgroundColor: theme.hairline }} />
-
-      {/* 4. Calm Single-Process Utility Footer (Zero TCP ports) */}
+      {/* 4. Quiet Borderless Utility Footer (no full-width chalk rule) */}
       <View
         style={{
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          paddingHorizontal: 14,
-          paddingVertical: 9,
+          paddingHorizontal: 16,
+          paddingTop: 6,
+          paddingBottom: 11,
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
@@ -180,14 +177,14 @@ export function HubPanel(props: {
               backgroundColor: !s().model.ready || missingPerm() ? theme.amber : theme.jade,
             }}
           />
-          <Text style={{ fontSize: 10.5, color: theme.slate }}>
+          <Text style={{ fontSize: 11, color: theme.slate }}>
             {!s().model.ready
               ? "模型降级 · 普通听写已保护"
               : missingPerm()
                 ? "部分系统权限待开启"
                 : s().noTapMode
-                  ? "隔离预览模式 · 单进程原生"
-                  : `单进程原生 · ${s().model.format}`}
+                  ? "隔离预览 · 单进程原生"
+                  : "已就绪 · 单进程原生"}
           </Text>
         </View>
 
@@ -197,17 +194,15 @@ export function HubPanel(props: {
           accessibilityLabel="退出 Cue"
           onPress={props.onQuit}
           style={{
-            paddingHorizontal: 10,
+            paddingHorizontal: 11,
             height: 24,
             borderRadius: 12,
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: theme.surfaceQuiet,
-            borderWidth: 1,
-            borderColor: theme.hairline,
+            backgroundColor: theme.card,
           }}
         >
-          <Text style={{ fontSize: 10.5, fontWeight: "500", color: theme.slate }}>退出</Text>
+          <Text style={{ fontSize: 11, fontWeight: "500", color: theme.slate }}>退出</Text>
         </View>
       </View>
     </View>
@@ -221,69 +216,55 @@ function OpticalHero(props: {
   const s = () => snapshot();
   const mag = () => s().magnifier;
   const modeBadge = () => {
-    if (!s().copilotEnabled) return { label: "暂停", color: theme.slate, bg: theme.surfaceQuiet };
+    if (!s().copilotEnabled) return { label: "暂停", color: theme.slate, bg: theme.card };
     return s().executionMode === "live"
       ? { label: "实时", color: theme.cyan, bg: theme.cyanSoft }
       : { label: "预览", color: theme.amber, bg: theme.amberSoft };
-  };
-  const ringColor = () => {
-    if (s().isListening) return theme.amber;
-    if (!s().copilotEnabled) return theme.slateDim;
-    if (mag().enabled) return theme.cyan;
-    return theme.rimOuter;
   };
 
   return (
     <View
       style={{
-        height: 78,
-        borderRadius: 14,
-        paddingHorizontal: 12,
+        height: 76,
+        borderRadius: 15,
+        paddingHorizontal: 13,
         flexDirection: "row",
         alignItems: "center",
-        gap: 11,
-        backgroundColor: theme.heroSurface,
-        borderWidth: 1,
-        borderColor: s().isListening ? theme.rimAmber : theme.hairline,
+        gap: 12,
+        backgroundColor: theme.heroBase,
+        backgroundImage: s().isListening ? theme.heroListeningGlow : theme.heroGlow,
       }}
     >
-      {/* G1-Mint Brand Mark Badge (click cycles Live / Preview / Paused) */}
+      {/* G1-Mint Brand Mark (borderless, click cycles Live / Preview / Paused) */}
       <View
         testID="hero-aperture-btn"
         role="button"
         accessibilityLabel="切换核心模式"
         onPress={props.onCycleMode}
         style={{
-          width: 46,
-          height: 46,
-          borderRadius: 13,
-          padding: 2,
+          width: 44,
+          height: 44,
+          borderRadius: 12,
           alignItems: "center",
           justifyContent: "center",
-          borderWidth: 1.5,
-          borderColor: ringColor(),
-          backgroundColor: s().isListening
-            ? theme.amberSoft
-            : mag().enabled
-              ? theme.cyanSoft
-              : "rgba(11, 14, 20, 0.72)",
+          backgroundColor: s().isListening ? theme.amberSoft : "transparent",
         }}
       >
         <Image
           src={appIcon}
           style={{
-            width: 38,
-            height: 38,
-            borderRadius: 9,
+            width: 42,
+            height: 42,
+            borderRadius: 11,
             opacity: s().copilotEnabled ? 1 : 0.45,
           }}
         />
       </View>
 
       {/* Title + Live Status Line */}
-      <View style={{ flex: 1, gap: 3 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Text style={{ fontSize: 16, fontWeight: "700", color: theme.ink }}>Cue</Text>
+      <View style={{ flex: 1, gap: 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+          <Text style={{ fontSize: 16.5, fontWeight: "700", color: theme.ink }}>Cue</Text>
           <View
             style={{
               paddingHorizontal: 7,
@@ -301,30 +282,31 @@ function OpticalHero(props: {
         </View>
         <Text
           style={{
-            fontSize: 11,
+            fontSize: 11.5,
             fontWeight: "500",
             numberOfLines: 1,
             color: s().pulseBanner
               ? s().isPulseAmber
                 ? theme.amber
                 : theme.cyan
-              : theme.slate,
+              : theme.cyan,
+            opacity: s().pulseBanner ? 1 : 0.78,
           }}
         >
           {secondaryStatusCopy(s())}
         </Text>
       </View>
 
-      {/* Quick Reading Pane Toggle */}
+      {/* Borderless Quick Reading Pane Toggle */}
       <View
         testID="hero-magnifier-toggle"
         role="button"
         accessibilityLabel="开关阅读视窗"
         onPress={props.onToggleMagnifier}
         style={{
-          width: 58,
-          height: 44,
-          borderRadius: 11,
+          width: 56,
+          height: 46,
+          borderRadius: 12,
           alignItems: "center",
           justifyContent: "center",
           gap: 2,
@@ -332,20 +314,14 @@ function OpticalHero(props: {
             ? mag().pinned
               ? theme.amberSoft
               : theme.cyanSoft
-            : theme.surfaceQuiet,
-          borderWidth: 1,
-          borderColor: mag().enabled
-            ? mag().pinned
-              ? theme.rimAmber
-              : theme.rimCyan
-            : theme.hairline,
+            : "rgba(255, 255, 255, 0.08)",
         }}
       >
         <Text
           style={{
-            fontSize: 11.5,
-            fontWeight: "700",
-            color: mag().enabled ? (mag().pinned ? theme.amber : theme.cyan) : theme.inkSoft,
+            fontSize: 12,
+            fontWeight: "600",
+            color: mag().enabled ? (mag().pinned ? theme.amber : theme.cyan) : theme.ink,
           }}
         >
           {mag().enabled ? (mag().pinned ? "已钉" : mag().formattedZoom) : "视窗"}
@@ -364,19 +340,17 @@ function OverviewPane(props: { onFocusRequest: () => void }) {
   const missingPerm = () => hasMissingPermission(s()) && !s().noTapMode;
 
   return (
-    <Scroll contentStyle={{ paddingHorizontal: 14, paddingVertical: 11, gap: 9 }}>
+    <Scroll contentStyle={{ paddingHorizontal: 14, paddingTop: 12, paddingBottom: 10, gap: 12 }}>
       {missingPerm() ? (
         <View
           style={{
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
-            paddingHorizontal: 10,
+            paddingHorizontal: 11,
             paddingVertical: 8,
-            borderRadius: 10,
+            borderRadius: 11,
             backgroundColor: theme.amberSoft,
-            borderWidth: 1,
-            borderColor: theme.rimAmber,
             gap: 8,
           }}
         >
@@ -401,26 +375,20 @@ function OverviewPane(props: { onFocusRequest: () => void }) {
         </View>
       ) : null}
 
-      {/* Dual Core Instrument Cards */}
-      <View style={{ flexDirection: "row", gap: 8 }}>
+      {/* Dual Borderless Luminance Cards */}
+      <View style={{ flexDirection: "row", gap: 9 }}>
         {/* Left: Magnifier Card */}
         <View
           style={{
             flex: 1,
-            padding: 10,
-            borderRadius: 12,
-            gap: 8,
+            padding: 11,
+            borderRadius: 13,
+            gap: 9,
             backgroundColor: mag().enabled
               ? mag().pinned
-                ? "rgba(242,180,77,0.09)"
-                : "rgba(79,217,223,0.09)"
-              : theme.surfaceQuiet,
-            borderWidth: 1,
-            borderColor: mag().enabled
-              ? mag().pinned
-                ? theme.rimAmber
-                : theme.rimCyan
-              : theme.hairline,
+                ? "rgba(242, 180, 77, 0.10)"
+                : "rgba(79, 217, 223, 0.10)"
+              : theme.card,
           }}
         >
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
@@ -436,7 +404,7 @@ function OverviewPane(props: { onFocusRequest: () => void }) {
                 borderRadius: 10,
                 alignItems: "center",
                 justifyContent: "center",
-                backgroundColor: mag().enabled ? theme.cyan : theme.surfaceRaised,
+                backgroundColor: mag().enabled ? theme.cyan : theme.cardRaised,
               }}
             >
               <Text
@@ -452,10 +420,10 @@ function OverviewPane(props: { onFocusRequest: () => void }) {
           </View>
 
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-            <Text testID="magnifier-size-label" style={{ fontSize: 15, fontWeight: "700", color: theme.ink }}>
+            <Text testID="magnifier-size-label" style={{ fontSize: 15.5, fontWeight: "700", color: theme.ink }}>
               {mag().formattedSize}
             </Text>
-            <View style={{ flexDirection: "row", gap: 4 }}>
+            <View style={{ flexDirection: "row", gap: 5 }}>
               <MiniCircleButton label="−" onPress={() => void stepArea(-64, -40)} />
               <MiniCircleButton label="+" onPress={() => void stepArea(64, 40)} />
             </View>
@@ -470,12 +438,10 @@ function OverviewPane(props: { onFocusRequest: () => void }) {
         <View
           style={{
             flex: 1,
-            padding: 10,
-            borderRadius: 12,
-            gap: 8,
-            backgroundColor: theme.surfaceQuiet,
-            borderWidth: 1,
-            borderColor: theme.hairline,
+            padding: 11,
+            borderRadius: 13,
+            gap: 9,
+            backgroundColor: theme.card,
           }}
         >
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
@@ -487,9 +453,9 @@ function OverviewPane(props: { onFocusRequest: () => void }) {
             style={{
               flexDirection: "row",
               gap: 3,
-              padding: 2,
-              borderRadius: 8,
-              backgroundColor: theme.surfaceRecessed,
+              padding: 3,
+              borderRadius: 9,
+              backgroundColor: theme.well,
             }}
           >
             <ModeChip
@@ -507,7 +473,7 @@ function OverviewPane(props: { onFocusRequest: () => void }) {
             <ModeChip
               label="暂停"
               active={!s().copilotEnabled}
-              tint={theme.surfaceRaised}
+              tint={theme.thumb}
               onPress={() => void patchConfig({ copilotEnabled: false })}
             />
           </View>
@@ -518,25 +484,23 @@ function OverviewPane(props: { onFocusRequest: () => void }) {
         </View>
       </View>
 
-      {/* Desktop Micro-Orb Policy */}
-      <View style={{ gap: 6 }}>
+      {/* Desktop Micro-Orb Policy (borderless recessed well) */}
+      <View style={{ gap: 7 }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-          <Text style={{ fontSize: 11, fontWeight: "600", color: theme.slate }}>桌面 46pt 微光球</Text>
-          <Text testID="orb-mode-value" style={{ fontSize: 10, color: theme.cyan }}>
+          <Text style={{ fontSize: 11.5, fontWeight: "600", color: theme.inkSoft }}>桌面小光球</Text>
+          <Text testID="orb-mode-value" style={{ fontSize: 10.5, fontWeight: "500", color: theme.cyan }}>
             {s().orbMode === "smartAuto" ? "按需浮现" : s().orbMode === "alwaysCompact" ? "极简常驻" : "纯菜单栏"}
           </Text>
         </View>
-        <View style={{ flexDirection: "row", gap: 6 }}>
+        <View style={{ flexDirection: "row", gap: 7 }}>
           <View
             style={{
               flex: 1,
               flexDirection: "row",
               gap: 3,
               padding: 3,
-              borderRadius: 10,
-              backgroundColor: theme.surfaceRecessed,
-              borderWidth: 1,
-              borderColor: theme.hairline,
+              borderRadius: 11,
+              backgroundColor: theme.well,
             }}
           >
             {ORB_MODES.map((m) => {
@@ -549,16 +513,16 @@ function OverviewPane(props: { onFocusRequest: () => void }) {
                   onPress={() => void setOrbMode(m.id)}
                   style={{
                     flex: 1,
-                    height: 26,
-                    borderRadius: 7,
+                    height: 28,
+                    borderRadius: 8,
                     alignItems: "center",
                     justifyContent: "center",
-                    backgroundColor: active() ? theme.surfaceRaised : "transparent",
+                    backgroundColor: active() ? theme.thumb : "transparent",
                   }}
                 >
                   <Text
                     style={{
-                      fontSize: 11,
+                      fontSize: 11.5,
                       fontWeight: active() ? "600" : "500",
                       color: active() ? theme.ink : theme.slate,
                     }}
@@ -575,28 +539,26 @@ function OverviewPane(props: { onFocusRequest: () => void }) {
             accessibilityLabel="预览微光球"
             onPress={() => void previewOrb()}
             style={{
-              paddingHorizontal: 11,
+              paddingHorizontal: 13,
               height: 34,
-              borderRadius: 10,
+              borderRadius: 11,
               alignItems: "center",
               justifyContent: "center",
-              backgroundColor: theme.surfaceQuiet,
-              borderWidth: 1,
-              borderColor: theme.hairline,
+              backgroundColor: theme.cyanTile,
             }}
           >
-            <Text style={{ fontSize: 11, fontWeight: "500", color: theme.inkSoft }}>预览</Text>
+            <Text style={{ fontSize: 11.5, fontWeight: "600", color: theme.cyan }}>预览</Text>
           </View>
         </View>
       </View>
 
-      {/* Inline Instant VCM1 Sandbox */}
-      <SandboxSection onFocusRequest={props.onFocusRequest} compact />
+      {/* Inline Instant Sandbox (zero jargon, zero wireframes) */}
+      <SandboxSection onFocusRequest={props.onFocusRequest} />
 
-      {/* 6 Quick Actions Grid (2 rows x 3) */}
-      <View style={{ gap: 6 }}>
-        <Text style={{ fontSize: 11, fontWeight: "600", color: theme.slate }}>快捷动作</Text>
-        <View style={{ flexDirection: "row", gap: 6 }}>
+      {/* 6 Borderless Quick Action Tiles (2 rows x 3) */}
+      <View style={{ gap: 7 }}>
+        <Text style={{ fontSize: 11.5, fontWeight: "600", color: theme.inkSoft }}>快捷动作</Text>
+        <View style={{ flexDirection: "row", gap: 7 }}>
           <QuickTile
             testID="quick-pin"
             label={mag().pinned ? "取消钉住" : "钉在原地"}
@@ -616,7 +578,7 @@ function OverviewPane(props: { onFocusRequest: () => void }) {
             onPress={() => void patchMagnifier({ crispPixelMode: !mag().crispPixelMode })}
           />
         </View>
-        <View style={{ flexDirection: "row", gap: 6 }}>
+        <View style={{ flexDirection: "row", gap: 7 }}>
           <QuickTile label="调整画幅" active={false} onPress={() => activeTab.set("optics")} />
           <QuickTile label="意图矩阵" active={false} onPress={() => activeTab.set("intent")} />
           <QuickTile label="权限外设" active={false} onPress={() => activeTab.set("settings")} />
@@ -626,12 +588,12 @@ function OverviewPane(props: { onFocusRequest: () => void }) {
   );
 }
 
-function SandboxSection(props: { onFocusRequest: () => void; compact?: boolean }) {
+function SandboxSection(props: { onFocusRequest: () => void }) {
   const res = () => playgroundResult();
   return (
-    <View style={{ gap: 7 }}>
+    <View style={{ gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-        <Text style={{ fontSize: 11, fontWeight: "600", color: theme.slate }}>VCM1 实时试算台</Text>
+        <Text style={{ fontSize: 11.5, fontWeight: "600", color: theme.inkSoft }}>即时试算</Text>
         <Text style={{ fontSize: 10, color: theme.slateDim }}>纯模拟 · 零按键副作用</Text>
       </View>
 
@@ -640,18 +602,16 @@ function SandboxSection(props: { onFocusRequest: () => void; compact?: boolean }
         style={{
           flexDirection: "row",
           alignItems: "center",
-          borderRadius: 10,
-          backgroundColor: theme.surfaceRecessed,
-          borderWidth: 1,
-          borderColor: theme.hairline,
-          paddingHorizontal: 10,
-          height: 34,
+          borderRadius: 11,
+          backgroundColor: theme.well,
+          paddingHorizontal: 11,
+          height: 36,
           gap: 6,
         }}
       >
         <Input
           testID="sandbox-input"
-          placeholder="输入口述短句，如「帮我贴一下」"
+          placeholder="试算口语，如「帮我贴一下」「打开放大镜」"
           value={playgroundText()}
           onChange={({ value }) => void runPlayground(value)}
           style={{ flex: 1, height: 30, fontSize: 12, color: theme.ink }}
@@ -671,7 +631,7 @@ function SandboxSection(props: { onFocusRequest: () => void; compact?: boolean }
         ) : null}
       </View>
 
-      <View style={{ flexDirection: "row", gap: 6 }}>
+      <View style={{ flexDirection: "row", gap: 7 }}>
         {QUICK_SAMPLES.map((phrase) => (
           <View
             testID={`sample-${phrase}`}
@@ -679,17 +639,15 @@ function SandboxSection(props: { onFocusRequest: () => void; compact?: boolean }
             accessibilityLabel={phrase}
             onPress={() => void runPlayground(phrase)}
             style={{
-              paddingHorizontal: 9,
-              height: 24,
-              borderRadius: 12,
+              paddingHorizontal: 10,
+              height: 25,
+              borderRadius: 12.5,
               alignItems: "center",
               justifyContent: "center",
-              backgroundColor: theme.surfaceQuiet,
-              borderWidth: 1,
-              borderColor: theme.hairline,
+              backgroundColor: theme.card,
             }}
           >
-            <Text style={{ fontSize: 10.5, fontWeight: "500", color: theme.inkSoft }}>{phrase}</Text>
+            <Text style={{ fontSize: 11, fontWeight: "500", color: theme.inkSoft }}>{phrase}</Text>
           </View>
         ))}
       </View>
@@ -698,20 +656,14 @@ function SandboxSection(props: { onFocusRequest: () => void; compact?: boolean }
         <View
           testID="sandbox-result-card"
           style={{
-            padding: 10,
-            borderRadius: 11,
+            padding: 11,
+            borderRadius: 12,
             gap: 5,
             backgroundColor: res()!.wouldExecute
               ? res()!.isMagnifierIntent
                 ? theme.cyanSoft
                 : theme.amberSoft
-              : theme.surfaceQuiet,
-            borderWidth: 1,
-            borderColor: res()!.wouldExecute
-              ? res()!.isMagnifierIntent
-                ? theme.rimCyan
-                : theme.rimAmber
-              : theme.hairline,
+              : theme.card,
           }}
         >
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
@@ -748,15 +700,15 @@ function SandboxSection(props: { onFocusRequest: () => void; compact?: boolean }
 function IntentPane(props: { onFocusRequest: () => void }) {
   const s = () => snapshot();
   return (
-    <Scroll contentStyle={{ padding: 14, gap: 12 }}>
+    <Scroll contentStyle={{ paddingHorizontal: 14, paddingTop: 12, paddingBottom: 10, gap: 13 }}>
       <SandboxSection onFocusRequest={props.onFocusRequest} />
 
-      <View style={{ gap: 6 }}>
+      <View style={{ gap: 7 }}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-          <Text style={{ fontSize: 11, fontWeight: "600", color: theme.slate }}>语音快捷指令规则</Text>
-          <Text style={{ fontSize: 10, color: theme.slateDim }}>{`${s().commandRules.length} 项`}</Text>
+          <Text style={{ fontSize: 11.5, fontWeight: "600", color: theme.inkSoft }}>语音快捷指令规则</Text>
+          <Text style={{ fontSize: 10.5, color: theme.slateDim }}>{`${s().commandRules.length} 项`}</Text>
         </View>
-        <View style={{ gap: 5 }}>
+        <View style={{ gap: 6 }}>
           {s().commandRules.map((rule) => (
             <View
               testID={`rule-${rule.canonicalName}`}
@@ -767,12 +719,10 @@ function IntentPane(props: { onFocusRequest: () => void }) {
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "space-between",
-                paddingHorizontal: 10,
-                height: 34,
-                borderRadius: 9,
-                backgroundColor: theme.surfaceQuiet,
-                borderWidth: 1,
-                borderColor: rule.enabled ? theme.hairline : "transparent",
+                paddingHorizontal: 12,
+                height: 36,
+                borderRadius: 11,
+                backgroundColor: theme.card,
               }}
             >
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -789,12 +739,12 @@ function IntentPane(props: { onFocusRequest: () => void }) {
               </View>
               <View
                 style={{
-                  paddingHorizontal: 8,
-                  height: 20,
-                  borderRadius: 10,
+                  paddingHorizontal: 9,
+                  height: 21,
+                  borderRadius: 10.5,
                   alignItems: "center",
                   justifyContent: "center",
-                  backgroundColor: rule.enabled ? theme.cyanSoft : theme.surfaceRecessed,
+                  backgroundColor: rule.enabled ? theme.cyanSoft : theme.well,
                 }}
               >
                 <Text style={{ fontSize: 10, fontWeight: "600", color: rule.enabled ? theme.cyan : theme.slateDim }}>
@@ -807,17 +757,15 @@ function IntentPane(props: { onFocusRequest: () => void }) {
       </View>
 
       {s().recentSessions.length > 0 ? (
-        <View style={{ gap: 6 }}>
-          <Text style={{ fontSize: 11, fontWeight: "600", color: theme.slate }}>最近会话摘要（脱敏）</Text>
+        <View style={{ gap: 7 }}>
+          <Text style={{ fontSize: 11.5, fontWeight: "600", color: theme.inkSoft }}>最近会话摘要（脱敏）</Text>
           {s().recentSessions.slice(0, 5).map((rec) => (
             <View
               style={{
-                padding: 9,
-                borderRadius: 9,
-                backgroundColor: theme.surfaceQuiet,
-                borderWidth: 1,
-                borderColor: theme.hairline,
-                gap: 2,
+                padding: 10,
+                borderRadius: 11,
+                backgroundColor: theme.card,
+                gap: 3,
               }}
             >
               <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
@@ -837,20 +785,31 @@ function IntentPane(props: { onFocusRequest: () => void }) {
   );
 }
 
+function formatRefreshTier(raw: string): string {
+  switch (raw.toLowerCase()) {
+    case "paused":
+      return "待机 0Hz";
+    case "idle":
+      return "休眠 0Hz";
+    case "active":
+      return "高刷运行";
+    default:
+      return raw;
+  }
+}
+
 function OpticsPane() {
   const mag = () => snapshot().magnifier;
 
   return (
-    <Scroll contentStyle={{ padding: 14, gap: 12 }}>
-      {/* Reading Pane Status Header */}
+    <Scroll contentStyle={{ paddingHorizontal: 14, paddingTop: 12, paddingBottom: 10, gap: 12 }}>
+      {/* Borderless Reading Pane Status Card */}
       <View
         style={{
-          padding: 12,
-          borderRadius: 12,
-          backgroundColor: theme.surfaceQuiet,
-          borderWidth: 1,
-          borderColor: mag().enabled ? theme.rimCyan : theme.hairline,
-          gap: 9,
+          padding: 13,
+          borderRadius: 13,
+          backgroundColor: mag().enabled ? "rgba(79, 217, 223, 0.08)" : theme.card,
+          gap: 10,
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
@@ -859,7 +818,7 @@ function OpticsPane() {
               {`${mag().formattedSize} · ${mag().formattedZoom}`}
             </Text>
             <Text style={{ fontSize: 10.5, color: theme.slate }}>
-              {`${mag().refreshTier} · 零视差不动点 GPU 镜片`}
+              {`${formatRefreshTier(mag().refreshTier)} · 零视差不动点 GPU 镜片`}
             </Text>
           </View>
           <View style={{ flexDirection: "row", gap: 6 }}>
@@ -879,7 +838,7 @@ function OpticsPane() {
         </View>
 
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-          <Text style={{ fontSize: 11, color: theme.slate }}>画幅步进</Text>
+          <Text style={{ fontSize: 11.5, color: theme.inkSoft }}>区域画幅</Text>
           <View style={{ flexDirection: "row", gap: 6 }}>
             <PillAction label="缩小一档" active={false} tone="cyan" onPress={() => void stepArea(-96, -60)} />
             <PillAction label="扩大一档" active={false} tone="cyan" onPress={() => void stepArea(96, 60)} />
@@ -887,7 +846,7 @@ function OpticsPane() {
         </View>
 
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-          <Text style={{ fontSize: 11, color: theme.slate }}>{`轻倍率 (${mag().formattedZoom})`}</Text>
+          <Text style={{ fontSize: 11.5, color: theme.inkSoft }}>{`轻倍率 (${mag().formattedZoom})`}</Text>
           <View style={{ flexDirection: "row", gap: 6 }}>
             <PillAction label="− 0.1×" active={false} tone="cyan" onPress={() => void stepZoom(-0.1)} />
             <PillAction label="+ 0.1×" active={false} tone="cyan" onPress={() => void stepZoom(0.1)} />
@@ -895,10 +854,10 @@ function OpticsPane() {
         </View>
       </View>
 
-      {/* Size Presets */}
-      <View style={{ gap: 6 }}>
-        <Text style={{ fontSize: 11, fontWeight: "600", color: theme.slate }}>画幅预设</Text>
-        <View style={{ flexDirection: "row", gap: 6 }}>
+      {/* Size Presets — borderless quiet tiles, delicate cyan rim ONLY on active preset */}
+      <View style={{ gap: 7 }}>
+        <Text style={{ fontSize: 11.5, fontWeight: "600", color: theme.inkSoft }}>画幅预设</Text>
+        <View style={{ flexDirection: "row", gap: 7 }}>
           {PRESETS.map((p) => {
             const active = () => mag().activePreset === p.id;
             return (
@@ -909,26 +868,26 @@ function OpticsPane() {
                 onPress={() => void applyPreset(p.id)}
                 style={{
                   flex: 1,
-                  paddingVertical: 8,
-                  borderRadius: 10,
+                  paddingVertical: 9,
+                  borderRadius: 11,
                   alignItems: "center",
-                  gap: 2,
-                  backgroundColor: active() ? theme.cyanSoft : theme.surfaceQuiet,
-                  borderWidth: 1,
-                  borderColor: active() ? theme.rimCyan : theme.hairline,
+                  gap: 3,
+                  backgroundColor: active() ? theme.cyanTile : theme.card,
+                  borderWidth: active() ? 1 : 0,
+                  borderColor: active() ? theme.rimCyan : "transparent",
                 }}
               >
-                <Text style={{ fontSize: 11.5, fontWeight: "600", color: active() ? theme.ink : theme.inkSoft }}>
+                <Text style={{ fontSize: 12, fontWeight: "600", color: active() ? theme.ink : theme.inkSoft }}>
                   {p.label}
                 </Text>
-                <Text style={{ fontSize: 9.5, color: theme.slate }}>{p.size}</Text>
+                <Text style={{ fontSize: 9.5, color: active() ? theme.cyan : theme.slate }}>{p.size}</Text>
               </View>
             );
           })}
         </View>
       </View>
 
-      {/* Shape / Placement / Crosshair */}
+      {/* Borderless Option Rows */}
       <OptionRow
         label="镜片形态"
         options={[
@@ -965,11 +924,9 @@ function OpticsPane() {
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: 10,
-          borderRadius: 10,
-          backgroundColor: theme.surfaceQuiet,
-          borderWidth: 1,
-          borderColor: theme.hairline,
+          padding: 12,
+          borderRadius: 12,
+          backgroundColor: theme.card,
         }}
       >
         <View style={{ gap: 2 }}>
@@ -995,62 +952,63 @@ function SettingsPane() {
   const s = () => snapshot();
 
   return (
-    <Scroll contentStyle={{ padding: 14, gap: 12 }}>
-      {/* Permissions */}
-      <View style={{ gap: 6 }}>
-        <Text style={{ fontSize: 11, fontWeight: "600", color: theme.slate }}>系统权限</Text>
+    <Scroll contentStyle={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, gap: 10 }}>
+      {/* Permissions (borderless obsidian strips with semantic status dot) */}
+      <View style={{ gap: 5 }}>
+        <Text style={{ fontSize: 11.5, fontWeight: "600", color: theme.inkSoft }}>权限与引擎</Text>
         <SettingRow
-          title="辅助功能 (CGEventTap / AX)"
-          status={s().permissions.accessibility ? "已授权" : "未授权"}
+          title="辅助功能（全局 Fn 与文本改写）"
+          subtitle={s().permissions.accessibility ? "已授权 · EventTap 活跃" : "未授权 · 点击前往系统设置"}
           ok={s().permissions.accessibility}
           actionLabel="设置"
           onAction={() => void requestPermission("accessibility")}
         />
         <SettingRow
-          title="屏幕录制 (ScreenCaptureKit)"
-          status={s().magnifier.permissionGranted ? "已授权" : "未授权"}
+          title="屏幕录制（ScreenCaptureKit）"
+          subtitle={s().magnifier.permissionGranted ? "权限就绪" : "未授权 · 开启后可用阅读视窗"}
           ok={s().magnifier.permissionGranted}
           actionLabel="设置"
           onAction={() => void requestPermission("screen")}
         />
         <SettingRow
           title="微信输入法状态"
-          status={s().weType.running ? "运行中" : s().weType.installed ? "已安装" : "未检测到"}
+          subtitle={s().weType.running ? "运行中 · 空框占位符识别就绪" : s().weType.installed ? "已安装 · 未运行" : "未检测到"}
           ok={s().weType.running}
         />
       </View>
 
       {/* Mouse Side Buttons */}
-      <View style={{ gap: 6 }}>
-        <Text style={{ fontSize: 11, fontWeight: "600", color: theme.slate }}>外设与侧键</Text>
+      <View style={{ gap: 5 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+          <Text style={{ fontSize: 11.5, fontWeight: "600", color: theme.inkSoft }}>外设触发</Text>
+          <Text style={{ fontSize: 10.5, fontWeight: "600", color: theme.jade }}>中键 100% 物理直通</Text>
+        </View>
         <SettingRow
           title="滚轮中键 (Button 2)"
-          status="物理直通锁定"
+          subtitle="物理直通锁定 · 零拦截延迟"
           ok={s().mouse.middleButtonPassthrough}
         />
         <SettingRow
           title="上/下侧键互换"
-          status={s().mouse.swapButtons ? "已互换" : "默认 (▲4 / ▼3)"}
+          subtitle={s().mouse.swapButtons ? "已互换侧键映射" : "默认映射（上侧键 4 / 下侧键 3）"}
           ok={true}
           actionLabel="切换"
           onAction={() => void patchConfig({ swapButtons: !s().mouse.swapButtons })}
         />
       </View>
 
-      {/* Engine Info (Zero Port / Single Process) */}
+      {/* Engine Info (Borderless Single-Process Card) */}
       <View
         style={{
-          padding: 11,
-          borderRadius: 11,
-          backgroundColor: theme.surfaceQuiet,
-          borderWidth: 1,
-          borderColor: theme.hairline,
-          gap: 5,
+          padding: 10,
+          borderRadius: 12,
+          backgroundColor: theme.card,
+          gap: 4.5,
         }}
       >
-        <Text style={{ fontSize: 11, fontWeight: "600", color: theme.slate }}>原生单进程引擎</Text>
-        <InfoLine label="音素模型" value={`${s().model.format} · ${(s().model.sizeBytes / 1024).toFixed(1)} KiB`} />
-        <InfoLine label="词表 / 类别" value={`${s().model.vocabSize} 音素 · ${s().model.numCommands} 类 · CRC32 ${s().model.crcVerified ? "OK" : "ERR"}`} />
+        <Text style={{ fontSize: 11.5, fontWeight: "600", color: theme.inkSoft }}>本地音素引擎</Text>
+        <InfoLine label="模型规格" value={`${s().model.numCommands} 类意图 · ${(s().model.sizeBytes / 1024).toFixed(1)} KiB`} />
+        <InfoLine label="完整性校验" value={`${s().model.vocabSize} 音素 · CRC32 ${s().model.crcVerified ? "通过" : "异常"}`} />
         <InfoLine label="架构边界" value="NSH 单进程 · 零 Sidecar · 零本地端口" />
         <InfoLine label="窗口自排除" value={`已排除 ${s().magnifier.excludedWindowCount} 个宿主窗口`} />
       </View>
@@ -1065,15 +1023,15 @@ function MiniCircleButton(props: { label: string; onPress: () => void }) {
       accessibilityLabel={props.label}
       onPress={props.onPress}
       style={{
-        width: 22,
-        height: 22,
-        borderRadius: 11,
+        width: 24,
+        height: 24,
+        borderRadius: 12,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: theme.surfaceRaised,
+        backgroundColor: theme.cardRaised,
       }}
     >
-      <Text style={{ fontSize: 12, fontWeight: "700", color: theme.ink }}>{props.label}</Text>
+      <Text style={{ fontSize: 12.5, fontWeight: "700", color: theme.ink }}>{props.label}</Text>
     </View>
   );
 }
@@ -1087,7 +1045,7 @@ function ModeChip(props: { label: string; active: boolean; tint: string; onPress
       style={{
         flex: 1,
         height: 24,
-        borderRadius: 6,
+        borderRadius: 6.5,
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: props.active ? props.tint : "transparent",
@@ -1115,18 +1073,16 @@ function QuickTile(props: { testID?: string; label: string; active: boolean; onP
       onPress={props.onPress}
       style={{
         flex: 1,
-        height: 33,
-        borderRadius: 9,
+        height: 36,
+        borderRadius: 11,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: props.active ? theme.cyanSoft : theme.surfaceQuiet,
-        borderWidth: 1,
-        borderColor: props.active ? theme.rimCyan : theme.hairline,
+        backgroundColor: props.active ? theme.cyanSoft : theme.card,
       }}
     >
       <Text
         style={{
-          fontSize: 11,
+          fontSize: 11.5,
           fontWeight: props.active ? "600" : "500",
           color: props.active ? theme.cyan : theme.inkSoft,
         }}
@@ -1140,21 +1096,18 @@ function QuickTile(props: { testID?: string; label: string; active: boolean; onP
 function PillAction(props: { label: string; active: boolean; tone: "cyan" | "amber"; onPress: () => void }) {
   const accent = props.tone === "amber" ? theme.amber : theme.cyan;
   const soft = props.tone === "amber" ? theme.amberSoft : theme.cyanSoft;
-  const rim = props.tone === "amber" ? theme.rimAmber : theme.rimCyan;
   return (
     <View
       role="button"
       accessibilityLabel={props.label}
       onPress={props.onPress}
       style={{
-        paddingHorizontal: 10,
+        paddingHorizontal: 11,
         height: 26,
         borderRadius: 13,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: props.active ? soft : theme.surfaceRaised,
-        borderWidth: 1,
-        borderColor: props.active ? rim : theme.hairline,
+        backgroundColor: props.active ? soft : theme.cardRaised,
       }}
     >
       <Text style={{ fontSize: 11, fontWeight: "600", color: props.active ? accent : theme.inkSoft }}>
@@ -1171,17 +1124,15 @@ function OptionRow(props: {
   onSelect: (id: string) => void;
 }) {
   return (
-    <View style={{ gap: 5 }}>
-      <Text style={{ fontSize: 11, fontWeight: "600", color: theme.slate }}>{props.label}</Text>
+    <View style={{ gap: 6 }}>
+      <Text style={{ fontSize: 11.5, fontWeight: "600", color: theme.inkSoft }}>{props.label}</Text>
       <View
         style={{
           flexDirection: "row",
           gap: 3,
           padding: 3,
-          borderRadius: 10,
-          backgroundColor: theme.surfaceRecessed,
-          borderWidth: 1,
-          borderColor: theme.hairline,
+          borderRadius: 11,
+          backgroundColor: theme.well,
         }}
       >
         {props.options.map((opt) => {
@@ -1193,14 +1144,14 @@ function OptionRow(props: {
               onPress={() => props.onSelect(opt.id)}
               style={{
                 flex: 1,
-                height: 26,
-                borderRadius: 7,
+                height: 28,
+                borderRadius: 8,
                 alignItems: "center",
                 justifyContent: "center",
-                backgroundColor: active ? theme.surfaceRaised : "transparent",
+                backgroundColor: active ? theme.thumb : "transparent",
               }}
             >
-              <Text style={{ fontSize: 11, fontWeight: active ? "600" : "500", color: active ? theme.ink : theme.slate }}>
+              <Text style={{ fontSize: 11.5, fontWeight: active ? "600" : "500", color: active ? theme.ink : theme.slate }}>
                 {opt.label}
               </Text>
             </View>
@@ -1213,7 +1164,7 @@ function OptionRow(props: {
 
 function SettingRow(props: {
   title: string;
-  status: string;
+  subtitle: string;
   ok: boolean;
   actionLabel?: string;
   onAction?: () => void;
@@ -1224,36 +1175,44 @@ function SettingRow(props: {
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
-        paddingHorizontal: 10,
-        height: 36,
-        borderRadius: 9,
-        backgroundColor: theme.surfaceQuiet,
-        borderWidth: 1,
-        borderColor: theme.hairline,
-        gap: 8,
+        paddingHorizontal: 11,
+        paddingVertical: 7,
+        borderRadius: 11,
+        backgroundColor: theme.card,
+        gap: 10,
       }}
     >
-      <Text style={{ flex: 1, fontSize: 11.5, fontWeight: "500", color: theme.ink, numberOfLines: 1 }}>
-        {props.title}
-      </Text>
-      <Text style={{ fontSize: 10.5, fontWeight: "600", color: props.ok ? theme.jade : theme.amber }}>
-        {props.status}
-      </Text>
+      <View
+        style={{
+          width: 7,
+          height: 7,
+          borderRadius: 4,
+          backgroundColor: props.ok ? theme.jade : theme.amber,
+        }}
+      />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={{ fontSize: 12, fontWeight: "600", color: theme.ink, numberOfLines: 1 }}>
+          {props.title}
+        </Text>
+        <Text style={{ fontSize: 10, color: theme.slate, numberOfLines: 1 }}>
+          {props.subtitle}
+        </Text>
+      </View>
       {props.actionLabel && props.onAction ? (
         <View
           role="button"
           accessibilityLabel={props.actionLabel}
           onPress={props.onAction}
           style={{
-            paddingHorizontal: 8,
-            height: 22,
-            borderRadius: 11,
+            paddingHorizontal: 10,
+            height: 24,
+            borderRadius: 12,
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: theme.surfaceRaised,
+            backgroundColor: theme.cardRaised,
           }}
         >
-          <Text style={{ fontSize: 10, fontWeight: "600", color: theme.inkSoft }}>{props.actionLabel}</Text>
+          <Text style={{ fontSize: 10.5, fontWeight: "600", color: theme.inkSoft }}>{props.actionLabel}</Text>
         </View>
       ) : null}
     </View>

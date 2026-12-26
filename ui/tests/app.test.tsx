@@ -32,17 +32,18 @@ test("Cue native bridge boots cleanly, predicts intents, and toggles magnifier &
   await Cue.shutdown();
 });
 
-test("HubPanel renders all four tabs, runs VCM1 sandbox, and never exposes TCP ports", async () => {
+test("HubPanel renders all four tabs, runs instant sandbox, and never exposes TCP ports or VCM1 jargon", async () => {
   const app = await open("./hub-harness.tsx");
 
-  await app.waitFor("VCM1 实时试算台");
+  await app.waitFor("即时试算");
   expect(app.shows("Cue")).toBe(true);
   expect(app.shows("阅读视窗")).toBe(true);
   const allText = app.texts().join(" ");
   expect(allText).not.toContain("18775");
   expect(allText).not.toContain("18765");
+  expect(allText).not.toContain("VCM1");
 
-  // Trigger quick sample in VCM1 sandbox
+  // Trigger quick sample in instant sandbox
   await app.press("帮我贴一下");
   await app.waitFor("粘贴  ⌘V");
 
@@ -55,7 +56,7 @@ test("HubPanel renders all four tabs, runs VCM1 sandbox, and never exposes TCP p
   // Switch to Settings tab
   await app.press("设置");
   await app.waitFor("NSH 单进程 · 零 Sidecar · 零本地端口");
-  expect(app.shows("物理直通锁定")).toBe(true);
+  expect(app.shows("中键 100% 物理直通")).toBe(true);
 
   await Cue.shutdown();
 });

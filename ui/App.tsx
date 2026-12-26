@@ -186,6 +186,7 @@ export function CueApp() {
       id="hub"
       kind="popup"
       level="aboveDock"
+      workspaces="all"
       transparent
       backdrop="none"
       shadow={true}
