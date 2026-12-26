@@ -1447,6 +1447,32 @@ private func testZoomFlexibilityExpandedAreaAndPerfOptimizations() {
     checkEqual(h1.hasSameOperationalState(as: h2), true, "operational equality ignores timestampMs -> 0% false-dirty snapshots")
 }
 
+private func testDetachedLaunchAndDiagnosticLogger(rootDir: String) {
+    print("--- [14/14] Testing Detached LaunchServices Contract & Synchronous Exit Diagnostic Logging ---")
+
+    // 1. Default SidecarLogger path targets ~/Library/Logs/cue.log and respects CUE_LOG override
+    let defPath = SidecarLogger.resolveDefaultLogPath(environment: [:])
+    check(defPath.hasSuffix("/Library/Logs/cue.log"), "default logger targets ~/Library/Logs/cue.log (got \(defPath))")
+    let customPath = SidecarLogger.resolveDefaultLogPath(environment: ["CUE_LOG": "/tmp/custom-cue-test.log"])
+    checkEqual(customPath, "/tmp/custom-cue-test.log", "logger honors CUE_LOG override")
+
+    // 2. Synchronous logSync flushes signal/exception/shutdown diagnostics immediately to disk
+    let tmpLog = FileManager.default.temporaryDirectory.appendingPathComponent("cue-log-sync-\(UUID().uuidString).log").path
+    defer { try? FileManager.default.removeItem(atPath: tmpLog) }
+    let logger = SidecarLogger(logFilePath: tmpLog, echoStdout: false)
+    logger.logSync("INFO", "CueRuntime received SIGTERM (pid=99999); shutting down cleanly.")
+    let written = (try? String(contentsOfFile: tmpLog, encoding: .utf8)) ?? ""
+    check(written.contains("[INFO] CueRuntime received SIGTERM (pid=99999)"), "logSync flushes exit diagnostics immediately")
+
+    // 3. scripts/start-cue.sh detaches Cue.app via native macOS LaunchServices (open -g), NEVER bare nohup ... &,
+    //    and preserves strict m575-voice-helper / VoiceMouse protection!
+    let startScriptPath = rootDir + "/scripts/start-cue.sh"
+    let scriptBody = (try? String(contentsOfFile: startScriptPath, encoding: .utf8)) ?? ""
+    check(scriptBody.contains("open \"${OPEN_ARGS[@]}\" \"$APP_DIR\""), "start-cue.sh launches via detached LaunchServices open -g")
+    check(!scriptBody.contains("nohup \"$APP_BIN\""), "start-cue.sh no longer uses session-bound nohup background launch")
+    check(scriptBody.contains("m575-voice-helper") && scriptBody.contains("VoiceMouse"), "start-cue.sh preserves protected base daemon guard")
+}
+
 @main
 enum CueTestRunner {
     static func main() {
@@ -1464,6 +1490,7 @@ enum CueTestRunner {
         testDeadzoneAnchorPushAndInverseMapping()
         testCursorSyncRegressionsAndSingleInstanceGuard()
         testZoomFlexibilityExpandedAreaAndPerfOptimizations()
+        testDetachedLaunchAndDiagnosticLogger(rootDir: rootDir)
 
         print("\n=== CueTests Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 { exit(1) }

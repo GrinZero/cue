@@ -60,15 +60,35 @@ if [ "$REPLACE" -eq 0 ] && [ -f "$LOCK_PATH" ]; then
 fi
 
 if [ "$REPLACE" -eq 1 ]; then
+    OLD_PIDS=()
     if [ -f "$LOCK_PATH" ]; then
         EXISTING_PID="$(cat "$LOCK_PATH" 2>/dev/null || true)"
-        terminate_pid_if_cue "$EXISTING_PID"
+        if [ -n "$EXISTING_PID" ]; then
+            terminate_pid_if_cue "$EXISTING_PID"
+            OLD_PIDS+=("$EXISTING_PID")
+        fi
     fi
     # Also clean up any stray/duplicate Cue.app processes while strictly sparing m575-voice-helper & VoiceMouse
     while IFS= read -r stray_pid; do
+        [ -n "$stray_pid" ] || continue
         terminate_pid_if_cue "$stray_pid"
+        OLD_PIDS+=("$stray_pid")
     done < <(pgrep -f 'Cue\.app/Contents/MacOS/Cue' 2>/dev/null || true)
-    sleep 0.5
+
+    # Wait up to 2.5s for old Cue instance(s) to exit cleanly before LaunchServices launches the replacement
+    if [ "${#OLD_PIDS[@]}" -gt 0 ]; then
+        for _ in $(seq 1 25); do
+            STILL_ALIVE=0
+            for old_pid in "${OLD_PIDS[@]}"; do
+                if kill -0 "$old_pid" 2>/dev/null; then
+                    STILL_ALIVE=1
+                    break
+                fi
+            done
+            [ "$STILL_ALIVE" -eq 0 ] && break
+            sleep 0.1
+        done
+    fi
 fi
 
 mkdir -p "$(dirname "$LOG_FILE")"
@@ -78,13 +98,34 @@ if [ "$FOREGROUND" -eq 1 ]; then
     exec "$APP_BIN"
 fi
 
-echo "[start-cue] Launching single-process NSH Cue (zero TCP ports; live m575-voice-helper untouched)..."
-nohup "$APP_BIN" >>"$LOG_FILE" 2>&1 &
-NEW_PID=$!
-sleep 0.5
-if kill -0 "$NEW_PID" 2>/dev/null; then
-    echo "[start-cue] Cue running (PID $NEW_PID, log: $LOG_FILE)"
+echo "[start-cue] Launching single-process NSH Cue via macOS LaunchServices (detached from caller session; zero TCP ports; live m575-voice-helper untouched)..."
+OPEN_ARGS=(-g --env "CUE_LOG=$LOG_FILE" --stderr "$LOG_FILE")
+if [ -n "${CUE_LOCK_PATH:-}" ]; then
+    OPEN_ARGS+=(--env "CUE_LOCK_PATH=$CUE_LOCK_PATH")
+fi
+if [ -n "${CUE_CONFIG_DIR:-}" ]; then
+    OPEN_ARGS+=(--env "CUE_CONFIG_DIR=$CUE_CONFIG_DIR")
+fi
+
+open "${OPEN_ARGS[@]}" "$APP_DIR"
+
+NEW_PID=""
+for _ in $(seq 1 40); do
+    if [ -f "$LOCK_PATH" ]; then
+        CANDIDATE="$(cat "$LOCK_PATH" 2>/dev/null || true)"
+        if [ -n "$CANDIDATE" ] && kill -0 "$CANDIDATE" 2>/dev/null; then
+            NEW_PID="$CANDIDATE"
+            break
+        fi
+    fi
+    sleep 0.1
+done
+
+if [ -n "$NEW_PID" ] && kill -0 "$NEW_PID" 2>/dev/null; then
+    NEW_PPID="$(ps -p "$NEW_PID" -o ppid= 2>/dev/null | tr -d ' ' || true)"
+    NEW_PGID="$(ps -p "$NEW_PID" -o pgid= 2>/dev/null | tr -d ' ' || true)"
+    echo "[start-cue] Cue running (PID $NEW_PID, ppid=${NEW_PPID:-?}, pgid=${NEW_PGID:-?}, detached via LaunchServices, log: $LOG_FILE)"
 else
-    echo "[start-cue] WARN: Cue exited early; check $LOG_FILE" >&2
+    echo "[start-cue] WARN: Cue did not acquire $LOCK_PATH within 4s; check $LOG_FILE" >&2
     exit 1
 fi

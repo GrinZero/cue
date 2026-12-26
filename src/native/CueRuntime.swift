@@ -235,6 +235,7 @@ public final class CueRuntime: @unchecked Sendable {
     private var pulseClearWork: DispatchWorkItem?
     private var permissionRetryTimer: DispatchSourceTimer?
     private var healthRefreshTimer: DispatchSourceTimer?
+    private var signalSources: [DispatchSourceSignal] = []
     private var isRefreshingHealth: Bool = false
     private var lastHealthRefreshUptime: TimeInterval = 0
 
@@ -412,6 +413,12 @@ public final class CueRuntime: @unchecked Sendable {
         stateLock.unlock()
 
         wireSubsystemsOnMain(coord: coord, magEngine: magEngine, orb: orb, noTap: effectiveNoTap, noPrompt: effectiveNoPrompt)
+        if !effectiveNoTap {
+            installLifecycleDiagnosticsOnMain()
+        }
+        SidecarLogger.shared.info(
+            "CueRuntime started (pid=\(getpid()), ppid=\(getppid()), pgid=\(getpgrp()), lock=\(resolvedLockPath), noTap=\(effectiveNoTap))"
+        )
 
         let snap = buildSnapshotDTO()
         emitEvent(kind: "snapshot", snapshot: snap)
@@ -664,6 +671,10 @@ public final class CueRuntime: @unchecked Sendable {
             self.permissionRetryTimer = nil
             self.healthRefreshTimer?.cancel()
             self.healthRefreshTimer = nil
+            for src in self.signalSources {
+                src.cancel()
+            }
+            self.signalSources.removeAll()
             self.pulseClearWork?.cancel()
             self.pulseClearWork = nil
 
@@ -682,13 +693,42 @@ public final class CueRuntime: @unchecked Sendable {
                 _ = flock(fd, LOCK_UN)
                 close(fd)
             }
-            SidecarLogger.shared.info("CueRuntime shut down cleanly.")
+            SidecarLogger.shared.logSync("INFO", "CueRuntime shut down cleanly (pid=\(getpid())).")
         }
 
         if Thread.isMainThread {
             cleanup()
         } else {
             DispatchQueue.main.sync(execute: cleanup)
+        }
+    }
+
+    private func installLifecycleDiagnosticsOnMain() {
+        guard signalSources.isEmpty else { return }
+
+        NSSetUncaughtExceptionHandler { exception in
+            let stack = exception.callStackSymbols.prefix(12).joined(separator: " | ")
+            SidecarLogger.shared.logSync(
+                "ERROR",
+                "Uncaught NSException: \(exception.name.rawValue) — \(exception.reason ?? "<no reason>") [\(stack)]"
+            )
+            CueRuntime.shared.magnifierEngine?.stop()
+        }
+
+        for sig in [SIGTERM, SIGINT] {
+            Darwin.signal(sig, SIG_IGN)
+            let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            src.setEventHandler { [weak self] in
+                let sigName = (sig == SIGTERM) ? "SIGTERM" : "SIGINT"
+                SidecarLogger.shared.logSync(
+                    "INFO",
+                    "CueRuntime received \(sigName) (pid=\(getpid()), ppid=\(getppid())); shutting down cleanly and restoring hardware cursor."
+                )
+                self?.shutdown()
+                Darwin.exit(0)
+            }
+            src.resume()
+            signalSources.append(src)
         }
     }
 

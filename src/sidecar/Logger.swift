@@ -1,17 +1,25 @@
+import Darwin
 import Foundation
 
 final class SidecarLogger: @unchecked Sendable {
     static let shared = SidecarLogger()
 
+    static func resolveDefaultLogPath(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+        if let custom = environment["CUE_LOG"], !custom.isEmpty {
+            return custom
+        }
+        return NSHomeDirectory() + "/Library/Logs/cue.log"
+    }
+
     private let queue = DispatchQueue(label: "com.yuanxinsuo.VoiceCommandSidecar.logger")
-    private let fileURL: URL
+    let fileURL: URL
     private let dateFormatter: DateFormatter
     private var fileHandle: FileHandle?
     private let echoStdout: Bool
 
-    init(logFilePath: String? = nil, echoStdout: Bool = true) {
-        self.echoStdout = echoStdout
-        let resolvedPath = logFilePath ?? (NSHomeDirectory() + "/Library/Logs/voice-command-sidecar.log")
+    init(logFilePath: String? = nil, echoStdout: Bool? = nil) {
+        self.echoStdout = echoStdout ?? (isatty(STDOUT_FILENO) != 0)
+        let resolvedPath = logFilePath ?? Self.resolveDefaultLogPath()
         self.fileURL = URL(fileURLWithPath: resolvedPath)
 
         let df = DateFormatter()
@@ -33,19 +41,33 @@ final class SidecarLogger: @unchecked Sendable {
 
     func log(_ level: String, _ message: String) {
         queue.async { [weak self] in
-            guard let self = self else { return }
-            let line = "[\(self.dateFormatter.string(from: Date()))] [\(level)] \(message)\n"
-            if self.echoStdout {
-                fputs(line, stdout)
-                fflush(stdout)
+            self?.writeLineLocked(level: level, message: message, flushImmediately: false)
+        }
+    }
+
+    /// Synchronously writes and flushes a diagnostic line to disk (safe for signal / shutdown / uncaught-exception paths
+    /// so exit reasons are never lost before process termination).
+    func logSync(_ level: String, _ message: String) {
+        queue.sync {
+            self.writeLineLocked(level: level, message: message, flushImmediately: true)
+        }
+    }
+
+    private func writeLineLocked(level: String, message: String, flushImmediately: Bool) {
+        let line = "[\(dateFormatter.string(from: Date()))] [\(level)] \(message)\n"
+        if echoStdout {
+            fputs(line, stdout)
+            fflush(stdout)
+        }
+        if let data = line.data(using: .utf8) {
+            if fileHandle == nil {
+                fileHandle = try? FileHandle(forWritingTo: fileURL)
+                _ = try? fileHandle?.seekToEnd()
             }
-            if let data = line.data(using: .utf8) {
-                if self.fileHandle == nil {
-                    self.fileHandle = try? FileHandle(forWritingTo: self.fileURL)
-                    _ = try? self.fileHandle?.seekToEnd()
-                }
-                if let handle = self.fileHandle {
-                    _ = try? handle.write(contentsOf: data)
+            if let handle = fileHandle {
+                _ = try? handle.write(contentsOf: data)
+                if flushImmediately {
+                    try? handle.synchronize()
                 }
             }
         }
