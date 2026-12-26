@@ -20,3 +20,20 @@
 - `docs/AI_DECISION_RFC.md` — **Phase 2：语音 + AI Decision API 指令路由与输入法兼容架构方案**
 - `docs/ergo-m575-blueprint.html` — 3×2 硬件工程键位蓝图（支持中/英切换）
 - `docs/ai-decision-architecture.html` — 语音 + AI Decision Router 架构对比图
+- `nsh.json` / `theme.json` / `App.tsx` / `workbench/` — **Native Shell (NSH 0.11.0) 可视化桌面工作台**（实时按键信号灯、4 阶段会话透视流、VCM1 神经网络沙盒即时试算器、ERGO M575 键位矩阵、12 类口令表与 L1 AI 兜底配置）
+- `src/sidecar/` — 原生 Swift 副驾驶守护引擎 + `127.0.0.1:18765` HTTP/WebSocket 本地桥 + IOKit 只读硬件探针 + 137KB `VCM1` 音素神经网络推理引擎
+
+## 启动 NSH 可视化工作台（安全并存模式）
+
+```bash
+# 一键启动 Swift 原生副驾驶引擎（127.0.0.1:18765）与 NSH 桌面工作台窗口
+# 默认以「仅预览观测」模式安全启动，绝不干扰线上 m575-voice-helper 守护进程，也绝不修改鼠标硬件 DPI
+./scripts/start-nsh.sh
+
+# 运行 Swift 引擎单元测试（651 项）
+./scripts/test.sh
+
+# 运行 NSH 类型检查、打包与无头 UI 测试
+NSH_BIN="$(./scripts/resolve-nsh.sh)"
+"$NSH_BIN" check && "$NSH_BIN" build && "$NSH_BIN" test
+```

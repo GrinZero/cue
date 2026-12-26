@@ -320,6 +320,21 @@ final class PhonemeTokenizer: Sendable {
         return out
     }
 
+    func phonemeSymbols(for ids: [Int]) -> [String] {
+        ids.map { id in
+            if id >= 0 && id < Self.vocab263.count {
+                return Self.vocab263[id]
+            }
+            return "<unk>"
+        }
+    }
+
+    func textToPhonemeSymbols(_ text: String, maxLen: Int = PhonemeTokenizer.maxPhonemeLen) -> [String] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return phonemeSymbols(for: textToPhonemes(trimmed, maxLen: maxLen))
+    }
+
     static func extractContextFeatures(
         text: String,
         durationMs: Double,

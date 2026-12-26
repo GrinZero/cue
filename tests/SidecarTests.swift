@@ -736,6 +736,78 @@ private func testConfigAndL1() {
     check(p3 == nil, "L1 rejects unknown command outside allowlist")
 }
 
+// MARK: - 7. WorkbenchServer, Phoneme Symbols & Config Persistence Tests
+
+private func testWorkbenchBridge(modelPath: String) {
+    print("--- [7/7] Testing WorkbenchServer HTTP Routes, Phoneme Symbols & Config Persistence ---")
+
+    guard let model = try? PhonemeNeuralNet(contentsOf: URL(fileURLWithPath: modelPath)) else {
+        check(false, "Failed to load model for WorkbenchServer test")
+        return
+    }
+
+    let tmpCfgPath = NSTemporaryDirectory() + "voice-mouse-test-cfg-\(UUID().uuidString).json"
+    defer { try? FileManager.default.removeItem(atPath: tmpCfgPath) }
+
+    var cfg = SidecarConfig()
+    cfg.executionMode = .preview
+    cfg.mouse.upHoldFnMs = 215
+    cfg.mouse.middleButtonPassthrough = false // must be forced back to true by sanitize!
+    cfg.sanitize()
+    checkEqual(cfg.mouse.middleButtonPassthrough, true, "Middle button passthrough iron rule locked true")
+    checkEqual(cfg.save(to: tmpCfgPath), true, "Config saves atomically")
+
+    let reloaded = SidecarConfig.load(from: tmpCfgPath)
+    checkEqual(reloaded.mouse.upHoldFnMs, 215, "Config round-trip upHoldFnMs")
+    checkEqual(reloaded.executionMode, .preview, "Config round-trip executionMode")
+    checkEqual(reloaded.commandRules.count, 12, "All 12 commands populated in commandRules")
+
+    let symbols = model.tokenizer.textToPhonemeSymbols("粘贴")
+    check(!symbols.isEmpty, "textToPhonemeSymbols produces non-empty phoneme sequence")
+
+    let coord = SidecarCoordinator(config: reloaded, model: model, modelPath: modelPath, configPath: tmpCfgPath)
+    let server = WorkbenchServer(port: 18765, coordinator: coord)
+
+    // Test GET /api/health
+    let (hStatus, hBody) = server.routeHTTP(method: "GET", path: "/api/health", body: Data())
+    checkEqual(hStatus, 200, "GET /api/health status 200")
+    let health = try? JSONDecoder().decode(HealthSnapshot.self, from: hBody)
+    check(health != nil, "GET /api/health decodes HealthSnapshot")
+    checkEqual(health?.model.ready, true, "Health reports VCM1 model ready")
+    checkEqual(health?.model.numCommands, 13, "Health reports 13 classes")
+
+    // Test POST /api/playground/predict (positive command)
+    let req1 = try! JSONEncoder().encode(PlaygroundRequest(text: "帮我贴一下", durationMs: 650, hadSelection: false, inTextField: true))
+    let (p1Status, p1Body) = server.routeHTTP(method: "POST", path: "/api/playground/predict", body: req1)
+    checkEqual(p1Status, 200, "POST /api/playground/predict status 200")
+    let res1 = try? JSONDecoder().decode(PlaygroundResult.self, from: p1Body)
+    checkEqual(res1?.decisionCommand, "PASTE", "Playground '帮我贴一下' -> PASTE")
+    checkEqual(res1?.probabilities.count, 13, "Playground returns all 13 probabilities")
+    check(!(res1?.phonemes.isEmpty ?? true), "Playground returns phoneme sequence")
+
+    // Test POST /api/playground/predict (guardrail rejection)
+    let req2 = try! JSONEncoder().encode(PlaygroundRequest(text: "粘贴后发送失败", durationMs: 900, hadSelection: false, inTextField: true))
+    let (p2Status, p2Body) = server.routeHTTP(method: "POST", path: "/api/playground/predict", body: req2)
+    checkEqual(p2Status, 200, "POST /api/playground/predict negative status 200")
+    let res2 = try? JSONDecoder().decode(PlaygroundResult.self, from: p2Body)
+    checkEqual(res2?.decisionCommand, "PASS_DICTATION", "Playground '粘贴后发送失败' safely passes dictation")
+
+    // Test POST /api/config live update
+    var nextCfg = reloaded
+    nextCfg.executionMode = .live
+    nextCfg.mouse.downHoldDeleteMs = 260
+    let cfgData = try! JSONEncoder().encode(nextCfg)
+    let (cStatus, _) = server.routeHTTP(method: "POST", path: "/api/config", body: cfgData)
+    checkEqual(cStatus, 200, "POST /api/config status 200")
+    checkEqual(coord.currentConfig().executionMode, .live, "Coordinator live config updated to live")
+    checkEqual(coord.currentConfig().mouse.downHoldDeleteMs, 260, "Coordinator mouse threshold updated")
+
+    // Test WebSocket framing helper
+    let frame = WorkbenchServer.makeWebSocketTextFrame(Data("hello".utf8))
+    checkEqual(frame[0], 0x81, "WS text frame FIN+opcode")
+    checkEqual(frame[1], 5, "WS text frame length")
+}
+
 // MARK: - Main Entry
 
 @main
@@ -752,6 +824,7 @@ enum SidecarTestRunner {
         testP1_1WeTypeCommitStabilization()
         testP1_2WatchdogAndImmediateStop()
         testConfigAndL1()
+        testWorkbenchBridge(modelPath: modelPath)
 
         print("==================================================")
         print("SidecarTests finished: \(passedTests) passed, \(failedTests) failed")

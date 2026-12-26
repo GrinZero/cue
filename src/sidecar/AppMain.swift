@@ -3,14 +3,14 @@ import Darwin
 
 /// Entry point for `VoiceCommandSidecar.app`.
 /// - Independent single-instance lock `/tmp/voice-command-sidecar.lock` (NEVER touches PID 49284 / m575-voice-helper!).
-/// - P1-3: If launched before Accessibility / Input Monitoring permission is granted, keeps the app
-///   event loop alive and polls until permission is granted (up to `--ax-timeout-sec`, default 300s),
-///   automatically attaching the `CGEventTap` the moment the user checks the box in System Settings.
+/// - Always starts local WorkbenchServer (`http://127.0.0.1:18765` & `ws://127.0.0.1:18765/ws`) immediately so the NSH
+///   Workbench UI can connect, inspect live permissions/hardware, run the neural playground, and trigger System Settings.
 @main
 enum VoiceCommandSidecarApp {
     static let lockPath = "/tmp/voice-command-sidecar.lock"
     private static var lockFD: Int32 = -1
     private static var coordinator: SidecarCoordinator?
+    private static var workbenchServer: WorkbenchServer?
     private static var permissionRetryTimer: DispatchSourceTimer?
 
     static func main() {
@@ -18,6 +18,8 @@ enum VoiceCommandSidecarApp {
         var customModelPath: String?
         var customConfigPath: String?
         var customAXTimeoutSec: Int?
+        var customPort: UInt16?
+        var noPrompt = false
 
         var args = CommandLine.arguments.dropFirst()
         while let arg = args.first {
@@ -25,6 +27,8 @@ enum VoiceCommandSidecarApp {
             switch arg {
             case "--replace":
                 shouldReplace = true
+            case "--no-prompt":
+                noPrompt = true
             case "--model":
                 if let p = args.first {
                     customModelPath = p
@@ -33,6 +37,11 @@ enum VoiceCommandSidecarApp {
             case "--config":
                 if let p = args.first {
                     customConfigPath = p
+                    args = args.dropFirst()
+                }
+            case "--port":
+                if let v = args.first, let p = UInt16(v) {
+                    customPort = p
                     args = args.dropFirst()
                 }
             case "--ax-timeout-sec":
@@ -45,12 +54,12 @@ enum VoiceCommandSidecarApp {
             }
         }
 
-        // 1. Independent single-instance lock (strictly isolated from m575-voice-helper!)
+        // 1. Independent single-instance lock (strictly isolated from m575-voice-helper / PID 49284!)
         if shouldReplace,
            let oldPidStr = try? String(contentsOfFile: lockPath, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
            let oldPid = pid_t(oldPidStr), oldPid > 1, oldPid != getpid() {
             kill(oldPid, SIGTERM)
-            usleep(150_000)
+            usleep(180_000)
         }
 
         lockFD = open(lockPath, O_CREAT | O_RDWR, 0o644)
@@ -67,8 +76,10 @@ enum VoiceCommandSidecarApp {
         app.setActivationPolicy(.accessory)
 
         // 3. Load configuration & bundled on-device neural weights
-        let config = SidecarConfig.load(from: customConfigPath ?? SidecarConfig.defaultPath)
+        let resolvedConfigPath = customConfigPath ?? SidecarConfig.defaultPath
+        let config = SidecarConfig.load(from: resolvedConfigPath)
         let axTimeoutSec = customAXTimeoutSec ?? config.axPermissionTimeoutSec
+        let port = customPort ?? UInt16(clamping: config.workbenchPort)
 
         guard let modelURL = resolveModelURL(explicitPath: customModelPath) else {
             SidecarLogger.shared.error("Could not locate voice_command_model.bin in app bundle or resources/.")
@@ -84,19 +95,30 @@ enum VoiceCommandSidecarApp {
             exit(1)
         }
 
-        // 4. Create coordinator and attach immediately if permissions ready; otherwise poll cleanly (P1-3)
-        let coord = SidecarCoordinator(config: config, model: model)
+        // 4. Create coordinator + start local WorkbenchServer IMMEDIATELY
+        let coord = SidecarCoordinator(
+            config: config,
+            model: model,
+            modelPath: modelURL.path,
+            configPath: resolvedConfigPath
+        )
         self.coordinator = coord
 
+        let server = WorkbenchServer(port: port, coordinator: coord)
+        self.workbenchServer = server
+        _ = server.start()
+
+        // 5. Attach CGEventTap immediately if permissions ready; otherwise poll cleanly without exiting while UI is connected
         if AXIsProcessTrusted() && coord.start() {
-            SidecarLogger.shared.info("VoiceCommandSidecar started immediately (PID \(getpid()), lock=\(lockPath)).")
+            SidecarLogger.shared.info("VoiceCommandSidecar started immediately (PID \(getpid()), port=\(port), lock=\(lockPath)).")
+            server.broadcastHealthNow()
         } else {
-            if !AXIsProcessTrusted() {
-                SidecarLogger.shared.warn("Accessibility permission not yet granted; prompting macOS dialog and polling (timeout=\(axTimeoutSec)s)...")
+            if !AXIsProcessTrusted() && !noPrompt {
+                SidecarLogger.shared.warn("Accessibility permission not yet granted; prompting macOS dialog and polling...")
                 let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
                 _ = AXIsProcessTrustedWithOptions(opts)
             } else {
-                SidecarLogger.shared.warn("CGEventTap not yet permitted (check Input Monitoring / Accessibility); polling (timeout=\(axTimeoutSec)s)...")
+                SidecarLogger.shared.warn("CGEventTap not yet permitted (waiting for Accessibility); WorkbenchServer remains online on 127.0.0.1:\(port).")
             }
 
             let waitStart = ProcessInfo.processInfo.systemUptime
@@ -105,17 +127,17 @@ enum VoiceCommandSidecarApp {
             timer.setEventHandler {
                 if AXIsProcessTrusted() && coord.start() {
                     SidecarLogger.shared.info("Accessibility / EventTap permissions granted; SidecarCoordinator is now active (PID \(getpid())).")
+                    server.broadcastHealthNow()
                     permissionRetryTimer?.cancel()
                     permissionRetryTimer = nil
                     return
                 }
-                if axTimeoutSec > 0 {
+                if axTimeoutSec > 0 && customAXTimeoutSec != nil {
                     let elapsed = ProcessInfo.processInfo.systemUptime - waitStart
                     if elapsed >= TimeInterval(axTimeoutSec) {
-                        SidecarLogger.shared.error("Timed out after \(axTimeoutSec)s waiting for Accessibility / Input Monitoring permission. Exiting.")
+                        SidecarLogger.shared.warn("Permission poll window (\(axTimeoutSec)s) elapsed; continuing to serve Workbench UI.")
                         permissionRetryTimer?.cancel()
                         permissionRetryTimer = nil
-                        exit(1)
                     }
                 }
             }
@@ -123,13 +145,14 @@ enum VoiceCommandSidecarApp {
             timer.resume()
         }
 
-        // 5. Clean signal handling
+        // 6. Clean signal handling
         signal(SIGINT, SIG_IGN)
         signal(SIGTERM, SIG_IGN)
         let sigInt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
         sigInt.setEventHandler {
             SidecarLogger.shared.info("VoiceCommandSidecar exiting on SIGINT (PID \(getpid())).")
             permissionRetryTimer?.cancel()
+            server.stop()
             coord.stop()
             exit(0)
         }
@@ -139,6 +162,7 @@ enum VoiceCommandSidecarApp {
         sigTerm.setEventHandler {
             SidecarLogger.shared.info("VoiceCommandSidecar exiting on SIGTERM (PID \(getpid())).")
             permissionRetryTimer?.cancel()
+            server.stop()
             coord.stop()
             exit(0)
         }

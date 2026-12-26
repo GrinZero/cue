@@ -4,11 +4,13 @@ import CoreGraphics
 private final class ActiveSession: @unchecked Sendable {
     let id: UInt64
     let startTime: TimeInterval
+    let triggerSource: String
     let snapshot: AXTextSnapshot
 
-    init(id: UInt64, startTime: TimeInterval, snapshot: AXTextSnapshot) {
+    init(id: UInt64, startTime: TimeInterval, triggerSource: String, snapshot: AXTextSnapshot) {
         self.id = id
         self.startTime = startTime
+        self.triggerSource = triggerSource
         self.snapshot = snapshot
     }
 }
@@ -105,7 +107,6 @@ final class FnSessionWatchdogState: @unchecked Sendable {
     }
 
     /// Idempotent reset called on `tapDisabled`, watchdog timeout, or coordinator shutdown.
-    /// Clears `fnIsDown`, invalidates any in-flight session, cancels watchdog, and stops mic!
     func resetAll(reason: String) {
         lock.lock()
         let wasDown = fnIsDown
@@ -154,10 +155,15 @@ final class FnSessionWatchdogState: @unchecked Sendable {
     }
 }
 
-/// Coordinates the full Fn-key Dual-Path Sidecar lifecycle with all P0 & P1 safety guarantees.
+/// Coordinates the full Dual-Signal (Mouse btn 3/4 + Fn keyCode 63) lossless observation,
+/// neural classification, preview/live execution, and real-time telemetry streaming to the NSH Workbench.
 final class SidecarCoordinator: @unchecked Sendable {
-    private let config: SidecarConfig
-    private let model: PhonemeNeuralNet
+    private let configLock = NSLock()
+    private var config: SidecarConfig
+    private let configPath: String
+
+    let model: PhonemeNeuralNet
+    let modelMetadata: ModelMetadataInfo
     private let l1Client: L1DecisionClient
     private let rightPathASR: RightPathASRControlling
     private let rewriter: PostCommitRewriter
@@ -169,7 +175,7 @@ final class SidecarCoordinator: @unchecked Sendable {
 
     private var activeSessions: [UInt64: ActiveSession] = [:]
     private lazy var fnState = FnSessionWatchdogState(
-        maxHoldSeconds: TimeInterval(config.maxFnHoldSec),
+        maxHoldSeconds: TimeInterval(currentConfig().maxFnHoldSec),
         onImmediateStopAudio: { [weak self] sid in
             self?.rightPathASR.stopAudioCaptureImmediately(sessionId: sid)
         },
@@ -179,17 +185,53 @@ final class SidecarCoordinator: @unchecked Sendable {
         }
     )
 
+    // Telemetry & History state
+    private let telemetryLock = NSLock()
+    private var keyState = KeyTelemetryState()
+    private var upDownAt: TimeInterval?
+    private var downDownAt: TimeInterval?
+    private var fnDownAt: TimeInterval?
+    private var upHoldSessionTimer: DispatchSourceTimer?
+    private var keyTickerTimer: DispatchSourceTimer?
+    private var sessionsHistory: [SessionRecord] = []
+    private var grayZoneEntries: [GrayZoneEntry] = []
+
+    // Real-time event hooks for WorkbenchServer WebSocket broadcast
+    var onKeyStateChanged: ((KeyTelemetryState) -> Void)?
+    var onSessionRecorded: ((SessionRecord) -> Void)?
+    var onGrayZoneRecorded: ((GrayZoneEntry) -> Void)?
+    var onConfigChanged: ((SidecarConfig) -> Void)?
+
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var workspaceObserver: NSObjectProtocol?
 
+    var isEventTapActive: Bool {
+        guard let tap = eventTap else { return false }
+        return CGEvent.tapIsEnabled(tap: tap)
+    }
+
     init(
         config: SidecarConfig,
         model: PhonemeNeuralNet,
+        modelPath: String = "",
+        configPath: String = SidecarConfig.defaultPath,
         rightPathASR: RightPathASRControlling = RightPathASR()
     ) {
         self.config = config
+        self.configPath = configPath
         self.model = model
+        let fileSize = (try? FileManager.default.attributesOfItem(atPath: modelPath)[.size] as? Int) ?? 0
+        self.modelMetadata = ModelMetadataInfo(
+            ready: true,
+            format: "VCM1-INT8",
+            filePath: modelPath,
+            fileSizeBytes: fileSize,
+            vocabSize: model.vocabSize,
+            dModel: model.dModel,
+            numCommands: model.numCommands,
+            crcVerified: true
+        )
         self.l1Client = L1DecisionClient(config: config.l1Decision)
         self.rightPathASR = rightPathASR
         self.rewriter = PostCommitRewriter(
@@ -197,24 +239,232 @@ final class SidecarCoordinator: @unchecked Sendable {
             postBackspaceSettleMs: config.postBackspaceSettleMs
         )
         self.hud = HudOverlayController()
+        self.grayZoneEntries = Self.loadGrayZoneLog()
     }
 
+    // MARK: - Live Config Access & Persistence
+
+    func currentConfig() -> SidecarConfig {
+        configLock.lock()
+        defer { configLock.unlock() }
+        return config
+    }
+
+    @discardableResult
+    func updateConfig(_ next: SidecarConfig, persist: Bool = true) -> SidecarConfig {
+        var sanitized = next
+        sanitized.sanitize()
+        configLock.lock()
+        self.config = sanitized
+        configLock.unlock()
+
+        l1Client.updateConfig(sanitized.l1Decision)
+        if persist {
+            sanitized.save(to: configPath)
+        }
+        onConfigChanged?(sanitized)
+        return sanitized
+    }
+
+    // MARK: - Workbench State Snapshots & Playground
+
+    func currentKeyState() -> KeyTelemetryState {
+        telemetryLock.lock()
+        defer { telemetryLock.unlock() }
+        return keyState
+    }
+
+    func recentSessions() -> [SessionRecord] {
+        telemetryLock.lock()
+        defer { telemetryLock.unlock() }
+        return sessionsHistory
+    }
+
+    func clearSessions() {
+        telemetryLock.lock()
+        sessionsHistory.removeAll()
+        telemetryLock.unlock()
+    }
+
+    func grayZoneLog() -> [GrayZoneEntry] {
+        telemetryLock.lock()
+        defer { telemetryLock.unlock() }
+        return grayZoneEntries
+    }
+
+    func appendTrainingCandidate(id: String, text: String, targetCommand: String) -> Bool {
+        let entry: [String: Any] = [
+            "timestampMs": Int64(Date().timeIntervalSince1970 * 1000),
+            "text": text,
+            "targetCommand": targetCommand,
+            "source": "workbench_grayzone",
+        ]
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: entry),
+              var line = String(data: jsonData, encoding: .utf8) else {
+            return false
+        }
+        line += "\n"
+        let url = URL(fileURLWithPath: SidecarConfig.trainingCandidatesPath)
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if FileManager.default.fileExists(atPath: url.path) {
+                let handle = try FileHandle(forWritingTo: url)
+                try handle.seekToEnd()
+                if let d = line.data(using: .utf8) {
+                    try handle.write(contentsOf: d)
+                }
+                try handle.close()
+            } else {
+                try line.write(to: url, atomically: true, encoding: .utf8)
+            }
+
+            telemetryLock.lock()
+            for idx in grayZoneEntries.indices where grayZoneEntries[idx].id == id {
+                grayZoneEntries[idx].addedToDataset = true
+            }
+            let copy = grayZoneEntries
+            telemetryLock.unlock()
+            Self.saveGrayZoneLog(copy)
+            return true
+        } catch {
+            SidecarLogger.shared.error("Failed to append training candidate: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    func buildHealthSnapshot(port: Int) -> HealthSnapshot {
+        let cfg = currentConfig()
+        let devices = HardwareProbe.connectedMouseDevices()
+        let wetype = HardwareProbe.probeWeType()
+        let legacy = HardwareProbe.probeLegacyDaemon()
+        return HealthSnapshot(
+            timestampMs: Int64(Date().timeIntervalSince1970 * 1000),
+            sidecarPid: Int(getpid()),
+            port: port,
+            accessibilityGranted: AXIsProcessTrusted(),
+            eventTapActive: isEventTapActive,
+            weTypeInstalled: wetype.installed,
+            weTypeRunning: wetype.running,
+            weTypeOverlayVisible: AXHelper.isWeTypeOverlayVisible(),
+            model: modelMetadata,
+            devices: devices,
+            m575Online: devices.contains { $0.isM575 },
+            legacyDaemonPid: legacy.pid,
+            legacyDaemonRunning: legacy.running,
+            copilotEnabled: cfg.copilotEnabled,
+            executionMode: cfg.executionMode
+        )
+    }
+
+    func buildFullState(port: Int) -> WorkbenchStateSnapshot {
+        let cmds = VoiceCommand.allCases
+            .filter { $0 != .passDictation }
+            .map { cmd in
+                CommandDefinitionInfo(
+                    id: cmd.rawValue,
+                    canonicalName: cmd.canonicalName,
+                    displayName: cmd.displayName,
+                    shortcut: cmd.shortcutDisplay,
+                    sampleTriggers: cmd.sampleTriggers,
+                    defaultHighRisk: cmd.defaultHighRisk,
+                    isGlobalWithoutTextField: cmd.isGlobalWithoutTextField
+                )
+            }
+        return WorkbenchStateSnapshot(
+            health: buildHealthSnapshot(port: port),
+            config: currentConfig(),
+            keyState: currentKeyState(),
+            sessions: recentSessions(),
+            grayZoneLog: grayZoneLog(),
+            commands: cmds
+        )
+    }
+
+    /// Real on-device Swift `PhonemeNeuralNet` inference for the Instant Playground!
+    func predictPlayground(
+        text: String,
+        durationMs: Double = 650,
+        hadSelection: Bool = false,
+        inTextField: Bool = true
+    ) -> PlaygroundResult {
+        let cfg = currentConfig()
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let phonemes = model.tokenizer.textToPhonemeSymbols(trimmed)
+        let rawDecision = model.predict(
+            text: trimmed,
+            durationMs: durationMs,
+            hadSelection: hadSelection,
+            inTextField: inTextField,
+            confidenceThreshold: 0.0, // evaluate per-command threshold below
+            marginOverPassThreshold: 0.0
+        )
+
+        let rawCmd = rawDecision.rawTopCommand
+        let rule = cfg.rule(for: rawCmd)
+        let thresholdUsed = (rawCmd == .passDictation) ? cfg.confidenceThreshold : rule.confidenceThreshold
+        let margin = rawDecision.rawTopProb - rawDecision.passProb
+
+        let guardrail = rawCmd == .passDictation ? nil : CommandGuardrail.rejectionReason(for: trimmed, candidate: rawCmd)
+        var finalCmd: VoiceCommand = .passDictation
+        var ruleDisabled = false
+        if rawCmd != .passDictation {
+            if !rule.enabled {
+                ruleDisabled = true
+            } else if rawDecision.rawTopProb >= thresholdUsed &&
+                      margin >= cfg.marginOverPassThreshold &&
+                      guardrail == nil {
+                finalCmd = rawCmd
+            }
+        }
+
+        let probs = Self.buildProbabilityItems(rawDecision.probabilities)
+        let top3 = Array(probs.sorted { $0.prob > $1.prob }.prefix(3))
+
+        return PlaygroundResult(
+            text: trimmed,
+            phonemes: phonemes,
+            decisionCommand: finalCmd.canonicalName,
+            decisionLabel: finalCmd.displayName,
+            decisionShortcut: finalCmd.shortcutDisplay,
+            rawTopCommand: rawCmd.canonicalName,
+            rawTopLabel: rawCmd.displayName,
+            rawTopProb: rawDecision.rawTopProb,
+            passProb: rawDecision.passProb,
+            marginOverPass: margin,
+            thresholdUsed: thresholdUsed,
+            probabilities: probs,
+            top3: top3,
+            latencyMs: rawDecision.latencyMs,
+            guardrailRejection: guardrail,
+            ruleDisabled: ruleDisabled,
+            wouldExecute: finalCmd != .passDictation
+        )
+    }
+
+    // MARK: - Event Tap Lifecycle
+
     func start() -> Bool {
-        // Guard against duplicate start
         if eventTap != nil { return true }
 
-        // Install `.defaultTap` CGEventTap with lossless pass-through (`return Unmanaged.passUnretained(event)`)
-        // so granted Accessibility permission (AXIsProcessTrusted) works directly without requiring Input Monitoring.
-        // Subscribes ONLY to flagsChanged + keyDown + keyUp (strictly filtered to keyCode == 63 in callback)
-        // so both physical Fn (flagsChanged) and PID 49284's synthetic Fn posted to .cghidEventTap are captured
-        // with zero interference to mouse buttons or middle-click passthrough.
+        // Install `.defaultTap` CGEventTap with 100% lossless pass-through (`return Unmanaged.passUnretained(event)`)
+        // Listens to BOTH mouse side buttons (`otherMouseDown` / `otherMouseUp`, btn 3 & 4)
+        // AND keyboard/synthetic `Fn` (`flagsChanged` / `keyDown` / `keyUp`, keyCode == 63).
+        // Middle button (`buttonNumber == 2`) is passed through immediately on line 1 with zero work!
         let mask: CGEventMask =
             (1 << CGEventType.flagsChanged.rawValue) |
             (1 << CGEventType.keyDown.rawValue) |
-            (1 << CGEventType.keyUp.rawValue)
+            (1 << CGEventType.keyUp.rawValue) |
+            (1 << CGEventType.otherMouseDown.rawValue) |
+            (1 << CGEventType.otherMouseUp.rawValue)
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
 
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
+            // IRON RULE: Middle mouse button (buttonNumber == 2) MUST pass through immediately untouched!
+            if type == .otherMouseDown || type == .otherMouseUp {
+                if event.getIntegerValueField(.mouseEventButtonNumber) == 2 {
+                    return Unmanaged.passUnretained(event)
+                }
+            }
             guard let userInfo = userInfo else {
                 return Unmanaged.passUnretained(event)
             }
@@ -243,7 +493,6 @@ final class SidecarCoordinator: @unchecked Sendable {
             }
         }
 
-        // Subscribe to frontmost application switches to pre-warm Electron/Chromium apps silently
         if workspaceObserver == nil {
             workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didActivateApplicationNotification,
@@ -259,7 +508,7 @@ final class SidecarCoordinator: @unchecked Sendable {
             }
         }
 
-        if config.enableRightPathASR {
+        if currentConfig().enableRightPathASR {
             rightPathASR.requestPermissionsIfNeeded()
         }
 
@@ -270,13 +519,14 @@ final class SidecarCoordinator: @unchecked Sendable {
         CGEvent.tapEnable(tap: tap, enable: true)
 
         SidecarLogger.shared.info(
-            "SidecarCoordinator active (defaultTap passthrough on cgSessionEventTap keyCode=63, threshold=\(config.confidenceThreshold), " +
-            "rightPathASR=\(config.enableRightPathASR), L1=\(l1Client.isEnabled), watchdog=\(config.maxFnHoldSec)s)"
+            "SidecarCoordinator active (lossless defaultTap on cgSessionEventTap: btn 3/4 + keyCode=63; btn 2 untouched; mode=\(currentConfig().executionMode.rawValue))"
         )
         return true
     }
 
     func stop() {
+        stopKeyTicker()
+        cancelUpHoldTimer()
         fnState.resetAll(reason: "coordinator_stop")
         if let obs = workspaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
@@ -298,21 +548,36 @@ final class SidecarCoordinator: @unchecked Sendable {
         sessionLock.unlock()
     }
 
-    // MARK: - Passive Event Tap Callback
+    // MARK: - Passive Event Tap Callback (Dual-Signal: Mouse btn 3/4 + Fn 63)
 
     private func handleTapEvent(type: CGEventType, event: CGEvent) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            SidecarLogger.shared.warn("Passive CGEventTap disabled (\(type.rawValue)); resetting Fn/ASR state and re-enabling...")
+            SidecarLogger.shared.warn("CGEventTap disabled (\(type.rawValue)); resetting state and re-enabling...")
             fnState.resetAll(reason: "tap_disabled_\(type.rawValue)")
+            resetKeyTelemetry(reason: "Tap 重置")
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
             return
         }
 
+        let cfg = currentConfig()
+
+        // 1. Handle ERGO M575 side buttons (btn 3 & btn 4; btn 2 already bypassed at callback entry!)
+        if type == .otherMouseDown || type == .otherMouseUp {
+            let btn = event.getIntegerValueField(.mouseEventButtonNumber)
+            let upBtn: Int64 = cfg.mouse.swapButtons ? 3 : 4
+            let downBtn: Int64 = cfg.mouse.swapButtons ? 4 : 3
+            guard btn == upBtn || btn == downBtn else { return }
+
+            let isDown = (type == .otherMouseDown)
+            handleSideButtonEdge(isUpButton: btn == upBtn, isDown: isDown, config: cfg)
+            return
+        }
+
+        // 2. Handle physical or PID 49284 synthetic Fn (keyCode == 63)
         guard type == .flagsChanged || type == .keyDown || type == .keyUp else { return }
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-        // Strictly recognize only Fn (keyCode == 63); never triggers on F1(122)/F3(99) or other keys.
         guard keyCode == 63 else { return }
 
         let isDownEdge: Bool
@@ -327,57 +592,242 @@ final class SidecarCoordinator: @unchecked Sendable {
             return
         }
 
+        updateFnKeyTelemetry(isDown: isDownEdge)
+
         if isDownEdge {
             if let newId = fnState.handleFnDown() {
                 SidecarLogger.shared.info(
                     String(format: "[Session #%llu] Captured Fn DOWN (type=%u keyCode=63 flags=0x%llx)", newId, type.rawValue, event.flags.rawValue)
                 )
-                onFnDown(sessionId: newId)
+                onSessionDown(sessionId: newId, triggerSource: "fn_key_63")
             }
         } else {
-            // P1-2: `fnState.handleFnUp()` IMMEDIATELY stops right-path microphone capture!
             if let endedId = fnState.handleFnUp() {
                 SidecarLogger.shared.info(
                     String(format: "[Session #%llu] Captured Fn UP (type=%u keyCode=63 flags=0x%llx)", endedId, type.rawValue, event.flags.rawValue)
                 )
-                onFnUp(sessionId: endedId)
+                onSessionUp(sessionId: endedId)
             }
         }
     }
 
-    // MARK: - Fn Down / Fn Up Dual-Path Lifecycle
-
-    private func onFnDown(sessionId: UInt64) {
+    private func handleSideButtonEdge(isUpButton: Bool, isDown: Bool, config: SidecarConfig) {
         let now = ProcessInfo.processInfo.systemUptime
+        var snapshotToBroadcast: KeyTelemetryState
+
+        telemetryLock.lock()
+        if isUpButton {
+            if isDown {
+                if !keyState.upPressed {
+                    keyState.upPressed = true
+                    keyState.upHoldMs = 0
+                    upDownAt = now
+                    keyState.chordActive = keyState.upPressed && keyState.downPressed
+                    keyState.lastEvent = keyState.chordActive ? "▲+▼ 骑缝按下" : "▲ 上侧键按下 (btn 4)"
+                }
+            } else {
+                let heldMs = upDownAt.map { Int(max(0, (now - $0) * 1000.0)) } ?? keyState.upHoldMs
+                keyState.upPressed = false
+                keyState.upHoldMs = heldMs
+                upDownAt = nil
+                keyState.chordActive = false
+                keyState.lastEvent = "▲ 上侧键松开 (\(heldMs) ms)"
+            }
+        } else {
+            if isDown {
+                if !keyState.downPressed {
+                    keyState.downPressed = true
+                    keyState.downHoldMs = 0
+                    downDownAt = now
+                    keyState.chordActive = keyState.upPressed && keyState.downPressed
+                    keyState.lastEvent = keyState.chordActive ? "▲+▼ 骑缝按下" : "▼ 下侧键按下 (btn 3)"
+                }
+            } else {
+                let heldMs = downDownAt.map { Int(max(0, (now - $0) * 1000.0)) } ?? keyState.downHoldMs
+                keyState.downPressed = false
+                keyState.downHoldMs = heldMs
+                downDownAt = nil
+                keyState.chordActive = false
+                keyState.lastEvent = "▼ 下侧键松开 (\(heldMs) ms)"
+            }
+        }
+        keyState.timestampMs = Int64(Date().timeIntervalSince1970 * 1000)
+        snapshotToBroadcast = keyState
+        let anyPressed = keyState.upPressed || keyState.downPressed || keyState.fnPressed
+        telemetryLock.unlock()
+
+        if anyPressed {
+            ensureKeyTickerRunning()
+        } else {
+            stopKeyTicker()
+        }
+        onKeyStateChanged?(snapshotToBroadcast)
+
+        // Fallback trigger for mouse ▲ hold >= upHoldFnMs:
+        // Ensures 100% session capture even if PID 49284 synthetic Fn was posted below session tap!
+        if isUpButton {
+            if isDown {
+                armUpHoldSessionTimer(delayMs: config.mouse.upHoldFnMs)
+            } else {
+                cancelUpHoldTimer()
+                if fnState.isFnDown {
+                    if let endedId = fnState.handleFnUp() {
+                        SidecarLogger.shared.info("[Session #\(endedId)] Captured Mouse ▲ UP ending voice session")
+                        onSessionUp(sessionId: endedId)
+                    }
+                }
+            }
+        } else if isDown {
+            // Entering chord cancels pending ▲ voice hold timer
+            cancelUpHoldTimer()
+        }
+    }
+
+    private func updateFnKeyTelemetry(isDown: Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        var snapshotToBroadcast: KeyTelemetryState
+
+        telemetryLock.lock()
+        if isDown {
+            if !keyState.fnPressed {
+                keyState.fnPressed = true
+                keyState.fnHoldMs = 0
+                fnDownAt = now
+                keyState.lastEvent = "Fn 语音键按下 (keyCode 63)"
+            }
+        } else {
+            let heldMs = fnDownAt.map { Int(max(0, (now - $0) * 1000.0)) } ?? keyState.fnHoldMs
+            keyState.fnPressed = false
+            keyState.fnHoldMs = heldMs
+            fnDownAt = nil
+            keyState.lastEvent = "Fn 语音键松开 (\(heldMs) ms)"
+        }
+        keyState.timestampMs = Int64(Date().timeIntervalSince1970 * 1000)
+        snapshotToBroadcast = keyState
+        let anyPressed = keyState.upPressed || keyState.downPressed || keyState.fnPressed
+        telemetryLock.unlock()
+
+        if anyPressed {
+            ensureKeyTickerRunning()
+        } else {
+            stopKeyTicker()
+        }
+        onKeyStateChanged?(snapshotToBroadcast)
+    }
+
+    private func resetKeyTelemetry(reason: String) {
+        stopKeyTicker()
+        cancelUpHoldTimer()
+        telemetryLock.lock()
+        keyState.upPressed = false
+        keyState.downPressed = false
+        keyState.fnPressed = false
+        keyState.chordActive = false
+        upDownAt = nil
+        downDownAt = nil
+        fnDownAt = nil
+        keyState.lastEvent = reason
+        keyState.timestampMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let snap = keyState
+        telemetryLock.unlock()
+        onKeyStateChanged?(snap)
+    }
+
+    private func armUpHoldSessionTimer(delayMs: Int) {
+        cancelUpHoldTimer()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + .milliseconds(max(120, delayMs)))
+        timer.setEventHandler { [weak self] in
+            guard let self = self else { return }
+            self.upHoldSessionTimer = nil
+            self.telemetryLock.lock()
+            let stillUpOnly = self.keyState.upPressed && !self.keyState.downPressed && !self.keyState.chordActive
+            self.telemetryLock.unlock()
+            guard stillUpOnly else { return }
+            if let newId = self.fnState.handleFnDown() {
+                SidecarLogger.shared.info("[Session #\(newId)] Captured Mouse ▲ hold (>=\(delayMs)ms) starting voice session")
+                self.onSessionDown(sessionId: newId, triggerSource: "mouse_up_hold")
+            }
+        }
+        upHoldSessionTimer = timer
+        timer.resume()
+    }
+
+    private func cancelUpHoldTimer() {
+        upHoldSessionTimer?.cancel()
+        upHoldSessionTimer = nil
+    }
+
+    private func ensureKeyTickerRunning() {
+        guard keyTickerTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInteractive))
+        timer.schedule(deadline: .now() + .milliseconds(45), repeating: .milliseconds(45))
+        timer.setEventHandler { [weak self] in
+            guard let self = self else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            self.telemetryLock.lock()
+            if self.keyState.upPressed, let t = self.upDownAt {
+                self.keyState.upHoldMs = Int(max(0, (now - t) * 1000.0))
+            }
+            if self.keyState.downPressed, let t = self.downDownAt {
+                self.keyState.downHoldMs = Int(max(0, (now - t) * 1000.0))
+            }
+            if self.keyState.fnPressed, let t = self.fnDownAt {
+                self.keyState.fnHoldMs = Int(max(0, (now - t) * 1000.0))
+            }
+            let anyPressed = self.keyState.upPressed || self.keyState.downPressed || self.keyState.fnPressed
+            self.keyState.timestampMs = Int64(Date().timeIntervalSince1970 * 1000)
+            let snap = self.keyState
+            self.telemetryLock.unlock()
+
+            self.onKeyStateChanged?(snap)
+            if !anyPressed {
+                self.stopKeyTicker()
+            }
+        }
+        keyTickerTimer = timer
+        timer.resume()
+    }
+
+    private func stopKeyTicker() {
+        keyTickerTimer?.cancel()
+        keyTickerTimer = nil
+    }
+
+    // MARK: - Session Down / Up Dual-Path Lifecycle
+
+    private func onSessionDown(sessionId: UInt64, triggerSource: String) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let cfg = currentConfig()
         workQueue.async { [weak self] in
             guard let self = self, self.fnState.isSessionStillCurrent(sessionId) else { return }
             let snapshot = AXHelper.captureSnapshot()
-            let session = ActiveSession(id: sessionId, startTime: now, snapshot: snapshot)
+            let session = ActiveSession(id: sessionId, startTime: now, triggerSource: triggerSource, snapshot: snapshot)
 
             self.sessionLock.lock()
             self.activeSessions[sessionId] = session
             self.sessionLock.unlock()
 
-            // Only start microphone capture if Fn is still held down
             if self.fnState.isFnDown && self.fnState.isSessionStillCurrent(sessionId) {
-                if self.config.enableRightPathASR {
+                if cfg.copilotEnabled && cfg.enableRightPathASR {
                     self.rightPathASR.startSession(sessionId: sessionId)
                 }
             }
 
             SidecarLogger.shared.info(
-                "[Session #\(sessionId)] Fn DOWN app='\(snapshot.appName)'(\(snapshot.appPid)) " +
-                "role=\(snapshot.role ?? "nil") inTextField=\(snapshot.inTextField) " +
-                "hadSel=\(snapshot.hadSelection) valLen=\(snapshot.beforeValue?.count ?? -1)"
+                "[Session #\(sessionId)] DOWN src=\(triggerSource) app='\(snapshot.appName)'(\(snapshot.appPid)) " +
+                "inTextField=\(snapshot.inTextField) hadSel=\(snapshot.hadSelection) valLen=\(snapshot.beforeValue?.count ?? -1)"
             )
         }
     }
 
-    private func onFnUp(sessionId: UInt64) {
+    private func onSessionUp(sessionId: UInt64) {
         let upTime = ProcessInfo.processInfo.systemUptime
 
         workQueue.async { [weak self] in
             guard let self = self else { return }
+            let cfg = self.currentConfig()
+
             guard self.fnState.isSessionStillCurrent(sessionId) else {
                 self.rightPathASR.cancelSession(sessionId: sessionId)
                 return
@@ -393,15 +843,54 @@ final class SidecarCoordinator: @unchecked Sendable {
             }
 
             let durationMs = max(0.0, (upTime - session.startTime) * 1000.0)
+            let beforeSelCount = session.snapshot.beforeSelectedText?.count ?? (session.snapshot.beforeRange?.length ?? 0)
+            let beforeLen = session.snapshot.beforeValue?.count ?? 0
 
-            // 1. Wait for WeType floating window dismissal + AXValue stabilization (P1-1 explicit confirmation!)
+            if !cfg.copilotEnabled {
+                self.rightPathASR.cancelSession(sessionId: sessionId)
+                let rec = SessionRecord(
+                    id: sessionId,
+                    timestampMs: Int64(Date().timeIntervalSince1970 * 1000),
+                    triggerSource: session.triggerSource,
+                    holdDurationMs: Int(durationMs),
+                    appName: session.snapshot.appName.isEmpty ? "桌面" : session.snapshot.appName,
+                    bundleId: session.snapshot.bundleId,
+                    inTextField: session.snapshot.inTextField,
+                    beforeLength: beforeLen,
+                    beforeSelectionCount: beforeSelCount,
+                    insertedText: "",
+                    insertedCharCount: 0,
+                    commitWaitMs: 0,
+                    commitStatus: "paused",
+                    utteranceSource: "paused",
+                    phonemes: [],
+                    top3: [],
+                    probabilities: [],
+                    neuralLatencyMs: 0,
+                    guardrailRejection: nil,
+                    rawTopCommand: VoiceCommand.passDictation.canonicalName,
+                    rawTopProb: 1.0,
+                    passProb: 1.0,
+                    finalCommand: VoiceCommand.passDictation.canonicalName,
+                    finalLabel: VoiceCommand.passDictation.displayName,
+                    finalShortcut: "—",
+                    decisionSource: "passThrough",
+                    executionMode: cfg.executionMode.rawValue,
+                    actionKind: "paused",
+                    actionResult: "副驾驶已暂停，未干预输入"
+                )
+                self.recordSession(rec)
+                return
+            }
+
+            // 1. Wait for WeType floating window dismissal + AXValue stabilization
             let stabilized = AXHelper.waitForWeTypeCommit(
                 snapshot: session.snapshot,
-                stableMs: self.config.weTypeSettleStableMs,
-                overlayGraceMs: self.config.weTypeOverlayGraceMs,
-                noOverlayStableMs: self.config.weTypeNoOverlayStableMs,
-                noOverlayFirstTextWaitMs: self.config.weTypeNoOverlayFirstTextWaitMs,
-                maxWaitMs: self.config.weTypeMaxWaitMs,
+                stableMs: cfg.weTypeSettleStableMs,
+                overlayGraceMs: cfg.weTypeOverlayGraceMs,
+                noOverlayStableMs: cfg.weTypeNoOverlayStableMs,
+                noOverlayFirstTextWaitMs: cfg.weTypeNoOverlayFirstTextWaitMs,
+                maxWaitMs: cfg.weTypeMaxWaitMs,
                 isCancelled: { !self.fnState.isSessionStillCurrent(sessionId) }
             )
 
@@ -410,28 +899,11 @@ final class SidecarCoordinator: @unchecked Sendable {
                 return
             }
 
-            // P1-1 Gate: In a text field, NEVER rewrite unless WeType commit is explicitly `.confirmed`!
-            if session.snapshot.inTextField && stabilized.status != .confirmed {
-                self.rightPathASR.cancelSession(sessionId: sessionId)
-                SidecarLogger.shared.info(
-                    "[Session #\(sessionId)] Fn UP (\(Int(durationMs))ms, wait=\(stabilized.waitMs)ms): " +
-                    "commit status=\(stabilized.status) (overlaySeen=\(stabilized.overlayWasSeen), dismissed=\(stabilized.overlayDismissed)); skipping rewrite."
-                )
-                return
-            }
+            let commitStatusStr = "\(stabilized.status)"
 
-            // P0-2 Gate: Abort immediately if diff detected surrounding-text or caret mismatch!
-            if session.snapshot.inTextField && !stabilized.diff.isIntegrityValid {
-                self.rightPathASR.cancelSession(sessionId: sessionId)
-                SidecarLogger.shared.warn(
-                    "[Session #\(sessionId)] Aborting: diff integrity invalid (\(stabilized.diff.integrityFailureReason ?? "unknown"))."
-                )
-                return
-            }
-
-            // 2. Collect already-stopped right-path ASR transcript
+            // 2. Collect optional right-path ASR transcript
             let rightPathText: String
-            if self.config.enableRightPathASR {
+            if cfg.enableRightPathASR {
                 let waitMs = session.snapshot.inTextField ? 100 : 550
                 rightPathText = self.rightPathASR.finishAndCollect(sessionId: sessionId, maxWaitMs: waitMs)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -450,23 +922,88 @@ final class SidecarCoordinator: @unchecked Sendable {
                 utterance = rightPathText
                 utteranceSource = "right_path_asr"
             } else {
-                SidecarLogger.shared.debug(
-                    "[Session #\(sessionId)] Fn UP (\(Int(durationMs))ms, wait=\(stabilized.waitMs)ms): no utterance; passing."
+                // Record empty/no-text telemetry so user sees button capture worked even without WeType commit!
+                let rec = SessionRecord(
+                    id: sessionId,
+                    timestampMs: Int64(Date().timeIntervalSince1970 * 1000),
+                    triggerSource: session.triggerSource,
+                    holdDurationMs: Int(durationMs),
+                    appName: session.snapshot.appName.isEmpty ? "桌面" : session.snapshot.appName,
+                    bundleId: session.snapshot.bundleId,
+                    inTextField: session.snapshot.inTextField,
+                    beforeLength: beforeLen,
+                    beforeSelectionCount: beforeSelCount,
+                    insertedText: "",
+                    insertedCharCount: 0,
+                    commitWaitMs: stabilized.waitMs,
+                    commitStatus: commitStatusStr,
+                    utteranceSource: "none",
+                    phonemes: [],
+                    top3: [],
+                    probabilities: [],
+                    neuralLatencyMs: 0,
+                    guardrailRejection: nil,
+                    rawTopCommand: VoiceCommand.passDictation.canonicalName,
+                    rawTopProb: 1.0,
+                    passProb: 1.0,
+                    finalCommand: VoiceCommand.passDictation.canonicalName,
+                    finalLabel: VoiceCommand.passDictation.displayName,
+                    finalShortcut: "—",
+                    decisionSource: "passThrough",
+                    executionMode: cfg.executionMode.rawValue,
+                    actionKind: "pass",
+                    actionResult: session.snapshot.inTextField
+                        ? "未检测到微信上屏文本 (\(commitStatusStr))"
+                        : "非输入框场景且未开启右路本地ASR"
                 )
+                self.recordSession(rec)
                 return
             }
 
-            // 4. Run pure-Swift Phoneme Conv-GRU Neural Classifier + P0-1 Structural Guardrail (< 1ms)
-            var decision = self.model.predict(
+            // 4. Run pure-Swift Phoneme Conv-GRU Neural Classifier + per-command rules + P0-1 Guardrail
+            let phonemes = self.model.tokenizer.textToPhonemeSymbols(utterance)
+            let rawDecision = self.model.predict(
                 text: utterance,
                 durationMs: durationMs,
                 hadSelection: session.snapshot.hadSelection,
                 inTextField: session.snapshot.inTextField,
-                confidenceThreshold: self.config.confidenceThreshold,
-                marginOverPassThreshold: self.config.marginOverPassThreshold
+                confidenceThreshold: 0.0,
+                marginOverPassThreshold: 0.0
             )
 
-            // 5. Optional L1 AI Decision API consultation (disabled by default; ALSO subject to P0-1 guardrail!)
+            let rawTopCmd = rawDecision.rawTopCommand
+            let rule = cfg.rule(for: rawTopCmd)
+            let effectiveThreshold = (rawTopCmd == .passDictation) ? cfg.confidenceThreshold : rule.confidenceThreshold
+            var guardrail = rawTopCmd == .passDictation ? nil : CommandGuardrail.rejectionReason(for: utterance, candidate: rawTopCmd)
+
+            // High-risk extra safety: if highRiskGuard is on and confidence < max(threshold, 0.92), require higher confidence
+            let requiredThreshold = (rule.highRiskGuard && rawTopCmd != .passDictation)
+                ? max(effectiveThreshold, 0.92)
+                : effectiveThreshold
+
+            var triggeredCmd: VoiceCommand = .passDictation
+            if rawTopCmd != .passDictation &&
+               rule.enabled &&
+               rawDecision.rawTopProb >= requiredThreshold &&
+               (rawDecision.rawTopProb - rawDecision.passProb) >= cfg.marginOverPassThreshold &&
+               guardrail == nil {
+                triggeredCmd = rawTopCmd
+            } else if rawTopCmd != .passDictation && !rule.enabled {
+                guardrail = "command_disabled_in_rules"
+            }
+
+            var decision = CommandDecision(
+                command: triggeredCmd,
+                rawTopCommand: rawTopCmd,
+                rawTopProb: rawDecision.rawTopProb,
+                passProb: rawDecision.passProb,
+                probabilities: rawDecision.probabilities,
+                source: .neural,
+                latencyMs: rawDecision.latencyMs,
+                guardrailRejection: guardrail
+            )
+
+            // 5. Optional L1 AI Decision API consultation in gray zone
             if decision.guardrailRejection == nil && self.l1Client.shouldConsult(for: decision) {
                 if let (l1Cmd, l1Conf) = self.l1Client.decideSync(
                     utterance: utterance,
@@ -474,8 +1011,9 @@ final class SidecarCoordinator: @unchecked Sendable {
                     hadSelection: session.snapshot.hadSelection,
                     inTextField: session.snapshot.inTextField
                 ), self.fnState.isSessionStillCurrent(sessionId) {
+                    let l1Rule = cfg.rule(for: l1Cmd)
                     let rejection = CommandGuardrail.rejectionReason(for: utterance, candidate: l1Cmd)
-                    let finalCmd: VoiceCommand = (rejection == nil) ? l1Cmd : .passDictation
+                    let finalCmd: VoiceCommand = (rejection == nil && l1Rule.enabled) ? l1Cmd : .passDictation
                     decision = CommandDecision(
                         command: finalCmd,
                         rawTopCommand: l1Cmd,
@@ -489,45 +1027,166 @@ final class SidecarCoordinator: @unchecked Sendable {
                 }
             }
 
-            SidecarLogger.shared.info(
-                String(
-                    format: "[Session #%llu] src=%@ text='%@' (delN=%d) rightASR='%@' dur=%dms wait=%dms -> %@ (raw=%@ p=%.3f pass=%.3f guard=%@ nn=%.2fms)",
-                    sessionId, utteranceSource, utterance, insertedText.count, rightPathText,
-                    Int(durationMs), stabilized.waitMs,
-                    decision.command.canonicalName, decision.rawTopCommand.canonicalName,
-                    decision.rawTopProb, decision.passProb, decision.guardrailRejection ?? "ok", decision.latencyMs
-                )
-            )
+            let probItems = Self.buildProbabilityItems(decision.probabilities)
+            let top3 = Array(probItems.sorted { $0.prob > $1.prob }.prefix(3))
 
-            // 6. If PASS_DICTATION -> stay 100% silent! Leave WeType text untouched.
-            guard decision.command != .passDictation else { return }
-
-            if !session.snapshot.inTextField && !decision.command.isGlobalWithoutTextField {
-                SidecarLogger.shared.info("[Session #\(sessionId)] Skipping text-only command \(decision.command.canonicalName) outside text field.")
-                return
-            }
-
-            guard self.fnState.isSessionStillCurrent(sessionId) else { return }
-
-            // 7. Execute Post-Commit Rewrite (P0-2 live target re-check + P0-3 selection restore & read-back!)
-            let outcome = self.rewriter.execute(
-                command: decision.command,
-                snapshot: session.snapshot,
-                diff: stabilized.diff,
-                expectedAfterValue: stabilized.afterValue
-            )
-
-            if outcome.executed {
-                SidecarLogger.shared.info(
-                    "[Session #\(sessionId)] REWRITTEN -> \(outcome.command.canonicalName) " +
-                    "(bs=\(outcome.backspacesSent), restoredSel=\(outcome.restoredSelection))"
-                )
-                if self.config.enableHudPill, let msg = outcome.hudMessage, !msg.isEmpty {
-                    self.hud.show(message: msg, duration: 0.65)
+            // Record gray-zone / unmatched utterances for incremental retraining
+            if decision.command == .passDictation {
+                let maxNonPass = decision.probabilities.dropFirst().max() ?? 0
+                if maxNonPass >= 0.12 || decision.guardrailRejection != nil {
+                    let gz = GrayZoneEntry(
+                        id: "\(Int64(Date().timeIntervalSince1970 * 1000))-\(sessionId)",
+                        timestampMs: Int64(Date().timeIntervalSince1970 * 1000),
+                        text: utterance,
+                        phonemes: phonemes,
+                        rawTopCommand: decision.rawTopCommand.canonicalName,
+                        rawTopLabel: decision.rawTopCommand.displayName,
+                        rawTopProb: decision.rawTopProb,
+                        passProb: decision.passProb,
+                        guardrailRejection: decision.guardrailRejection,
+                        addedToDataset: false
+                    )
+                    self.recordGrayZone(gz)
                 }
-            } else if let reason = outcome.abortReason {
-                SidecarLogger.shared.warn("[Session #\(sessionId)] Rewrite aborted safely: \(reason)")
             }
+
+            // 6. Determine Action Outcome (Respect Preview vs Live mode + P1-1 / P0-2 safety gates!)
+            var actionKind = "pass"
+            var actionResult = "静默放行微信文字"
+
+            if decision.command != .passDictation {
+                if !session.snapshot.inTextField && !decision.command.isGlobalWithoutTextField {
+                    actionKind = "aborted"
+                    actionResult = "非输入框场景，跳过文本类指令 \(decision.command.shortcutDisplay)"
+                } else if session.snapshot.inTextField && stabilized.status != .confirmed {
+                    actionKind = "aborted"
+                    actionResult = "微信定稿未确认 (\(commitStatusStr))，安全放行"
+                } else if session.snapshot.inTextField && !stabilized.diff.isIntegrityValid {
+                    actionKind = "aborted"
+                    actionResult = "AX 差分校验异常 (\(stabilized.diff.integrityFailureReason ?? "mismatch"))，安全放行"
+                } else if cfg.executionMode == .preview {
+                    actionKind = "preview"
+                    actionResult = "[预览模式] 命中 \(decision.command.displayName) \(decision.command.shortcutDisplay) (未退格、未发快捷键)"
+                    if cfg.enableHudPill {
+                        self.hud.show(message: "🔍 预览命中 \(decision.command.displayName) \(decision.command.shortcutDisplay)", duration: 0.9)
+                    }
+                } else if self.fnState.isSessionStillCurrent(sessionId) {
+                    let outcome = self.rewriter.execute(
+                        command: decision.command,
+                        snapshot: session.snapshot,
+                        diff: stabilized.diff,
+                        expectedAfterValue: stabilized.afterValue
+                    )
+                    if outcome.executed {
+                        actionKind = "executed"
+                        actionResult = "⚡ 已退格 \(outcome.backspacesSent) 字并执行 \(decision.command.displayName) \(decision.command.shortcutDisplay)"
+                        if cfg.enableHudPill, let msg = outcome.hudMessage, !msg.isEmpty {
+                            self.hud.show(message: msg, duration: 0.7)
+                        }
+                    } else {
+                        actionKind = "aborted"
+                        actionResult = "安全中止改写: \(outcome.abortReason ?? "unknown")"
+                    }
+                }
+            } else if let guardReason = decision.guardrailRejection {
+                actionResult = "护栏拦截 (\(guardReason))，静默放行微信文字"
+            }
+
+            let record = SessionRecord(
+                id: sessionId,
+                timestampMs: Int64(Date().timeIntervalSince1970 * 1000),
+                triggerSource: session.triggerSource,
+                holdDurationMs: Int(durationMs),
+                appName: session.snapshot.appName.isEmpty ? "桌面" : session.snapshot.appName,
+                bundleId: session.snapshot.bundleId,
+                inTextField: session.snapshot.inTextField,
+                beforeLength: beforeLen,
+                beforeSelectionCount: beforeSelCount,
+                insertedText: insertedText,
+                insertedCharCount: insertedText.count,
+                commitWaitMs: stabilized.waitMs,
+                commitStatus: commitStatusStr,
+                utteranceSource: utteranceSource,
+                phonemes: phonemes,
+                top3: top3,
+                probabilities: probItems,
+                neuralLatencyMs: decision.latencyMs,
+                guardrailRejection: decision.guardrailRejection,
+                rawTopCommand: decision.rawTopCommand.canonicalName,
+                rawTopProb: decision.rawTopProb,
+                passProb: decision.passProb,
+                finalCommand: decision.command.canonicalName,
+                finalLabel: decision.command.displayName,
+                finalShortcut: decision.command.shortcutDisplay,
+                decisionSource: decision.source.rawValue,
+                executionMode: cfg.executionMode.rawValue,
+                actionKind: actionKind,
+                actionResult: actionResult
+            )
+            self.recordSession(record)
+        }
+    }
+
+    private func recordSession(_ record: SessionRecord) {
+        telemetryLock.lock()
+        sessionsHistory.insert(record, at: 0)
+        if sessionsHistory.count > 50 {
+            sessionsHistory.removeLast(sessionsHistory.count - 50)
+        }
+        telemetryLock.unlock()
+
+        SidecarLogger.shared.info(
+            "[Session #\(record.id)] mode=\(record.executionMode) text='\(record.insertedText)' -> \(record.finalCommand) (\(record.actionResult))"
+        )
+        onSessionRecorded?(record)
+    }
+
+    private func recordGrayZone(_ entry: GrayZoneEntry) {
+        telemetryLock.lock()
+        grayZoneEntries.insert(entry, at: 0)
+        if grayZoneEntries.count > 100 {
+            grayZoneEntries.removeLast(grayZoneEntries.count - 100)
+        }
+        let copy = grayZoneEntries
+        telemetryLock.unlock()
+
+        Self.saveGrayZoneLog(copy)
+        onGrayZoneRecorded?(entry)
+    }
+
+    private static func buildProbabilityItems(_ probs: [Float]) -> [ClassProbabilityItem] {
+        var items: [ClassProbabilityItem] = []
+        items.reserveCapacity(VoiceCommand.allCases.count)
+        for cmd in VoiceCommand.allCases {
+            let p = cmd.rawValue < probs.count ? probs[cmd.rawValue] : 0
+            items.append(ClassProbabilityItem(
+                id: cmd.rawValue,
+                canonicalName: cmd.canonicalName,
+                displayName: cmd.displayName,
+                shortcut: cmd.shortcutDisplay,
+                prob: p
+            ))
+        }
+        return items
+    }
+
+    private static func loadGrayZoneLog() -> [GrayZoneEntry] {
+        let url = URL(fileURLWithPath: SidecarConfig.grayZoneLogPath)
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([GrayZoneEntry].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+
+    private static func saveGrayZoneLog(_ entries: [GrayZoneEntry]) {
+        let url = URL(fileURLWithPath: SidecarConfig.grayZoneLogPath)
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(entries)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            SidecarLogger.shared.debug("Could not persist gray-zone log: \(error.localizedDescription)")
         }
     }
 }

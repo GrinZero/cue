@@ -51,6 +51,69 @@ enum VoiceCommand: Int, CaseIterable, Codable, Equatable, Sendable {
         }
     }
 
+    var displayName: String {
+        switch self {
+        case .passDictation: return "静默放行 (普通口述)"
+        case .paste: return "粘贴"
+        case .copy: return "复制"
+        case .cut: return "剪切"
+        case .selectAll: return "全选"
+        case .undo: return "撤销"
+        case .redo: return "重做"
+        case .pinImage: return "贴图"
+        case .screenshot: return "截图"
+        case .enter: return "发送 / 回车"
+        case .newline: return "换行"
+        case .save: return "保存"
+        case .pasteAndSend: return "粘贴并发送"
+        }
+    }
+
+    var shortcutDisplay: String {
+        switch self {
+        case .passDictation: return "—"
+        case .paste: return "⌘V"
+        case .copy: return "⌘C"
+        case .cut: return "⌘X"
+        case .selectAll: return "⌘A"
+        case .undo: return "⌘Z"
+        case .redo: return "⌘⇧Z"
+        case .pinImage: return "F3"
+        case .screenshot: return "F1"
+        case .enter: return "↵"
+        case .newline: return "⇧↵"
+        case .save: return "⌘S"
+        case .pasteAndSend: return "⌘V+↵"
+        }
+    }
+
+    var sampleTriggers: [String] {
+        switch self {
+        case .passDictation: return ["普通聊天或长句叙述"]
+        case .paste: return ["粘贴", "帮我贴一下", "贴进来"]
+        case .copy: return ["复制", "拷贝一下", "把这段复制下来"]
+        case .cut: return ["剪切", "剪掉", "切一下"]
+        case .selectAll: return ["全选", "全都选", "选全部"]
+        case .undo: return ["撤销", "撤回", "退回上一步"]
+        case .redo: return ["重做", "反撤销", "恢复上一步"]
+        case .pinImage: return ["贴图", "F3", "钉在屏幕上"]
+        case .screenshot: return ["截图", "截屏", "F1"]
+        case .enter: return ["发送", "回车", "发出去"]
+        case .newline: return ["换行", "换一行", "另起一行"]
+        case .save: return ["保存", "存盘", "存一下"]
+        case .pasteAndSend: return ["粘贴并发送", "贴进来直接发", "粘贴完发送"]
+        }
+    }
+
+    var defaultHighRisk: Bool {
+        switch self {
+        case .pasteAndSend, .cut, .undo, .enter:
+            return true
+        default:
+            return false
+        }
+    }
+
     /// True if this command intentionally replaces or removes the original selected text.
     /// Every OTHER command (COPY, SAVE, PIN_IMAGE, SCREENSHOT, SELECT_ALL, UNDO, REDO, ENTER, NEWLINE)
     /// MUST restore `beforeSelectedText` and read-back verify before firing its shortcut!
