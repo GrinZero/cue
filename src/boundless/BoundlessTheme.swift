@@ -90,16 +90,16 @@ public enum BoundlessTheme {
     static let shadowPadding: CGFloat = 18.0
     static let hubShadowPadding: CGFloat = 16.0
 
-    /// Ultra-compact floating micro-orb (replaces the bulky 324×60 always-on bar)
+    /// Ultra-compact floating micro-orb (replaces the bulky always-on bar)
     static let orbSize = CGSize(width: 46, height: 46)
     /// Sleek transient feedback pill shown only while listening or displaying a brief pulse
     static let orbPillSize = CGSize(width: 244, height: 46)
-    /// Legacy compact capsule dimension retained for test compatibility & deck anchor reference
+    /// Compact capsule dimension retained for test compatibility & deck anchor reference
     static let capsuleSize = CGSize(width: 244, height: 46)
-    /// Expanded standalone micro-deck (cleaner, calmer, full hit-area spacing)
-    static let deckSize = CGSize(width: 372, height: 520)
-    /// Rich Menu Bar Hub panel dropped directly beneath the macOS status item
-    static let hubSize = CGSize(width: 368, height: 548)
+    /// Expanded standalone micro-deck (cleaner, calmer, room for region-first optics)
+    static let deckSize = CGSize(width: 392, height: 590)
+    /// Rich Menu Bar Hub panel dropped directly beneath the macOS status item (zero-clip one-screen fit)
+    static let hubSize = CGSize(width: 384, height: 626)
 
     static var orbWindowSize: CGSize {
         CGSize(width: orbSize.width + shadowPadding * 2, height: orbSize.height + shadowPadding * 2)

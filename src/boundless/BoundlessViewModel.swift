@@ -142,6 +142,7 @@ final class BoundlessViewModel: ObservableObject {
     @Published public var isListeningFn: Bool = false
     @Published public var pulseBanner: String? = nil
     @Published public var isPulseAmber: Bool = true
+    @Published public var orbRevealOnPulse: Bool = false
     @Published public var reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
     // Live Subsystem Snapshots
@@ -210,16 +211,16 @@ final class BoundlessViewModel: ObservableObject {
         case .alwaysCompact:
             return true
         case .smartAuto:
-            return isListeningFn || pulseBanner != nil || isOrbPeekActive
+            return isListeningFn || isOrbPeekActive || (orbRevealOnPulse && pulseBanner != nil)
         case .hidden:
             return false
         }
     }
 
-    /// When idle, the orb is a tiny 46×46 dot; when speaking or pulsing a message, it smoothly widens into a slim pill.
+    /// When idle, the orb is a tiny 46×46 dot; when speaking or pulsing a revealed message, it widens into a slim pill.
     public var shouldExpandOrbToPill: Bool {
         guard !isExpanded else { return false }
-        return isListeningFn || (pulseBanner != nil && !(pulseBanner?.isEmpty ?? true))
+        return isListeningFn || (orbRevealOnPulse && pulseBanner != nil && !(pulseBanner?.isEmpty ?? true))
     }
 
     private func wireSubsystems() {
@@ -308,7 +309,7 @@ final class BoundlessViewModel: ObservableObject {
             BoundlessUIPreferences(orbDisplayMode: mode).save(to: path)
         }
         onOrbPresentationChanged?()
-        triggerPulse("光球模式 · \(mode.title)", amber: false, duration: 1.8, revealOrb: mode != .hidden)
+        triggerPulse("光球 · \(mode.title)", amber: false, duration: 1.5, revealOrb: false)
     }
 
     /// Briefly reveals the tiny 46pt floating orb (e.g. so the user can preview it from the Menu Bar Hub).
@@ -368,6 +369,7 @@ final class BoundlessViewModel: ObservableObject {
         pulseClearWork?.cancel()
         isPulseAmber = amber
         pulseBanner = message
+        orbRevealOnPulse = revealOrb
         if revealOrb {
             onOrbPresentationChanged?()
         }
@@ -375,6 +377,7 @@ final class BoundlessViewModel: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
                 self.pulseBanner = nil
+                self.orbRevealOnPulse = false
                 self.onOrbPresentationChanged?()
             }
         }
@@ -531,9 +534,33 @@ final class BoundlessViewModel: ObservableObject {
         let snap = magnifierEngine.toggleEnabledSync()
         magnifier = snap
         triggerPulse(
-            snap.config.enabled ? String(format: "◎ 放大镜开启 · %.1f×", snap.config.zoomFactor) : "◎ 放大镜已关闭",
+            snap.config.enabled ? "◎ 阅读窗开启 · \(snap.config.formattedSize)" : "◎ 阅读窗已关闭",
             amber: false
         )
+    }
+
+    public func toggleMagnifierPinned() {
+        let snap = magnifierEngine.togglePinnedSync()
+        magnifier = snap
+        triggerPulse(
+            snap.config.pinned ? "◎ 已钉在原地 · \(snap.config.formattedSize)" : "◎ 已恢复跟随鼠标",
+            amber: snap.config.pinned
+        )
+    }
+
+    public func stepMagnifierArea(deltaWidth: Double, deltaHeight: Double) {
+        let snap = magnifierEngine.stepAreaSync(deltaWidth: deltaWidth, deltaHeight: deltaHeight)
+        magnifier = snap
+    }
+
+    public func setMagnifierAreaScale(_ progress: Double) {
+        var next = magnifier.config
+        next.setAreaScale(progress)
+        let snap = magnifierEngine.applyPatchSync(
+            MagnifierConfigPatch(enabled: true, lensWidth: next.lensWidth, lensHeight: next.lensHeight),
+            flashLens: true
+        )
+        magnifier = snap
     }
 
     public func stepMagnifierZoom(_ delta: Double) {
@@ -549,7 +576,7 @@ final class BoundlessViewModel: ObservableObject {
     public func applyMagnifierPreset(_ preset: LensSizePreset) {
         let snap = magnifierEngine.applyPresetSync(preset)
         magnifier = snap
-        triggerPulse("◎ 视野预设 · \(preset.shortLabel)", amber: false)
+        triggerPulse("◎ 画幅预设 · \(preset.shortLabel) \(snap.config.formattedSize)", amber: false)
     }
 
     public func openSystemSettings(pane: String) {
@@ -615,8 +642,8 @@ final class BoundlessViewModel: ObservableObject {
         }
         let modeText = sidecarConfig.executionMode == .live ? "实时就绪" : "仅预览"
         if magnifier.config.enabled {
-            let s = magnifier.config.effectiveLensSize
-            return "\(modeText) · 镜片 \(Int(s.width))×\(Int(s.height))"
+            let stateText = magnifier.config.pinned ? "已钉住" : "跟随中"
+            return "\(modeText) · \(stateText) · \(magnifier.config.formattedZoom)"
         }
         return "\(modeText) · 本地音素引擎"
     }

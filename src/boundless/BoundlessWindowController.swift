@@ -15,16 +15,15 @@ private final class OrbFirstMouseHostingView<Content: View>: NSHostingView<Conte
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// Transparent hosting view that ensures first-click responsiveness, gentle scroll-wheel zoom,
-/// and drag threshold >= 4pt so micro-jitters never swallow button clicks.
+/// Transparent hosting view that ensures first-click responsiveness, gentle scroll-wheel
+/// reading-pane area adjustment (region-first!), and drag threshold >= 4pt so micro-jitters never swallow clicks.
 private final class BoundlessInteractionView<Content: View>: NSView {
     private let hostingView: OrbFirstMouseHostingView<Content>
     private var dragStartScreenPoint: NSPoint?
-    private var windowStartOrigin: NSPoint?
-    private var isDraggingWindow: Bool = false
+    private var dragStartWindowOrigin: NSPoint?
+    private var didCrossDragThreshold: Bool = false
 
-    var onWheelZoomDelta: ((Double) -> Void)?
-    var onUserClickTextInputCheck: ((NSPoint) -> Void)?
+    var onWheelAreaDelta: ((Double, Double) -> Void)?
 
     init(rootView: Content) {
         self.hostingView = OrbFirstMouseHostingView(rootView: rootView)
@@ -52,34 +51,33 @@ private final class BoundlessInteractionView<Content: View>: NSView {
     override func scrollWheel(with event: NSEvent) {
         let dy = event.scrollingDeltaY
         if abs(dy) > 0.25 {
-            let step = (dy > 0 ? 0.1 : -0.1)
-            onWheelZoomDelta?(step)
+            let dir: Double = (dy > 0 ? 1.0 : -1.0)
+            onWheelAreaDelta?(dir * 32.0, dir * 20.0)
         }
         super.scrollWheel(with: event)
     }
 
     override func mouseDown(with event: NSEvent) {
         dragStartScreenPoint = NSEvent.mouseLocation
-        windowStartOrigin = window?.frame.origin
-        isDraggingWindow = false
-        onUserClickTextInputCheck?(event.locationInWindow)
+        dragStartWindowOrigin = window?.frame.origin
+        didCrossDragThreshold = false
         super.mouseDown(with: event)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let panel = window, let startPt = dragStartScreenPoint, let startOrigin = windowStartOrigin else {
+        guard let panel = window,
+              let startScreen = dragStartScreenPoint,
+              let startOrigin = dragStartWindowOrigin else {
             super.mouseDragged(with: event)
             return
         }
-        let current = NSEvent.mouseLocation
-        let dx = current.x - startPt.x
-        let dy = current.y - startPt.y
+        let currentScreen = NSEvent.mouseLocation
+        let dx = currentScreen.x - startScreen.x
+        let dy = currentScreen.y - startScreen.y
 
-        if !isDraggingWindow {
-            if hypot(dx, dy) < 4.0 {
-                return
-            }
-            isDraggingWindow = true
+        if !didCrossDragThreshold {
+            guard hypot(dx, dy) >= 4.0 else { return }
+            didCrossDragThreshold = true
         }
 
         var origin = NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy)
@@ -98,8 +96,8 @@ private final class BoundlessInteractionView<Content: View>: NSView {
 
     override func mouseUp(with event: NSEvent) {
         dragStartScreenPoint = nil
-        windowStartOrigin = nil
-        isDraggingWindow = false
+        dragStartWindowOrigin = nil
+        didCrossDragThreshold = false
         super.mouseUp(with: event)
     }
 }
@@ -158,24 +156,23 @@ final class BoundlessWindowController {
         let rootView = BoundlessRootView(viewModel: viewModel)
         let interactionView = BoundlessInteractionView(rootView: rootView)
         interactionView.frame = NSRect(origin: .zero, size: initialSize)
-        interactionView.onWheelZoomDelta = { [weak viewModel] delta in
+        interactionView.onWheelAreaDelta = { [weak viewModel] dw, dh in
             Task { @MainActor in
                 guard let vm = viewModel, !vm.isExpanded else { return }
                 if !vm.magnifier.config.enabled {
                     vm.patchMagnifier(MagnifierConfigPatch(enabled: true), flash: false)
                 }
-                vm.stepMagnifierZoom(delta)
-            }
-        }
-        interactionView.onUserClickTextInputCheck = { [weak self] _ in
-            Task { @MainActor in
-                self?.updateKeyboardFocusAllowance()
+                vm.stepMagnifierArea(deltaWidth: dw, deltaHeight: dh)
             }
         }
         p.contentView = interactionView
 
         viewModel.onExpansionChanged = { [weak self] expanded in
-            self?.animateWindowFrame(targetSize: expanded ? BoundlessTheme.deckWindowSize : self?.currentCompactTargetSize() ?? BoundlessTheme.orbWindowSize, allowsKey: expanded)
+            guard let self = self else { return }
+            self.animateWindowFrame(
+                targetSize: expanded ? BoundlessTheme.deckWindowSize : self.currentCompactTargetSize(),
+                allowsKey: expanded
+            )
         }
         viewModel.onOrbPresentationChanged = { [weak self] in
             self?.syncOrbPresentation()
@@ -258,16 +255,6 @@ final class BoundlessWindowController {
         }
     }
 
-    private func updateKeyboardFocusAllowance() {
-        if viewModel.isExpanded {
-            panel.allowsKeyFocus = true
-            panel.makeKey()
-        } else {
-            panel.allowsKeyFocus = false
-            panel.resignKey()
-        }
-    }
-
     private func enableTransientKeyboardFocus() {
         if menuBarHub.isOpen {
             menuBarHub.enableKeyboardFocus()
@@ -298,7 +285,12 @@ final class BoundlessWindowController {
     private func animateWindowFrame(targetSize: CGSize, allowsKey: Bool) {
         let targetOrigin = anchoredOrigin(for: targetSize)
         let targetFrame = NSRect(origin: targetOrigin, size: targetSize)
-        panel.allowsKeyFocus = allowsKey
+        if !allowsKey {
+            panel.allowsKeyFocus = false
+            panel.resignKey()
+        } else {
+            panel.allowsKeyFocus = true
+        }
 
         if viewModel.reduceMotion {
             panel.setFrame(targetFrame, display: true)
@@ -308,10 +300,6 @@ final class BoundlessWindowController {
                 ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
                 panel.animator().setFrame(targetFrame, display: true)
             }
-        }
-
-        if !allowsKey {
-            panel.resignKey()
         }
     }
 

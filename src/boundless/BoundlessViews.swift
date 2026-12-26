@@ -1,7 +1,7 @@
 import Cocoa
 import SwiftUI
 
-// MARK: - Root Container (Standalone Floating Orb OR Optional Micro-Deck)
+// MARK: - Root Container (Standalone Tiny Floating Orb OR Optional Micro-Deck)
 
 struct BoundlessRootView: View {
     @ObservedObject var viewModel: BoundlessViewModel
@@ -50,9 +50,11 @@ struct BoundlessRootView: View {
 
                 Circle()
                     .strokeBorder(
-                        viewModel.magnifier.config.enabled
-                            ? AnyShapeStyle(BoundlessTheme.opticCyan.opacity(0.55))
-                            : AnyShapeStyle(BoundlessTheme.quietRimGradient),
+                        viewModel.magnifier.config.pinned
+                            ? AnyShapeStyle(BoundlessTheme.focalAmber.opacity(0.65))
+                            : (viewModel.magnifier.config.enabled
+                                ? AnyShapeStyle(BoundlessTheme.opticCyan.opacity(0.55))
+                                : AnyShapeStyle(BoundlessTheme.quietRimGradient)),
                         lineWidth: 0.9
                     )
                     .allowsHitTesting(false)
@@ -120,12 +122,14 @@ struct BoundlessRootView: View {
             .buttonStyle(.plain)
 
             if viewModel.magnifier.config.enabled {
-                Text(String(format: "%.1f×", viewModel.magnifier.config.zoomFactor))
-                    .font(BoundlessTheme.displayMetric(11))
-                    .foregroundColor(BoundlessTheme.opticCyan)
+                Text(viewModel.magnifier.config.pinned ? "已钉" : viewModel.magnifier.config.formattedZoom)
+                    .font(BoundlessTheme.displayMetric(10.5))
+                    .foregroundColor(viewModel.magnifier.config.pinned ? BoundlessTheme.focalAmber : BoundlessTheme.opticCyan)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(BoundlessTheme.opticCyan.opacity(0.14)))
+                    .background(
+                        Capsule().fill((viewModel.magnifier.config.pinned ? BoundlessTheme.focalAmber : BoundlessTheme.opticCyan).opacity(0.14))
+                    )
                     .allowsHitTesting(false)
             }
         }
@@ -242,7 +246,6 @@ struct OpticalApertureOrb: View {
                         lineWidth: 1.0
                     )
 
-                    // Single clean orbiting aperture highlight
                     let angle = t * (subtle ? 0.35 : 0.55)
                     var glint = Path()
                     glint.addArc(
@@ -259,7 +262,6 @@ struct OpticalApertureOrb: View {
                     )
                 }
 
-                // Inner dark optical glass pupil
                 let innerR = radius - 5.5
                 let pupilRect = CGRect(x: center.x - innerR, y: center.y - innerR, width: innerR * 2, height: innerR * 2)
                 let fillTint: Color = isListening
@@ -283,7 +285,7 @@ struct OpticalApertureOrb: View {
     }
 }
 
-// MARK: - Standalone Micro-Deck (Full Hit-Area Fixes + Calmer Visuals)
+// MARK: - Standalone Micro-Deck (Full Hit-Area Fixes + Minimal Calm Header)
 
 struct MicroDeckView: View {
     @ObservedObject var viewModel: BoundlessViewModel
@@ -357,13 +359,29 @@ struct MicroDeckView: View {
 
             Spacer(minLength: 4)
 
-            // Quick magnifier toggle — full capsule hit-area
+            // Quick pin-in-place button when reading pane is enabled
+            if viewModel.magnifier.config.enabled {
+                Button(action: { viewModel.toggleMagnifierPinned() }) {
+                    Image(systemName: viewModel.magnifier.config.pinned ? "pin.fill" : "pin")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(viewModel.magnifier.config.pinned ? BoundlessTheme.focalAmber : BoundlessTheme.mistSlate)
+                        .frame(width: 28, height: 28)
+                        .background(
+                            Circle().fill(viewModel.magnifier.config.pinned ? BoundlessTheme.focalAmber.opacity(0.16) : BoundlessTheme.surfaceQuiet)
+                        )
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(viewModel.magnifier.config.pinned ? "取消钉住，恢复跟随鼠标" : "钉在当前位置方便点击操作")
+            }
+
+            // Quick reading pane toggle — region-first readout!
             Button(action: { viewModel.toggleMagnifier() }) {
                 HStack(spacing: 4) {
                     Image(systemName: viewModel.magnifier.config.enabled ? "viewfinder" : "magnifyingglass")
                         .font(.system(size: 11.5, weight: .semibold))
-                    Text(String(format: "%.1f×", viewModel.magnifier.config.zoomFactor))
-                        .font(BoundlessTheme.displayMetric(11.5))
+                    Text(viewModel.magnifier.config.enabled ? viewModel.magnifier.config.formattedSize : "视窗")
+                        .font(BoundlessTheme.displayMetric(10.5))
                 }
                 .foregroundColor(viewModel.magnifier.config.enabled ? BoundlessTheme.opticCyan : BoundlessTheme.mistSlate)
                 .padding(.horizontal, 10)
@@ -382,7 +400,7 @@ struct MicroDeckView: View {
                 .contentShape(Capsule(style: .continuous))
             }
             .buttonStyle(.plain)
-            .help("开启 / 关闭光标放大镜")
+            .help("开启 / 关闭阅读视窗 (⌥⌘Z)")
 
             // Collapse back into compact orb — generous 28×28 circular hit-area
             Button(action: { viewModel.setExpanded(false) }) {
@@ -476,7 +494,7 @@ struct StatusModeChip: View {
 struct IntentDeckView: View {
     @ObservedObject var viewModel: BoundlessViewModel
 
-    private let quickSamples = ["帮我贴一下", "钉在屏幕上", "打开放大镜", "放大一点"]
+    private let quickSamples = ["帮我贴一下", "钉在屏幕上", "打开放大镜", "大一点"]
 
     private let featuredCommands: [VoiceCommand] = [
         .paste, .copy, .pinImage, .screenshot,
@@ -495,7 +513,6 @@ struct IntentDeckView: View {
                     )
                 }
 
-                // 1. Intent Playground Input
                 VStack(alignment: .leading, spacing: 8) {
                     IntentPlaygroundBar(viewModel: viewModel)
 
@@ -521,7 +538,6 @@ struct IntentDeckView: View {
 
                 Rectangle().fill(BoundlessTheme.hairline).frame(height: 1)
 
-                // 2. Execution Mode Bar
                 HStack(spacing: 6) {
                     Text("触发方式")
                         .font(.system(size: 11.5, weight: .semibold))
@@ -538,7 +554,6 @@ struct IntentDeckView: View {
                     }
                 }
 
-                // 3. Compact 12-Command Grid
                 VStack(alignment: .leading, spacing: 7) {
                     HStack {
                         Text("语音意图")
@@ -578,14 +593,13 @@ struct IntentDeckView: View {
                     }
                 }
 
-                // 4. Recent Pulse History (Quiet Rows)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("最近脉搏")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundColor(BoundlessTheme.mistSlate)
 
                     if viewModel.sessions.isEmpty {
-                        Text("按住 Fn 说出「贴图」「打开放大镜」即可实时响应；普通聊天保持原样打字。")
+                        Text("按住 Fn 说出「贴图」「打开放大镜」「钉在原地」即可实时响应；普通聊天保持原样打字。")
                             .font(.system(size: 11))
                             .foregroundColor(BoundlessTheme.mistSlate)
                             .padding(10)
@@ -770,31 +784,32 @@ struct IntentEvaluationCard: View {
     }
 }
 
-// MARK: - Facet: Optics Deck (Spatial Sizer + Restrained Controls)
+// MARK: - Facet 2: Optics Deck (Region-First Viewfinder Pad + Pin-in-Place + Gentle Zoom)
 
 struct OpticsDeckView: View {
     @ObservedObject var viewModel: BoundlessViewModel
 
-    private let zoomQuickStops: [Double] = [1.8, 2.4, 3.2, 4.5]
+    private let gentleZoomStops: [Double] = [1.25, 1.45, 1.65, 1.9]
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 11) {
+            VStack(alignment: .leading, spacing: 9) {
                 if !viewModel.magnifier.permissionGranted {
                     permissionCallout(
-                        title: "等待屏幕录制权限以启用放大镜",
+                        title: "等待屏幕录制权限以启用阅读视窗",
                         actionTitle: "去开启",
                         action: { viewModel.openSystemSettings(pane: "screen") }
                     )
                 }
 
-                // Interactive Spatial Viewfinder Pad
+                // 1. Hero 1:1 Spatial Viewfinder Pad (Region footprint first!)
                 SpatialLensSizerPad(
                     lensWidth: viewModel.magnifier.config.lensWidth,
                     lensHeight: viewModel.magnifier.config.lensHeight,
                     zoomFactor: viewModel.magnifier.config.zoomFactor,
                     shape: viewModel.magnifier.config.shape,
                     enabled: viewModel.magnifier.config.enabled,
+                    pinned: viewModel.magnifier.config.pinned,
                     displayWidth: max(1200, viewModel.magnifier.activeDisplayWidth),
                     displayHeight: max(750, viewModel.magnifier.activeDisplayHeight),
                     onResize: { w, h in
@@ -805,7 +820,7 @@ struct OpticsDeckView: View {
                     }
                 )
 
-                // 4 Scenario Presets
+                // 2. Four Reading Presets
                 HStack(spacing: 6) {
                     ForEach(LensSizePreset.allCases, id: \.self) { preset in
                         let isActive = (viewModel.magnifier.config.activePreset == preset)
@@ -834,26 +849,73 @@ struct OpticsDeckView: View {
                             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                         .buttonStyle(.plain)
+                        .help("\(preset.subtitle)（\(Int(preset.lensSize.width))×\(Int(preset.lensSize.height)) pt）")
                     }
                 }
 
-                // Precision Zoom Scale
-                VStack(alignment: .leading, spacing: 7) {
+                // 3. Primary Region Footprint Slider (Open, Clean)
+                VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("光学倍率")
+                        Text("区域画幅")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(BoundlessTheme.porcelainInk)
+                        Spacer()
+                        Text(viewModel.magnifier.config.formattedSize)
+                            .font(BoundlessTheme.displayMetric(12))
+                            .foregroundColor(BoundlessTheme.opticCyan)
+                    }
+
+                    HStack(spacing: 8) {
+                        Button(action: { viewModel.stepMagnifierArea(deltaWidth: -64, deltaHeight: -40) }) {
+                            Image(systemName: "minus")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(BoundlessTheme.mistSlate)
+                                .frame(width: 24, height: 24)
+                                .background(Circle().fill(Color.white.opacity(0.06)))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Slider(
+                            value: Binding(
+                                get: { viewModel.magnifier.config.areaScaleProgress },
+                                set: { viewModel.setMagnifierAreaScale($0) }
+                            ),
+                            in: 0...1
+                        )
+                        .tint(BoundlessTheme.opticCyan)
+
+                        Button(action: { viewModel.stepMagnifierArea(deltaWidth: 64, deltaHeight: 40) }) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(BoundlessTheme.mistSlate)
+                                .frame(width: 24, height: 24)
+                                .background(Circle().fill(Color.white.opacity(0.06)))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(BoundlessTheme.surfaceQuiet))
+
+                // 4. Gentle Far-View Magnification (1.15×–2.20×)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("轻倍率")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundColor(BoundlessTheme.porcelainInk)
                         Spacer()
                         HStack(spacing: 4) {
-                            ForEach(zoomQuickStops, id: \.self) { stop in
-                                let close = abs(viewModel.magnifier.config.zoomFactor - stop) < 0.08
+                            ForEach(gentleZoomStops, id: \.self) { stop in
+                                let close = abs(viewModel.magnifier.config.zoomFactor - stop) < 0.06
                                 Button(action: {
                                     viewModel.patchMagnifier(MagnifierConfigPatch(enabled: true, zoomFactor: stop), flash: true)
                                 }) {
-                                    Text(String(format: "%.1f×", stop))
-                                        .font(BoundlessTheme.displayMetric(10.5))
+                                    Text(MagnifierConfig.formatZoom(stop))
+                                        .font(BoundlessTheme.displayMetric(10))
                                         .foregroundColor(close ? BoundlessTheme.glassVoid : BoundlessTheme.mistSlate)
-                                        .padding(.horizontal, 7)
+                                        .padding(.horizontal, 6.5)
                                         .frame(height: 22)
                                         .background(Capsule().fill(close ? BoundlessTheme.focalAmber : Color.white.opacity(0.06)))
                                         .contentShape(Capsule())
@@ -869,15 +931,25 @@ struct OpticsDeckView: View {
                             set: { viewModel.patchMagnifier(MagnifierConfigPatch(enabled: true, zoomFactor: $0), flash: true) }
                         ),
                         in: MagnifierConfig.minZoom...MagnifierConfig.maxZoom,
-                        step: 0.1
+                        step: 0.05
                     )
-                    .tint(BoundlessTheme.opticCyan)
+                    .tint(BoundlessTheme.focalAmber)
                 }
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(BoundlessTheme.surfaceQuiet))
 
-                // Shape, Placement & Crisp Pixels
+                // 5. Pin-in-Place, Shape & Crisp Pixels
                 HStack(spacing: 6) {
+                    opticalToggleCard(
+                        icon: viewModel.magnifier.config.pinned ? "pin.fill" : "pin",
+                        title: viewModel.magnifier.config.pinned ? "已钉原地" : "跟随鼠标",
+                        subtitle: viewModel.magnifier.config.pinned ? "点击恢复跟随" : "钉住阅读区",
+                        active: viewModel.magnifier.config.pinned,
+                        accent: BoundlessTheme.focalAmber
+                    ) {
+                        viewModel.toggleMagnifierPinned()
+                    }
+
                     opticalToggleCard(
                         icon: viewModel.magnifier.config.shape == .circle ? "circle" : "rectangle.roundedtop",
                         title: viewModel.magnifier.config.shape.displayName,
@@ -886,16 +958,6 @@ struct OpticsDeckView: View {
                     ) {
                         let next: LensShape = (viewModel.magnifier.config.shape == .circle) ? .roundedRect : .circle
                         viewModel.patchMagnifier(MagnifierConfigPatch(shape: next), flash: true)
-                    }
-
-                    opticalToggleCard(
-                        icon: viewModel.magnifier.config.placement == .centered ? "scope" : "arrow.up.right.square",
-                        title: viewModel.magnifier.config.placement.displayName,
-                        subtitle: "跟随方式",
-                        active: viewModel.magnifier.config.placement == .smartOffset
-                    ) {
-                        let next: LensPlacementMode = (viewModel.magnifier.config.placement == .centered) ? .smartOffset : .centered
-                        viewModel.patchMagnifier(MagnifierConfigPatch(placement: next), flash: true)
                     }
 
                     opticalToggleCard(
@@ -910,12 +972,12 @@ struct OpticsDeckView: View {
 
                 Label(
                     viewModel.magnifier.config.enabled
-                        ? "点击穿透 · 自排除防套娃 · \(viewModel.magnifier.targetFPS)Hz"
+                        ? (viewModel.magnifier.config.pinned ? "已钉在原地 · 鼠标可自由点击 · \(viewModel.magnifier.targetFPS)Hz" : "点击穿透 · 自排除防套娃 · \(viewModel.magnifier.targetFPS)Hz")
                         : "已暂停采集 · 0% 额外 GPU 占用",
                     systemImage: "checkmark.shield"
                 )
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundColor(BoundlessTheme.mistSlate.opacity(0.85))
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(BoundlessTheme.mistSlate.opacity(0.82))
             }
             .padding(14)
         }
@@ -926,13 +988,14 @@ struct OpticsDeckView: View {
         title: String,
         subtitle: String,
         active: Bool,
+        accent: Color = BoundlessTheme.opticCyan,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 3) {
                 Image(systemName: icon)
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundColor(active ? BoundlessTheme.opticCyan : BoundlessTheme.porcelainInk)
+                    .foregroundColor(active ? accent : BoundlessTheme.porcelainInk)
                 Text(title)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(BoundlessTheme.porcelainInk)
@@ -946,10 +1009,10 @@ struct OpticsDeckView: View {
             .padding(9)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(active ? BoundlessTheme.opticCyan.opacity(0.12) : BoundlessTheme.surfaceQuiet)
+                    .fill(active ? accent.opacity(0.13) : BoundlessTheme.surfaceQuiet)
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(active ? BoundlessTheme.opticCyan.opacity(0.38) : Color.clear, lineWidth: 0.7)
+                            .strokeBorder(active ? accent.opacity(0.42) : Color.clear, lineWidth: 0.7)
                     )
             )
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -958,13 +1021,14 @@ struct OpticsDeckView: View {
     }
 }
 
-/// Interactive proportional mini-screen pad for dragging exact magnifier area.
+/// Interactive proportional mini-screen pad for dragging exact reading-pane area (region-first, supports up to 1280×820).
 struct SpatialLensSizerPad: View {
     let lensWidth: Double
     let lensHeight: Double
     let zoomFactor: Double
     let shape: LensShape
     let enabled: Bool
+    var pinned: Bool = false
     let displayWidth: Double
     let displayHeight: Double
     let onResize: (Double, Double) -> Void
@@ -972,15 +1036,17 @@ struct SpatialLensSizerPad: View {
     @State private var dragBaseSize: CGSize?
 
     var body: some View {
+        let accent = pinned ? BoundlessTheme.focalAmber : BoundlessTheme.opticCyan
+
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("拖拽右下角调整视野大小")
+                Text("拖拽右下角调节阅读画幅")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundColor(BoundlessTheme.porcelainInk)
                 Spacer()
-                Text(String(format: "%d×%d pt · %.1f×", Int(lensWidth), Int(lensHeight), zoomFactor))
+                Text("\(Int(lensWidth.rounded()))×\(Int(lensHeight.rounded())) pt · \(MagnifierConfig.formatZoom(zoomFactor))")
                     .font(BoundlessTheme.monoCaption(10.5))
-                    .foregroundColor(BoundlessTheme.opticCyan)
+                    .foregroundColor(accent)
             }
 
             GeometryReader { geo in
@@ -988,8 +1054,8 @@ struct SpatialLensSizerPad: View {
                 let padH = geo.size.height
                 let effW = (shape == .circle) ? min(MagnifierConfig.maxHeight, max(MagnifierConfig.minHeight, (lensWidth + lensHeight) * 0.5)) : lensWidth
                 let effH = (shape == .circle) ? effW : lensHeight
-                let boxW = max(36, min(padW - 20, padW * CGFloat(effW / displayWidth) * 1.45))
-                let boxH = max(26, min(padH - 16, padH * CGFloat(effH / displayHeight) * 1.45))
+                let boxW = max(36, min(padW - 18, padW * CGFloat(effW / displayWidth)))
+                let boxH = max(24, min(padH - 14, padH * CGFloat(effH / displayHeight)))
 
                 ZStack {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -1005,30 +1071,43 @@ struct SpatialLensSizerPad: View {
                             p.move(to: CGPoint(x: x, y: 6))
                             p.addLine(to: CGPoint(x: x, y: padH - 6))
                         }
-                        for j in 1..<3 {
-                            let y = padH * CGFloat(j) / 3.0
+                        for j in 1..<4 {
+                            let y = padH * CGFloat(j) / 4.0
                             p.move(to: CGPoint(x: 6, y: y))
                             p.addLine(to: CGPoint(x: padW - 6, y: y))
                         }
                     }
-                    .stroke(BoundlessTheme.prismEdge.opacity(0.05), lineWidth: 0.65)
+                    .stroke(BoundlessTheme.prismEdge.opacity(0.055), lineWidth: 0.65)
                     .allowsHitTesting(false)
 
                     let radius: CGFloat = (shape == .circle) ? min(boxW, boxH) * 0.5 : 9
                     ZStack(alignment: .bottomTrailing) {
                         RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .fill(enabled ? BoundlessTheme.opticCyan.opacity(0.15) : Color.white.opacity(0.06))
+                            .fill(enabled ? accent.opacity(0.16) : Color.white.opacity(0.06))
                             .overlay(
                                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                                     .strokeBorder(
-                                        enabled ? BoundlessTheme.opticCyan.opacity(0.85) : BoundlessTheme.mistSlate.opacity(0.6),
-                                        lineWidth: 1.2
+                                        enabled ? accent.opacity(0.88) : BoundlessTheme.mistSlate.opacity(0.6),
+                                        lineWidth: pinned ? 1.5 : 1.2
                                     )
                             )
                             .overlay {
-                                Text(enabled ? String(format: "%.1f×", zoomFactor) : "已关")
-                                    .font(BoundlessTheme.displayMetric(12))
-                                    .foregroundColor(BoundlessTheme.porcelainInk)
+                                if enabled {
+                                    VStack(spacing: 1) {
+                                        Text("\(Int(effW.rounded()))×\(Int(effH.rounded()))")
+                                            .font(BoundlessTheme.displayMetric(boxH > 50 ? 12.5 : 10))
+                                            .foregroundColor(BoundlessTheme.porcelainInk)
+                                        if boxH > 46 {
+                                            Text(pinned ? "已钉住 · \(MagnifierConfig.formatZoom(zoomFactor))" : "轻放大 \(MagnifierConfig.formatZoom(zoomFactor))")
+                                                .font(.system(size: 9, weight: .medium))
+                                                .foregroundColor(accent.opacity(0.92))
+                                        }
+                                    }
+                                } else {
+                                    Text("已关")
+                                        .font(BoundlessTheme.displayMetric(11))
+                                        .foregroundColor(BoundlessTheme.mistSlate)
+                                }
                             }
 
                         Circle()
@@ -1048,10 +1127,10 @@ struct SpatialLensSizerPad: View {
                                             dragBaseSize = CGSize(width: lensWidth, height: lensHeight)
                                         }
                                         let base = dragBaseSize ?? CGSize(width: lensWidth, height: lensHeight)
-                                        let scaleX = displayWidth / Double(max(1, padW)) / 1.45
-                                        let scaleY = displayHeight / Double(max(1, padH)) / 1.45
-                                        let nextW = min(MagnifierConfig.maxWidth, max(MagnifierConfig.minWidth, base.width + Double(val.translation.width) * scaleX * 1.6))
-                                        let nextH = min(MagnifierConfig.maxHeight, max(MagnifierConfig.minHeight, base.height + Double(val.translation.height) * scaleY * 1.6))
+                                        let scaleX = displayWidth / Double(max(1, padW))
+                                        let scaleY = displayHeight / Double(max(1, padH))
+                                        let nextW = min(MagnifierConfig.maxWidth, max(MagnifierConfig.minWidth, base.width + Double(val.translation.width) * scaleX * 1.9))
+                                        let nextH = min(MagnifierConfig.maxHeight, max(MagnifierConfig.minHeight, base.height + Double(val.translation.height) * scaleY * 1.9))
                                         onResize(nextW, nextH)
                                     }
                                     .onEnded { _ in
@@ -1062,20 +1141,19 @@ struct SpatialLensSizerPad: View {
                     .frame(width: boxW, height: boxH)
                 }
             }
-            .frame(height: 106)
+            .frame(height: 102)
         }
     }
 }
 
-// MARK: - Facet: Core / Settings Deck
+// MARK: - Facet 3: Core / Settings Deck
 
 struct CoreDeckView: View {
     @ObservedObject var viewModel: BoundlessViewModel
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 11) {
-                // 1. Desktop Floating Orb Policy
+            VStack(alignment: .leading, spacing: 9) {
                 VStack(alignment: .leading, spacing: 7) {
                     Text("桌面小光球")
                         .font(.system(size: 11.5, weight: .semibold))
@@ -1086,7 +1164,6 @@ struct CoreDeckView: View {
 
                 Rectangle().fill(BoundlessTheme.hairline).frame(height: 1)
 
-                // 2. System Permissions & Engine Health
                 VStack(alignment: .leading, spacing: 6) {
                     Text("权限与引擎")
                         .font(.system(size: 11.5, weight: .semibold))
@@ -1115,7 +1192,6 @@ struct CoreDeckView: View {
                     )
                 }
 
-                // 3. Optional Peripherals
                 VStack(alignment: .leading, spacing: 7) {
                     HStack {
                         Text("外设触发")
@@ -1180,7 +1256,6 @@ struct CoreDeckView: View {
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(BoundlessTheme.surfaceQuiet))
 
-                // 4. Extensible L1 AI Decision API
                 VStack(alignment: .leading, spacing: 7) {
                     HStack {
                         VStack(alignment: .leading, spacing: 1) {
@@ -1252,7 +1327,7 @@ struct CoreDeckView: View {
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(BoundlessTheme.surfaceQuiet))
 
                 HStack {
-                    Text("端口 \(viewModel.health.port) · 独立隔离实例")
+                    Text("端口 \(String(viewModel.health.port)) · 独立隔离实例")
                         .font(BoundlessTheme.monoCaption(9.5))
                         .foregroundColor(BoundlessTheme.mistSlate.opacity(0.7))
                     Spacer()
@@ -1306,7 +1381,7 @@ struct CoreDeckView: View {
             }
         }
         .padding(.horizontal, 9)
-        .padding(.vertical, 7)
+        .padding(.vertical, 5.5)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(BoundlessTheme.surfaceQuiet))
     }
 

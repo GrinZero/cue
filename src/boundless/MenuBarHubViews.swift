@@ -139,7 +139,7 @@ struct MenuBarHubRootView: View {
             Text(
                 viewModel.hasMissingPermission
                     ? "部分权限待开启"
-                    : "已就绪 · 端口 \(viewModel.health.port)"
+                    : "已就绪 · 端口 \(String(viewModel.health.port))"
             )
             .font(BoundlessTheme.monoCaption(10))
             .foregroundColor(BoundlessTheme.mistSlate)
@@ -286,23 +286,33 @@ private struct OpticalHeroBanner: View {
 
                 Spacer(minLength: 4)
 
-                // Hero quick magnifier lens toggle
+                // Hero quick reading-pane toggle (region-first)
                 Button(action: { viewModel.toggleMagnifier() }) {
                     VStack(spacing: 2) {
-                        Image(systemName: viewModel.magnifier.config.enabled ? "viewfinder" : "magnifyingglass")
+                        Image(systemName: viewModel.magnifier.config.enabled ? (viewModel.magnifier.config.pinned ? "pin.fill" : "viewfinder") : "magnifyingglass")
                             .font(.system(size: 13, weight: .semibold))
-                        Text(String(format: "%.1f×", viewModel.magnifier.config.zoomFactor))
-                            .font(BoundlessTheme.displayMetric(10.5))
+                        Text(viewModel.magnifier.config.enabled ? viewModel.magnifier.config.formattedZoom : "视窗")
+                            .font(BoundlessTheme.displayMetric(10))
                     }
-                    .foregroundColor(viewModel.magnifier.config.enabled ? BoundlessTheme.opticCyan : BoundlessTheme.porcelainInk.opacity(0.85))
-                    .frame(width: 50, height: 44)
+                    .foregroundColor(
+                        viewModel.magnifier.config.enabled
+                            ? (viewModel.magnifier.config.pinned ? BoundlessTheme.focalAmber : BoundlessTheme.opticCyan)
+                            : BoundlessTheme.porcelainInk.opacity(0.85)
+                    )
+                    .frame(width: 52, height: 44)
                     .background(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(viewModel.magnifier.config.enabled ? BoundlessTheme.opticCyan.opacity(0.18) : Color.white.opacity(0.08))
+                            .fill(
+                                viewModel.magnifier.config.enabled
+                                    ? (viewModel.magnifier.config.pinned ? BoundlessTheme.focalAmber : BoundlessTheme.opticCyan).opacity(0.16)
+                                    : Color.white.opacity(0.08)
+                            )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .strokeBorder(
-                                        viewModel.magnifier.config.enabled ? BoundlessTheme.opticCyan.opacity(0.50) : BoundlessTheme.prismEdge.opacity(0.16),
+                                        viewModel.magnifier.config.enabled
+                                            ? (viewModel.magnifier.config.pinned ? BoundlessTheme.focalAmber : BoundlessTheme.opticCyan).opacity(0.48)
+                                            : BoundlessTheme.prismEdge.opacity(0.16),
                                         lineWidth: 0.75
                                     )
                             )
@@ -310,7 +320,7 @@ private struct OpticalHeroBanner: View {
                     .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help("开关光标放大镜 (⌥⌘Z)")
+                .help("开关阅读视窗 (⌥⌘Z)")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 12)
@@ -341,7 +351,7 @@ private struct HubOverviewPane: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 if viewModel.hasMissingPermission {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -435,16 +445,16 @@ private struct HubOverviewPane: View {
                         ],
                         spacing: 6
                     ) {
-                        quickActionTile(icon: "circle", title: "圆形镜片", active: viewModel.magnifier.config.enabled && viewModel.magnifier.config.shape == .circle) {
-                            viewModel.patchMagnifier(MagnifierConfigPatch(enabled: true, shape: .circle), flash: true)
+                        quickActionTile(icon: viewModel.magnifier.config.pinned ? "pin.fill" : "pin", title: viewModel.magnifier.config.pinned ? "取消钉住" : "钉在原地", active: viewModel.magnifier.config.pinned) {
+                            viewModel.toggleMagnifierPinned()
                         }
-                        quickActionTile(icon: "rectangle.roundedtop", title: "圆角视窗", active: viewModel.magnifier.config.enabled && viewModel.magnifier.config.shape == .roundedRect) {
-                            viewModel.patchMagnifier(MagnifierConfigPatch(enabled: true, shape: .roundedRect), flash: true)
+                        quickActionTile(icon: "rectangle.roundedtop", title: "半屏大窗", active: viewModel.magnifier.config.activePreset == .large) {
+                            viewModel.applyMagnifierPreset(.large)
                         }
                         quickActionTile(icon: "sparkles", title: "文字锐化", active: viewModel.magnifier.config.crispPixelMode) {
                             viewModel.patchMagnifier(MagnifierConfigPatch(crispPixelMode: !viewModel.magnifier.config.crispPixelMode), flash: true)
                         }
-                        quickActionTile(icon: "arrow.up.left.and.arrow.down.right", title: "放大视野", active: false) {
+                        quickActionTile(icon: "arrow.up.left.and.arrow.down.right", title: "调整画幅", active: false) {
                             viewModel.hubTab = .optics
                         }
                         quickActionTile(icon: "waveform.path.ecg", title: "意图矩阵", active: false) {
@@ -462,11 +472,12 @@ private struct HubOverviewPane: View {
 
     private var magnifierControlCard: some View {
         let on = viewModel.magnifier.config.enabled
+        let pinned = viewModel.magnifier.config.pinned
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Image(systemName: on ? "viewfinder" : "magnifyingglass")
+                Image(systemName: on ? (pinned ? "pin.fill" : "viewfinder") : "magnifyingglass")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(on ? BoundlessTheme.opticCyan : BoundlessTheme.mistSlate)
+                    .foregroundColor(on ? (pinned ? BoundlessTheme.focalAmber : BoundlessTheme.opticCyan) : BoundlessTheme.mistSlate)
                 Spacer()
                 Button(action: { viewModel.toggleMagnifier() }) {
                     Text(on ? "开" : "关")
@@ -481,25 +492,25 @@ private struct HubOverviewPane: View {
             }
 
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(String(format: "%.1f×", viewModel.magnifier.config.zoomFactor))
-                    .font(BoundlessTheme.displayMetric(18))
+                Text(viewModel.magnifier.config.formattedSize)
+                    .font(BoundlessTheme.displayMetric(15.5))
                     .foregroundColor(BoundlessTheme.porcelainInk)
+                    .lineLimit(1)
                 Spacer()
-                HStack(spacing: 4) {
+                HStack(spacing: 3) {
                     miniStepButton("minus") {
-                        viewModel.stepMagnifierZoom(-0.3)
+                        viewModel.stepMagnifierArea(deltaWidth: -64, deltaHeight: -40)
                     }
                     miniStepButton("plus") {
                         if !on {
                             viewModel.patchMagnifier(MagnifierConfigPatch(enabled: true), flash: false)
                         }
-                        viewModel.stepMagnifierZoom(0.3)
+                        viewModel.stepMagnifierArea(deltaWidth: 64, deltaHeight: 40)
                     }
                 }
             }
 
-            let s = viewModel.magnifier.config.effectiveLensSize
-            Text("镜片 \(Int(s.width))×\(Int(s.height)) · \(viewModel.magnifier.targetFPS)Hz")
+            Text("\(pinned ? "已钉住" : "跟随中") · 轻放大 \(viewModel.magnifier.config.formattedZoom) · \(viewModel.magnifier.targetFPS)Hz")
                 .font(.system(size: 9.5))
                 .foregroundColor(BoundlessTheme.mistSlate)
                 .lineLimit(1)
@@ -508,10 +519,10 @@ private struct HubOverviewPane: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(on ? BoundlessTheme.opticCyan.opacity(0.09) : BoundlessTheme.surfaceQuiet)
+                .fill(on ? (pinned ? BoundlessTheme.focalAmber : BoundlessTheme.opticCyan).opacity(0.09) : BoundlessTheme.surfaceQuiet)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(on ? BoundlessTheme.opticCyan.opacity(0.32) : BoundlessTheme.hairline, lineWidth: 0.7)
+                        .strokeBorder(on ? (pinned ? BoundlessTheme.focalAmber : BoundlessTheme.opticCyan).opacity(0.32) : BoundlessTheme.hairline, lineWidth: 0.7)
                 )
         )
     }
@@ -602,7 +613,7 @@ private struct HubOverviewPane: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 48)
+            .frame(height: 44)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(active ? BoundlessTheme.opticCyan.opacity(0.12) : BoundlessTheme.surfaceQuiet)

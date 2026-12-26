@@ -39,7 +39,8 @@ final class MenuBarHubController {
 
     init(viewModel: BoundlessViewModel) {
         self.viewModel = viewModel
-        self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        self.statusItem = NSStatusBar.system.statusItem(withLength: 26)
+        self.statusItem.isVisible = true
 
         let size = BoundlessTheme.hubWindowSize
         let p = MenuBarHubPanel(
@@ -182,21 +183,22 @@ final class MenuBarHubController {
         let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let fullFrame = screen?.frame ?? vf
 
-        var x: CGFloat
-        var y: CGFloat
+        // Fallback neatly to top-right beneath menu bar whenever statusItem frame isn't laid out yet.
+        var x: CGFloat = vf.maxX - size.width + pad - 14
+        var y: CGFloat = vf.maxY - size.height + pad - 8
 
-        if let btnFrame = statusButtonFrameOnScreen {
-            // Align panel right edge comfortably with status icon center (clean macOS popover balance)
-            x = btnFrame.midX - size.width * 0.65
+        if let btnFrame = statusButtonFrameOnScreen,
+           btnFrame.width >= 10,
+           btnFrame.minX > vf.minX + 60,
+           btnFrame.maxX <= fullFrame.maxX + 2,
+           btnFrame.maxY >= vf.maxY - 6 {
+            x = btnFrame.midX - size.width * 0.55
             y = btnFrame.minY - size.height + pad - 6
-        } else {
-            x = vf.maxX - size.width + pad - 12
-            y = fullFrame.maxY - 28 - size.height + pad
         }
 
         // Clamp cleanly inside visible screen bounds
         x = min(vf.maxX - size.width + pad - 8, max(vf.minX - pad + 8, x))
-        y = max(vf.minY - pad + 8, y)
+        y = max(vf.minY - pad + 8, min(vf.maxY - size.height + pad - 4, y))
         panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
     }
 

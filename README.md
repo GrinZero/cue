@@ -27,9 +27,9 @@ Without `make`, invoke `./scripts/build.sh`, `./scripts/start.sh`, and `./script
 
 | Mode | Size / Footprint | What It Does |
 | --- | --- | --- |
-| **Ambient Capsule** | `324×60 pt` frameless glass | Live `Fn` acoustic ring (click to cycle Live / Preview / Pause), last-intent banner (click to expand deck), magnifier toggle & scroll-wheel zoom |
-| **Optical Micro-Deck** | `384×530 pt` expandable | Built-in `VCM1-INT8` neural playground, 12 voice command rules, interactive magnifier viewfinder presets, permission health & optional L1 AI fallback |
-| **Boundless Magnifier** | Click-through `60/6/3/0Hz` | Native `ScreenCaptureKit` zoom lens (`1.3×–6.0×`) with self-exclusion (no mirror recursion) and automatic panel parking |
+| **Ambient Capsule** | `336×60 pt` frameless glass | Live `Fn` acoustic ring (click to cycle Live / Preview / Pause), last-intent banner (click to expand deck), reading-pane size badge toggle & scroll-wheel area resize |
+| **Optical Micro-Deck** | `392×568 pt` expandable | Built-in `VCM1-INT8` neural playground, 12 voice command rules, region-first 1:1 viewfinder pad & pin-in-place reading controls, permission health & optional L1 AI fallback |
+| **Boundless Magnifier** | Click-through `60/6/3/0Hz` | Native `ScreenCaptureKit` region-first reading pane (`220×140`–`1280×820 pt`, gentle default `1.45×` within `1.15×–2.20×`), pin-in-place mode, self-exclusion & panel parking |
 
 ### Voice Commands & Global Shortcuts
 
@@ -39,8 +39,8 @@ Voice commands work alongside WeType (`微信输入法`): speak a short atomic c
 | --- | --- |
 | **Editing commands** | 粘贴 `⌘V` · 复制 `⌘C` · 剪切 `⌘X` · 全选 `⌘A` · 撤销 `⌘Z` · 重做 `⌘⇧Z` · 保存 `⌘S` |
 | **Flow commands** | 发送/回车 `↵` · 换行 `⇧↵` · 粘贴并发送 `⌘V+↵` · 贴图 `F3` · 截图 `F1` |
-| **Magnifier voice intents** | 打开放大镜 · 关闭放大镜 · 放大一点 · 缩小一点 · 视野大一点 · 圆形放大镜 |
-| **Magnifier hotkeys** | `⌥⌘Z` toggle · `⌥⌘=` / `⌥⌘-` zoom · `⌥⌘]` / `⌥⌘[` lens size · `⌥⌘,` expand/collapse deck |
+| **Magnifier voice intents** | 打开放大镜 · 关闭放大镜 · 放大一点 / 区域大一点 / 你这块的区域可以大一点（撑大区域） · 小一点 / 区域小一点 · 钉住 / 锁住这块 · 取消钉住 / 跟着鼠标 · 字大一点 / 倍率高一点（轻倍率微调） · 圆形放大镜 |
+| **Magnifier hotkeys** | `⌥⌘Z` toggle · `⌥⌘]` / `⌥⌘[` pane area · `⌥⌘P` pin / follow cursor · `⌥⌘=` / `⌥⌘-` gentle zoom · `⌥⌘,` expand/collapse deck |
 
 ## Install & Auto-Start
 

@@ -138,21 +138,21 @@ public final class BoundlessLensWindowController {
         reticle.opacity = 0.0
         root.layer?.addSublayer(reticle)
 
-        // 7. Transient optical readout badge (`2.2× · 360×230`)
-        let badge = NSView(frame: NSRect(x: 0, y: 0, width: 136, height: 26))
+        // 7. Region-first optical readout badge (`560×360 · 1.45×` or `已钉住 · 560×360`)
+        let badge = NSView(frame: NSRect(x: 0, y: 0, width: 156, height: 26))
         badge.wantsLayer = true
-        badge.layer?.backgroundColor = Self.glassVoid.withAlphaComponent(0.82).cgColor
+        badge.layer?.backgroundColor = Self.glassVoid.withAlphaComponent(0.84).cgColor
         badge.layer?.cornerRadius = 13.0
         badge.layer?.cornerCurve = .continuous
-        badge.layer?.borderWidth = 0.8
+        badge.layer?.borderWidth = 0.85
         badge.layer?.borderColor = Self.opticCyan.withAlphaComponent(0.55).cgColor
         badge.alphaValue = 0.0
 
-        let label = NSTextField(labelWithString: "2.2× · 360×230")
+        let label = NSTextField(labelWithString: "560×360 · 1.45×")
         label.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
         label.textColor = Self.porcelainInk
         label.alignment = .center
-        label.frame = NSRect(x: 10, y: 4, width: 116, height: 18)
+        label.frame = NSRect(x: 10, y: 4, width: 136, height: 18)
         badge.addSubview(label)
         root.addSubview(badge)
 
@@ -227,8 +227,14 @@ public final class BoundlessLensWindowController {
             reticleLayer.opacity = 0.0
         }
 
-        if layout.isParkedForControlPanel {
+        if layout.isPinned {
+            prismEdgeLayer.borderColor = Self.focalAmber.withAlphaComponent(0.55).cgColor
             showCalibrationOverlay(config: config, autoFade: false)
+        } else {
+            prismEdgeLayer.borderColor = Self.prismWhite.withAlphaComponent(0.42).cgColor
+            if layout.isParkedForControlPanel {
+                showCalibrationOverlay(config: config, autoFade: false)
+            }
         }
 
         CATransaction.commit()
@@ -275,13 +281,21 @@ public final class BoundlessLensWindowController {
     private func showCalibrationOverlay(config: MagnifierConfig, autoFade: Bool) {
         calibrationFadeWorkItem?.cancel()
 
-        let size = config.effectiveLensSize
-        let text = String(format: "%.1f× · %d×%d", config.zoomFactor, Int(size.width.rounded()), Int(size.height.rounded()))
+        let text: String
+        if config.pinned {
+            text = "已钉住 · \(config.formattedSize) · \(config.formattedZoom)"
+            badgeContainer.layer?.borderColor = Self.focalAmber.withAlphaComponent(0.75).cgColor
+            fresnelRingLayer.strokeColor = Self.focalAmber.withAlphaComponent(0.65).cgColor
+        } else {
+            text = "\(config.formattedSize) · \(config.formattedZoom)"
+            badgeContainer.layer?.borderColor = Self.opticCyan.withAlphaComponent(0.55).cgColor
+            fresnelRingLayer.strokeColor = Self.opticCyan.withAlphaComponent(0.88).cgColor
+        }
         badgeLabel.stringValue = text
         badgeLabel.sizeToFit()
-        let badgeW = max(122.0, badgeLabel.frame.width + 22.0)
+        let badgeW = max(136.0, badgeLabel.frame.width + 24.0)
         badgeContainer.frame.size = NSSize(width: badgeW, height: 26.0)
-        badgeLabel.frame = NSRect(x: 11.0, y: 4.0, width: badgeW - 22.0, height: 18.0)
+        badgeLabel.frame = NSRect(x: 12.0, y: 4.0, width: badgeW - 24.0, height: 18.0)
         positionBadge(in: rootView.bounds, shape: config.shape)
 
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
