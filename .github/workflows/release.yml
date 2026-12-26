@@ -109,7 +109,7 @@ jobs:
       - name: Verify Cue.app bundle & release artifacts
         run: |
           set -euo pipefail
-          test -s build/Cue.app/Contents/Resources/voice_command_model.bin
+          test -s build/Cue.app/Contents/Resources/nsh/bundle.nshc
           test -s build/Cue.app/Contents/Info.plist
           PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/Cue.app/Contents/Info.plist)"
           if [ "$PLIST_VERSION" != "${{ steps.meta.outputs.version }}" ]; then

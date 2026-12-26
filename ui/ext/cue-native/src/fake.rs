@@ -1,0 +1,446 @@
+//! Deterministic in-memory backend for `nsh test` and non-macOS environments.
+//! Never touches hardware, EventTaps, TCC prompts, or disk configs.
+
+use std::sync::Mutex;
+
+use crate::types::*;
+
+pub(crate) struct FakeBackend {
+    state: Mutex<FakeState>,
+}
+
+struct FakeState {
+    generation: u64,
+    seq: u64,
+    running: bool,
+    snapshot: CueSnapshot,
+}
+
+impl FakeBackend {
+    pub(crate) fn new(model_size_bytes: u32) -> Self {
+        let mut snap = default_snapshot(model_size_bytes);
+        snap.generation = 1;
+        snap.seq = 1;
+        Self {
+            state: Mutex::new(FakeState {
+                generation: 1,
+                seq: 1,
+                running: false,
+                snapshot: snap,
+            }),
+        }
+    }
+
+    pub(crate) fn start(&self) -> CueSnapshot {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !g.running {
+            g.running = true;
+            g.snapshot.running = true;
+            g.snapshot.no_tap_mode = true;
+        }
+        g.seq += 1;
+        g.snapshot.seq = g.seq;
+        g.snapshot.generation = g.generation;
+        g.snapshot.clone()
+    }
+
+    pub(crate) fn snapshot(&self) -> CueSnapshot {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.seq += 1;
+        g.snapshot.seq = g.seq;
+        g.snapshot.clone()
+    }
+
+    pub(crate) fn predict(&self, input: PredictInput) -> PredictResult {
+        let trimmed = input.text.trim().to_string();
+        if trimmed.is_empty() {
+            return PredictResult {
+                input_text: String::new(),
+                canonical_name: "PASS_DICTATION".into(),
+                display_name: "静默放行 (普通口述)".into(),
+                shortcut: "—".into(),
+                confidence: 1.0,
+                pass_prob: 1.0,
+                ..Default::default()
+            };
+        }
+        if trimmed.contains("放大镜") {
+            return PredictResult {
+                input_text: trimmed,
+                is_magnifier_intent: true,
+                canonical_name: "MAGNIFIER_ENABLE".into(),
+                display_name: "开启阅读视窗".into(),
+                shortcut: "⌥⌘Z".into(),
+                confidence: 0.99,
+                pass_prob: 0.01,
+                phonemes: vec!["f".into(), "ang".into(), "d".into(), "a".into()],
+                latency_ms: 0.12,
+                would_execute: true,
+                top3: vec![PredictTopItem {
+                    canonical_name: "MAGNIFIER_ENABLE".into(),
+                    display_name: "开启阅读视窗".into(),
+                    shortcut: "⌥⌘Z".into(),
+                    prob: 0.99,
+                }],
+                ..Default::default()
+            };
+        }
+        if trimmed.contains("贴一下") || trimmed.contains("粘贴") {
+            return PredictResult {
+                input_text: trimmed,
+                is_magnifier_intent: false,
+                canonical_name: "PASTE".into(),
+                display_name: "粘贴".into(),
+                shortcut: "⌘V".into(),
+                confidence: 0.97,
+                pass_prob: 0.01,
+                phonemes: vec!["zh".into(), "an".into(), "t".into(), "ie".into()],
+                latency_ms: 0.38,
+                would_execute: true,
+                top3: vec![PredictTopItem {
+                    canonical_name: "PASTE".into(),
+                    display_name: "粘贴".into(),
+                    shortcut: "⌘V".into(),
+                    prob: 0.97,
+                }],
+                ..Default::default()
+            };
+        }
+        if trimmed.contains("钉在屏幕上") || trimmed.contains("贴图") {
+            return PredictResult {
+                input_text: trimmed,
+                is_magnifier_intent: false,
+                canonical_name: "PIN_IMAGE".into(),
+                display_name: "贴图".into(),
+                shortcut: "F3".into(),
+                confidence: 0.96,
+                pass_prob: 0.02,
+                phonemes: vec!["t".into(), "ie".into(), "t".into(), "u".into()],
+                latency_ms: 0.41,
+                would_execute: true,
+                top3: vec![PredictTopItem {
+                    canonical_name: "PIN_IMAGE".into(),
+                    display_name: "贴图".into(),
+                    shortcut: "F3".into(),
+                    prob: 0.96,
+                }],
+                ..Default::default()
+            };
+        }
+        PredictResult {
+            input_text: trimmed,
+            canonical_name: "PASS_DICTATION".into(),
+            display_name: "静默放行 (普通口述)".into(),
+            shortcut: "—".into(),
+            confidence: 0.98,
+            pass_prob: 0.98,
+            phonemes: vec!["p".into(), "u".into(), "t".into(), "ong".into()],
+            latency_ms: 0.35,
+            would_execute: false,
+            top3: vec![PredictTopItem {
+                canonical_name: "PASS_DICTATION".into(),
+                display_name: "静默放行 (普通口述)".into(),
+                shortcut: "—".into(),
+                prob: 0.98,
+            }],
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn toggle_magnifier(&self) -> CueSnapshot {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.snapshot.magnifier.enabled = !g.snapshot.magnifier.enabled;
+        g.snapshot.magnifier.lens_visible = g.snapshot.magnifier.enabled;
+        g.snapshot.magnifier.target_fps = if g.snapshot.magnifier.enabled { 120 } else { 0 };
+        g.snapshot.magnifier.refresh_tier = if g.snapshot.magnifier.enabled {
+            "活跃跟随 120Hz".into()
+        } else {
+            "休眠 0Hz".into()
+        };
+        g.seq += 1;
+        g.snapshot.seq = g.seq;
+        g.snapshot.clone()
+    }
+
+    pub(crate) fn toggle_magnifier_pin(&self) -> CueSnapshot {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.snapshot.magnifier.pinned = !g.snapshot.magnifier.pinned;
+        if g.snapshot.magnifier.pinned {
+            g.snapshot.magnifier.enabled = true;
+            g.snapshot.magnifier.lens_visible = true;
+        }
+        g.seq += 1;
+        g.snapshot.seq = g.seq;
+        g.snapshot.clone()
+    }
+
+    pub(crate) fn patch_magnifier(&self, patch: MagnifierPatch) -> CueSnapshot {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let m = &mut g.snapshot.magnifier;
+        if let Some(v) = patch.enabled {
+            m.enabled = v;
+            m.lens_visible = v;
+            m.target_fps = if v { 120 } else { 0 };
+        }
+        if let Some(v) = patch.lens_width {
+            m.lens_width = v.clamp(220.0, 1440.0);
+        }
+        if let Some(v) = patch.lens_height {
+            m.lens_height = v.clamp(140.0, 900.0);
+        }
+        if let Some(v) = patch.zoom_factor {
+            m.zoom_factor = v.clamp(1.10, 2.20);
+        }
+        if let Some(v) = patch.shape {
+            m.shape = v;
+        }
+        if let Some(v) = patch.placement {
+            m.placement = v;
+        }
+        if let Some(v) = patch.crosshair {
+            m.crosshair = v;
+        }
+        if let Some(v) = patch.pinned {
+            m.pinned = v;
+        }
+        if let Some(v) = patch.crisp_pixel_mode {
+            m.crisp_pixel_mode = v;
+        }
+        refresh_mag_labels(m);
+        g.seq += 1;
+        g.snapshot.seq = g.seq;
+        g.snapshot.clone()
+    }
+
+    pub(crate) fn apply_preset(&self, preset: &str) -> CueSnapshot {
+        let (w, h) = match preset {
+            "compact" => (480.0, 300.0),
+            "large" => (1120.0, 700.0),
+            "codeStrip" => (1280.0, 420.0),
+            _ => (820.0, 520.0),
+        };
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.snapshot.magnifier.lens_width = w;
+        g.snapshot.magnifier.lens_height = h;
+        g.snapshot.magnifier.active_preset = Some(preset.to_string());
+        refresh_mag_labels(&mut g.snapshot.magnifier);
+        g.seq += 1;
+        g.snapshot.seq = g.seq;
+        g.snapshot.clone()
+    }
+
+    pub(crate) fn step_area(&self, dw: f64, dh: f64) -> CueSnapshot {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.snapshot.magnifier.lens_width = (g.snapshot.magnifier.lens_width + dw).clamp(220.0, 1440.0);
+        g.snapshot.magnifier.lens_height = (g.snapshot.magnifier.lens_height + dh).clamp(140.0, 900.0);
+        refresh_mag_labels(&mut g.snapshot.magnifier);
+        g.seq += 1;
+        g.snapshot.seq = g.seq;
+        g.snapshot.clone()
+    }
+
+    pub(crate) fn set_area_scale(&self, progress: f64) -> CueSnapshot {
+        let clamped = progress.clamp(0.0, 1.0);
+        let w = 220.0 + (1440.0 - 220.0) * clamped;
+        let h = (w / (820.0 / 520.0)).clamp(140.0, 900.0);
+        self.patch_magnifier(MagnifierPatch {
+            enabled: Some(true),
+            lens_width: Some(w),
+            lens_height: Some(h),
+            ..Default::default()
+        })
+    }
+
+    pub(crate) fn step_zoom(&self, delta: f64) -> CueSnapshot {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.snapshot.magnifier.zoom_factor = (g.snapshot.magnifier.zoom_factor + delta).clamp(1.10, 2.20);
+        refresh_mag_labels(&mut g.snapshot.magnifier);
+        g.seq += 1;
+        g.snapshot.seq = g.seq;
+        g.snapshot.clone()
+    }
+
+    pub(crate) fn set_orb_mode(&self, mode: &str) -> CueSnapshot {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.snapshot.orb_mode = mode.to_string();
+        g.seq += 1;
+        g.snapshot.seq = g.seq;
+        g.snapshot.clone()
+    }
+
+    pub(crate) fn cycle_core_mode(&self) -> CueSnapshot {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !g.snapshot.copilot_enabled {
+            g.snapshot.copilot_enabled = true;
+            g.snapshot.execution_mode = "live".into();
+        } else if g.snapshot.execution_mode == "live" {
+            g.snapshot.execution_mode = "preview".into();
+        } else {
+            g.snapshot.copilot_enabled = false;
+        }
+        g.seq += 1;
+        g.snapshot.seq = g.seq;
+        g.snapshot.clone()
+    }
+
+    pub(crate) fn patch_config(&self, patch: ConfigPatch) -> CueSnapshot {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(v) = patch.copilot_enabled {
+            g.snapshot.copilot_enabled = v;
+        }
+        if let Some(v) = patch.execution_mode {
+            g.snapshot.execution_mode = v;
+        }
+        if let Some(v) = patch.swap_buttons {
+            g.snapshot.mouse.swap_buttons = v;
+        }
+        if let Some(v) = patch.up_hold_fn_ms {
+            g.snapshot.mouse.up_hold_fn_ms = v.clamp(120, 350);
+        }
+        if let Some(v) = patch.down_hold_delete_ms {
+            g.snapshot.mouse.down_hold_delete_ms = v.clamp(150, 400);
+        }
+        if let Some(v) = patch.delete_repeat_ms {
+            g.snapshot.mouse.delete_repeat_ms = v.clamp(25, 120);
+        }
+        if let Some(v) = patch.chord_hold_esc_ms {
+            g.snapshot.mouse.chord_hold_esc_ms = v.clamp(150, 450);
+        }
+        g.snapshot.mouse.middle_button_passthrough = true;
+        g.seq += 1;
+        g.snapshot.seq = g.seq;
+        g.snapshot.clone()
+    }
+
+    pub(crate) fn toggle_command_rule(&self, canonical_name: &str) -> CueSnapshot {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        for rule in &mut g.snapshot.command_rules {
+            if rule.canonical_name == canonical_name {
+                rule.enabled = !rule.enabled;
+            }
+        }
+        g.seq += 1;
+        g.snapshot.seq = g.seq;
+        g.snapshot.clone()
+    }
+
+    pub(crate) fn shutdown(&self) {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.running = false;
+        g.snapshot.running = false;
+        g.generation += 1;
+    }
+}
+
+fn refresh_mag_labels(m: &mut CueMagnifierState) {
+    m.formatted_size = format!("{}×{}", m.lens_width.round() as i32, m.lens_height.round() as i32);
+    let scaled = m.zoom_factor * 10.0;
+    m.formatted_zoom = if (scaled - scaled.rounded_nearest()).abs() > 0.01 {
+        format!("{:.2}×", m.zoom_factor)
+    } else {
+        format!("{:.1}×", m.zoom_factor)
+    };
+}
+
+trait RoundExt {
+    fn rounded_nearest(self) -> Self;
+}
+impl RoundExt for f64 {
+    fn rounded_nearest(self) -> Self {
+        self.round()
+    }
+}
+
+fn default_snapshot(model_size_bytes: u32) -> CueSnapshot {
+    let rules = vec![
+        ("PASTE", "粘贴", "⌘V", false),
+        ("COPY", "复制", "⌘C", false),
+        ("CUT", "剪切", "⌘X", true),
+        ("SELECT_ALL", "全选", "⌘A", false),
+        ("UNDO", "撤销", "⌘Z", true),
+        ("REDO", "重做", "⌘⇧Z", false),
+        ("PIN_IMAGE", "贴图", "F3", false),
+        ("SCREENSHOT", "截图", "F1", false),
+        ("ENTER", "发送 / 回车", "↵", true),
+        ("NEWLINE", "换行", "⇧↵", false),
+        ("SAVE", "保存", "⌘S", false),
+        ("PASTE_AND_SEND", "粘贴并发送", "⌘V+↵", true),
+    ]
+    .into_iter()
+    .map(|(canonical, display, shortcut, high_risk)| CueCommandRule {
+        canonical_name: canonical.into(),
+        display_name: display.into(),
+        shortcut: shortcut.into(),
+        enabled: true,
+        confidence_threshold: 0.88,
+        high_risk_guard: high_risk,
+    })
+    .collect();
+
+    CueSnapshot {
+        generation: 1,
+        seq: 1,
+        running: false,
+        no_tap_mode: true,
+        copilot_enabled: true,
+        execution_mode: "live".into(),
+        is_listening: false,
+        pulse_banner: None,
+        is_pulse_amber: true,
+        orb_mode: "smartAuto".into(),
+        m575_online: true,
+        devices_count: 1,
+        permissions: CuePermissions {
+            accessibility: true,
+            screen_recording: true,
+            event_tap_active: false,
+        },
+        we_type: CueWeTypeStatus {
+            installed: true,
+            running: true,
+            overlay_visible: false,
+        },
+        model: CueModelInfo {
+            ready: true,
+            format: "VCM1-INT8".into(),
+            resource_name: "embedded://voice_command_model.bin".into(),
+            size_bytes: model_size_bytes,
+            vocab_size: 263,
+            d_model: 64,
+            num_commands: 13,
+            crc_verified: true,
+            error_message: None,
+        },
+        magnifier: CueMagnifierState {
+            enabled: false,
+            pinned: false,
+            lens_width: 820.0,
+            lens_height: 520.0,
+            zoom_factor: 1.25,
+            formatted_size: "820×520".into(),
+            formatted_zoom: "1.25×".into(),
+            shape: "roundedRect".into(),
+            placement: "centered".into(),
+            crosshair: "auto".into(),
+            crisp_pixel_mode: false,
+            active_preset: Some("balanced".into()),
+            area_scale_progress: 0.49,
+            permission_granted: true,
+            permission_state: "granted".into(),
+            refresh_tier: "休眠 0Hz".into(),
+            target_fps: 0,
+            lens_visible: false,
+            excluded_window_count: 1,
+        },
+        mouse: CueMouseConfig {
+            up_hold_fn_ms: 190,
+            down_hold_delete_ms: 240,
+            delete_repeat_ms: 45,
+            chord_hold_esc_ms: 240,
+            swap_buttons: false,
+            middle_button_passthrough: true,
+        },
+        command_rules: rules,
+        recent_sessions: vec![],
+    }
+}

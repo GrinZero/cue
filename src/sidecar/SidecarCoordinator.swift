@@ -581,8 +581,9 @@ final class SidecarCoordinator: @unchecked Sendable {
     private var config: SidecarConfig
     private let configPath: String
 
-    let model: PhonemeNeuralNet
+    let model: PhonemeNeuralNet?
     let modelMetadata: ModelMetadataInfo
+    let modelError: String?
     private let l1Client: L1DecisionClient
     private let rightPathASR: RightPathASRControlling
     private let clipboard: PasteboardControlling
@@ -650,33 +651,55 @@ final class SidecarCoordinator: @unchecked Sendable {
 
     init(
         config: SidecarConfig,
-        model: PhonemeNeuralNet,
+        model: PhonemeNeuralNet?,
         modelPath: String = "",
+        modelByteCount: Int? = nil,
+        modelError: String? = nil,
         configPath: String = SidecarConfig.defaultPath,
-        rightPathASR: RightPathASRControlling = RightPathASR()
+        rightPathASR: RightPathASRControlling = RightPathASR(),
+        enforceL1Disabled: Bool = false
     ) {
-        self.config = config
+        var effectiveConfig = config
+        if enforceL1Disabled {
+            effectiveConfig.l1Decision.enabled = false
+        }
+        self.config = effectiveConfig
         self.configPath = configPath
         self.model = model
-        let fileSize = (try? FileManager.default.attributesOfItem(atPath: modelPath)[.size] as? Int) ?? 0
-        self.modelMetadata = ModelMetadataInfo(
-            ready: true,
-            format: "VCM1-INT8",
-            filePath: modelPath,
-            fileSizeBytes: fileSize,
-            vocabSize: model.vocabSize,
-            dModel: model.dModel,
-            numCommands: model.numCommands,
-            crcVerified: true
-        )
-        self.l1Client = L1DecisionClient(config: config.l1Decision)
+        self.modelError = modelError
+        let fileSize = modelByteCount
+            ?? ((try? FileManager.default.attributesOfItem(atPath: modelPath)[.size] as? Int) ?? 0)
+        if let model = model {
+            self.modelMetadata = ModelMetadataInfo(
+                ready: true,
+                format: "VCM1-INT8",
+                filePath: modelPath,
+                fileSizeBytes: fileSize,
+                vocabSize: model.vocabSize,
+                dModel: model.dModel,
+                numCommands: model.numCommands,
+                crcVerified: true
+            )
+        } else {
+            self.modelMetadata = ModelMetadataInfo(
+                ready: false,
+                format: "VCM1-INT8",
+                filePath: modelPath,
+                fileSizeBytes: fileSize,
+                vocabSize: 0,
+                dModel: 0,
+                numCommands: 0,
+                crcVerified: false
+            )
+        }
+        self.l1Client = L1DecisionClient(config: effectiveConfig.l1Decision)
         self.rightPathASR = rightPathASR
         let pasteboard = SystemPasteboardController()
         self.clipboard = pasteboard
         self.rewriter = PostCommitRewriter(
             pasteboard: pasteboard,
-            backspaceDelayMs: config.backspaceDelayMs,
-            postBackspaceSettleMs: config.postBackspaceSettleMs
+            backspaceDelayMs: effectiveConfig.backspaceDelayMs,
+            postBackspaceSettleMs: effectiveConfig.postBackspaceSettleMs
         )
         self.hud = HudOverlayController()
         self.grayZoneEntries = Self.loadGrayZoneLog()
@@ -829,6 +852,27 @@ final class SidecarCoordinator: @unchecked Sendable {
     ) -> PlaygroundResult {
         let cfg = currentConfig()
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let model = model else {
+            return PlaygroundResult(
+                text: trimmed,
+                phonemes: [],
+                decisionCommand: VoiceCommand.passDictation.canonicalName,
+                decisionLabel: VoiceCommand.passDictation.displayName,
+                decisionShortcut: VoiceCommand.passDictation.shortcutDisplay,
+                rawTopCommand: VoiceCommand.passDictation.canonicalName,
+                rawTopLabel: VoiceCommand.passDictation.displayName,
+                rawTopProb: 1.0,
+                passProb: 1.0,
+                marginOverPass: 0.0,
+                thresholdUsed: cfg.confidenceThreshold,
+                probabilities: [],
+                top3: [],
+                latencyMs: 0.0,
+                guardrailRejection: "model_unavailable",
+                ruleDisabled: false,
+                wouldExecute: false
+            )
+        }
         let phonemes = model.tokenizer.textToPhonemeSymbols(trimmed)
         let rawDecision = model.predict(
             text: trimmed,
@@ -916,14 +960,7 @@ final class SidecarCoordinator: @unchecked Sendable {
                     return Unmanaged.passUnretained(event)
                 }
             }
-            guard let userInfo = userInfo else {
-                return Unmanaged.passUnretained(event)
-            }
-            let coord = Unmanaged<SidecarCoordinator>.fromOpaque(userInfo).takeUnretainedValue()
-            if coord.handleTapEvent(type: type, event: event) {
-                return nil
-            }
-            return Unmanaged.passUnretained(event)
+            return SidecarCoordinator.dispatchOuterEventTap(type: type, event: event, userInfo: userInfo)
         }
 
         guard let tap = CGEvent.tapCreate(
@@ -1000,6 +1037,29 @@ final class SidecarCoordinator: @unchecked Sendable {
         sessionLock.lock()
         activeSessions.removeAll()
         sessionLock.unlock()
+    }
+
+    /// Outer CGEventTap dispatch helper — enforces line-1 middle-button (`buttonNumber == 2`) physical passthrough
+    /// before any `userInfo` dereference, lock, log, or downstream state machine invocation.
+    @inline(__always)
+    static func dispatchOuterEventTap(
+        type: CGEventType,
+        event: CGEvent,
+        userInfo: UnsafeMutableRawPointer?
+    ) -> Unmanaged<CGEvent>? {
+        if type == .otherMouseDown || type == .otherMouseUp || type == .otherMouseDragged {
+            if event.getIntegerValueField(.mouseEventButtonNumber) == 2 {
+                return Unmanaged.passUnretained(event)
+            }
+        }
+        guard let userInfo = userInfo else {
+            return Unmanaged.passUnretained(event)
+        }
+        let coord = Unmanaged<SidecarCoordinator>.fromOpaque(userInfo).takeUnretainedValue()
+        if coord.handleTapEvent(type: type, event: event) {
+            return nil
+        }
+        return Unmanaged.passUnretained(event)
     }
 
     // MARK: - Event Tap Callback (Dual-Signal: Mouse btn 3/4 + Fn 63 + Fn-Wheel Magnifier)
@@ -1665,7 +1725,7 @@ final class SidecarCoordinator: @unchecked Sendable {
                     commitWaitMs: stabilized.waitMs,
                     commitStatus: commitStatusStr,
                     utteranceSource: utteranceSource,
-                    phonemes: self.model.tokenizer.textToPhonemeSymbols(utterance),
+                    phonemes: self.model?.tokenizer.textToPhonemeSymbols(utterance) ?? [],
                     top3: [],
                     probabilities: [],
                     neuralLatencyMs: 0.1,
@@ -1686,8 +1746,43 @@ final class SidecarCoordinator: @unchecked Sendable {
             }
 
             // 4. Run pure-Swift Phoneme Conv-GRU Neural Classifier + per-command rules + P0-1 Guardrail
-            let phonemes = self.model.tokenizer.textToPhonemeSymbols(utterance)
-            let rawDecision = self.model.predict(
+            guard let model = self.model else {
+                let degradedRecord = SessionRecord(
+                    id: sessionId,
+                    timestampMs: Int64(Date().timeIntervalSince1970 * 1000),
+                    triggerSource: session.triggerSource,
+                    holdDurationMs: Int(durationMs),
+                    appName: session.snapshot.appName.isEmpty ? "桌面" : session.snapshot.appName,
+                    bundleId: session.snapshot.bundleId,
+                    inTextField: session.snapshot.inTextField,
+                    beforeLength: beforeLen,
+                    beforeSelectionCount: beforeSelCount,
+                    insertedText: insertedText,
+                    insertedCharCount: insertedText.count,
+                    commitWaitMs: stabilized.waitMs,
+                    commitStatus: commitStatusStr,
+                    utteranceSource: utteranceSource,
+                    phonemes: [],
+                    top3: [],
+                    probabilities: [],
+                    neuralLatencyMs: 0,
+                    guardrailRejection: "model_unavailable",
+                    rawTopCommand: VoiceCommand.passDictation.canonicalName,
+                    rawTopProb: 1.0,
+                    passProb: 1.0,
+                    finalCommand: VoiceCommand.passDictation.canonicalName,
+                    finalLabel: VoiceCommand.passDictation.displayName,
+                    finalShortcut: "—",
+                    decisionSource: "pass_through",
+                    executionMode: cfg.executionMode.rawValue,
+                    actionKind: "pass",
+                    actionResult: "音素模型未就绪，已安全放行普通听写"
+                )
+                self.recordSession(degradedRecord)
+                return
+            }
+            let phonemes = model.tokenizer.textToPhonemeSymbols(utterance)
+            let rawDecision = model.predict(
                 text: utterance,
                 durationMs: durationMs,
                 hadSelection: session.snapshot.hadSelection,

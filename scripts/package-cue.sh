@@ -13,7 +13,7 @@ usage() {
 Usage: ./scripts/package-cue.sh [options]
 
 Options:
-  --version <ver>        Override CFBundleShortVersionString (e.g. 0.1.0 or v0.1.0)
+  --version <ver>        Override CFBundleShortVersionString (e.g. 2.0.0 or v2.0.0)
   --build-number <num>   Override CFBundleVersion (default: 1)
   --out-dir <dir>        Output directory for release artifacts (default: ./build/release)
   --rebuild              Force rebuilding build/Cue.app before packaging
@@ -84,10 +84,10 @@ if [ "$REBUILD" -eq 1 ] || [ ! -d "$APP_DIR" ] \
     fi
 fi
 
-# Verify .app bundle structure, neural weights, Info.plist, and ad-hoc code signature
+# Verify single-process NSH .app bundle structure, Info.plist, NSH bytecode bundle, and code signature
 BIN_PATH="$APP_DIR/Contents/MacOS/Cue"
 PLIST_PATH="$APP_DIR/Contents/Info.plist"
-MODEL_PATH="$APP_DIR/Contents/Resources/voice_command_model.bin"
+NSH_BUNDLE_PATH="$APP_DIR/Contents/Resources/nsh/bundle.nshc"
 
 if [ ! -x "$BIN_PATH" ]; then
     echo "[package] ERROR: Missing executable at $BIN_PATH" >&2
@@ -97,13 +97,18 @@ if [ ! -s "$PLIST_PATH" ]; then
     echo "[package] ERROR: Missing Info.plist at $PLIST_PATH" >&2
     exit 1
 fi
-if [ ! -s "$MODEL_PATH" ]; then
-    echo "[package] ERROR: Missing neural weights at $MODEL_PATH" >&2
+if [ ! -s "$NSH_BUNDLE_PATH" ]; then
+    echo "[package] ERROR: Missing NSH bytecode bundle at $NSH_BUNDLE_PATH" >&2
+    exit 1
+fi
+if [ ! -s "$APP_DIR/Contents/Resources/AppIcon.icns" ]; then
+    echo "[package] ERROR: Missing AppIcon.icns at $APP_DIR/Contents/Resources/AppIcon.icns" >&2
     exit 1
 fi
 
 echo "[package] Verifying code signature on $APP_DIR..."
 codesign --verify --deep --strict --verbose=2 "$APP_DIR"
+plutil -lint "$PLIST_PATH"
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST_PATH")"
 if [ -z "$VERSION" ]; then
@@ -133,7 +138,7 @@ ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$OUT_ZIP"
 
 echo "[package] Verifying ZIP archive extraction & signature..."
 ditto -x -k "$OUT_ZIP" "$VERIFY_DIR"
-test -s "$VERIFY_DIR/Cue.app/Contents/Resources/voice_command_model.bin"
+test -s "$VERIFY_DIR/Cue.app/Contents/Resources/nsh/bundle.nshc"
 codesign --verify --deep --strict "$VERIFY_DIR/Cue.app"
 
 echo "[package] Preparing DMG staging folder (Cue.app + /Applications symlink)..."

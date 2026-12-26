@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
 echo "[hygiene] Checking tracked files for forbidden artifacts..."
-FORBIDDEN="$(git ls-files | grep -E '^(build|dist)/|\.(png|jpg|jpeg|webp|gif|mov|mp4|log|lock|env|pem|key|p12|DS_Store)$' || true)"
+FORBIDDEN="$(git ls-files | grep -vE '^ui/assets/icons/' | grep -E '^(build|dist)/|\.(png|jpg|jpeg|webp|gif|mov|mp4|log|lock|env|pem|key|p12|DS_Store)$' || true)"
 if [ -n "$FORBIDDEN" ]; then
     echo "[hygiene] ERROR: Forbidden files tracked in Git:" >&2
     echo "$FORBIDDEN" >&2

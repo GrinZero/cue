@@ -1,0 +1,24 @@
+[package]
+name = "cue-native"
+version = "2.0.0"
+edition = "2024"
+publish = false
+description = "In-process native macOS module for Cue (CGEventTap, WeType AX diff, VCM1 phoneme neural net, 120Hz magnifier, 46pt orb)"
+
+[lib]
+name = "cue_native"
+path = "src/lib.rs"
+
+[dependencies]
+nsh-core = "0.8.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["sync", "macros"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos = { version = "0.8.0", default-features = false }
+
+[package.metadata.nsh.macos.infoPlist]
+NSMicrophoneUsageDescription = "Cue 需要访问麦克风以在桌面/非输入框场景下识别语音意图。"
+NSSpeechRecognitionUsageDescription = "Cue 使用本地语音识别器执行快捷意图，语音仅在本机处理。"
+NSScreenCaptureUsageDescription = "Cue 使用 ScreenCaptureKit 在光标周围实时局部放大屏幕细节，不保存或上传任何画面。"

@@ -945,13 +945,13 @@ private func testConfigAndL1() {
     check(p3 == nil, "L1 rejects unknown command outside allowlist")
 }
 
-// MARK: - 7. WorkbenchServer, Phoneme Symbols & Config Persistence Tests
+// MARK: - 7. Coordinator Inference, Phoneme Symbols, Degraded Model & Config Persistence Tests
 
-private func testWorkbenchBridge(modelPath: String) {
-    print("--- [7/7] Testing WorkbenchServer HTTP Routes, Phoneme Symbols & Config Persistence ---")
+private func testCoordinatorAndConfigPersistence(modelPath: String) {
+    print("--- [7/7] Testing Coordinator Playground, Degraded Fail-Closed Mode & Config Persistence ---")
 
     guard let model = try? PhonemeNeuralNet(contentsOf: URL(fileURLWithPath: modelPath)) else {
-        check(false, "Failed to load model for WorkbenchServer test")
+        check(false, "Failed to load model for Coordinator test")
         return
     }
 
@@ -974,47 +974,43 @@ private func testWorkbenchBridge(modelPath: String) {
     let symbols = model.tokenizer.textToPhonemeSymbols("粘贴")
     check(!symbols.isEmpty, "textToPhonemeSymbols produces non-empty phoneme sequence")
 
-    let coord = SidecarCoordinator(config: reloaded, model: model, modelPath: modelPath, configPath: tmpCfgPath)
-    let server = WorkbenchServer(port: 18765, coordinator: coord)
+    let coord = SidecarCoordinator(config: reloaded, model: model, modelPath: modelPath, configPath: tmpCfgPath, enforceL1Disabled: true)
+    let health = coord.buildHealthSnapshot(port: 0)
+    checkEqual(health.model.ready, true, "Health reports VCM1 model ready")
+    checkEqual(health.model.numCommands, 13, "Health reports 13 classes")
+    checkEqual(coord.currentConfig().l1Decision.enabled, false, "L1 external HTTPS client disabled by default in v1")
 
-    // Test GET /api/health
-    let (hStatus, hBody) = server.routeHTTP(method: "GET", path: "/api/health", body: Data())
-    checkEqual(hStatus, 200, "GET /api/health status 200")
-    let health = try? JSONDecoder().decode(HealthSnapshot.self, from: hBody)
-    check(health != nil, "GET /api/health decodes HealthSnapshot")
-    checkEqual(health?.model.ready, true, "Health reports VCM1 model ready")
-    checkEqual(health?.model.numCommands, 13, "Health reports 13 classes")
+    let res1 = coord.predictPlayground(text: "帮我贴一下", durationMs: 650, hadSelection: false, inTextField: true)
+    checkEqual(res1.decisionCommand, "PASTE", "Playground '帮我贴一下' -> PASTE")
+    checkEqual(res1.probabilities.count, 13, "Playground returns all 13 probabilities")
+    check(!res1.phonemes.isEmpty, "Playground returns phoneme sequence")
 
-    // Test POST /api/playground/predict (positive command)
-    let req1 = try! JSONEncoder().encode(PlaygroundRequest(text: "帮我贴一下", durationMs: 650, hadSelection: false, inTextField: true))
-    let (p1Status, p1Body) = server.routeHTTP(method: "POST", path: "/api/playground/predict", body: req1)
-    checkEqual(p1Status, 200, "POST /api/playground/predict status 200")
-    let res1 = try? JSONDecoder().decode(PlaygroundResult.self, from: p1Body)
-    checkEqual(res1?.decisionCommand, "PASTE", "Playground '帮我贴一下' -> PASTE")
-    checkEqual(res1?.probabilities.count, 13, "Playground returns all 13 probabilities")
-    check(!(res1?.phonemes.isEmpty ?? true), "Playground returns phoneme sequence")
+    let res2 = coord.predictPlayground(text: "粘贴后发送失败", durationMs: 900, hadSelection: false, inTextField: true)
+    checkEqual(res2.decisionCommand, "PASS_DICTATION", "Playground '粘贴后发送失败' safely passes dictation")
 
-    // Test POST /api/playground/predict (guardrail rejection)
-    let req2 = try! JSONEncoder().encode(PlaygroundRequest(text: "粘贴后发送失败", durationMs: 900, hadSelection: false, inTextField: true))
-    let (p2Status, p2Body) = server.routeHTTP(method: "POST", path: "/api/playground/predict", body: req2)
-    checkEqual(p2Status, 200, "POST /api/playground/predict negative status 200")
-    let res2 = try? JSONDecoder().decode(PlaygroundResult.self, from: p2Body)
-    checkEqual(res2?.decisionCommand, "PASS_DICTATION", "Playground '粘贴后发送失败' safely passes dictation")
-
-    // Test POST /api/config live update
     var nextCfg = reloaded
     nextCfg.executionMode = .live
     nextCfg.mouse.downHoldDeleteMs = 260
-    let cfgData = try! JSONEncoder().encode(nextCfg)
-    let (cStatus, _) = server.routeHTTP(method: "POST", path: "/api/config", body: cfgData)
-    checkEqual(cStatus, 200, "POST /api/config status 200")
+    _ = coord.updateConfig(nextCfg, persist: true)
     checkEqual(coord.currentConfig().executionMode, .live, "Coordinator live config updated to live")
     checkEqual(coord.currentConfig().mouse.downHoldDeleteMs, 260, "Coordinator mouse threshold updated")
 
-    // Test WebSocket framing helper
-    let frame = WorkbenchServer.makeWebSocketTextFrame(Data("hello".utf8))
-    checkEqual(frame[0], 0x81, "WS text frame FIN+opcode")
-    checkEqual(frame[1], 5, "WS text frame length")
+    // Degraded mode when model is nil (e.g. corrupted weights): fail-closed to PASS_DICTATION without crashing
+    let degradedCoord = SidecarCoordinator(
+        config: reloaded,
+        model: nil,
+        modelPath: "embedded://corrupted.bin",
+        modelByteCount: 64,
+        modelError: "crc_mismatch",
+        configPath: tmpCfgPath,
+        enforceL1Disabled: true
+    )
+    checkEqual(degradedCoord.modelMetadata.ready, false, "Degraded coordinator marks model not ready")
+    checkEqual(degradedCoord.modelMetadata.crcVerified, false, "Degraded coordinator marks CRC unverified")
+    let degRes = degradedCoord.predictPlayground(text: "帮我贴一下", durationMs: 650, hadSelection: false, inTextField: true)
+    checkEqual(degRes.decisionCommand, "PASS_DICTATION", "Degraded model fails closed to PASS_DICTATION")
+    checkEqual(degRes.wouldExecute, false, "Degraded model refuses to execute shortcut")
+    checkEqual(degRes.guardrailRejection, "model_unavailable", "Degraded model reports model_unavailable")
 }
 
 // MARK: - Main Entry
@@ -1033,7 +1029,7 @@ enum SidecarTestRunner {
         testP1_1WeTypeCommitStabilization()
         testP1_2WatchdogAndImmediateStop()
         testConfigAndL1()
-        testWorkbenchBridge(modelPath: modelPath)
+        testCoordinatorAndConfigPersistence(modelPath: modelPath)
 
         print("==================================================")
         print("SidecarTests finished: \(passedTests) passed, \(failedTests) failed")

@@ -4,9 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/build"
 APP_DIR="$BUILD_DIR/Cue.app"
-CONTENTS_DIR="$APP_DIR/Contents"
-MACOS_DIR="$CONTENTS_DIR/MacOS"
-RES_DIR="$CONTENTS_DIR/Resources"
+NSH_OUT_DIR="$BUILD_DIR/nsh-out"
 
 RAW_VERSION="${CUE_VERSION:-${SUPERFN_VERSION:-2.0.0}}"
 VERSION="${RAW_VERSION#v}"
@@ -16,8 +14,8 @@ if [[ ! "$VERSION" =~ ^[0-9A-Za-z._+-]+$ ]]; then
     echo "[build-cue] ERROR: Invalid CUE_VERSION: $RAW_VERSION" >&2
     exit 1
 fi
-if [[ ! "$BUILD_NUMBER" =~ ^[0-9A-Za-z._-]+$ ]]; then
-    echo "[build-cue] ERROR: Invalid CUE_BUILD_NUMBER: $BUILD_NUMBER" >&2
+if [[ ! "$BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
+    echo "[build-cue] ERROR: Invalid numeric CUE_BUILD_NUMBER: $BUILD_NUMBER" >&2
     exit 1
 fi
 
@@ -27,106 +25,89 @@ if [ ! -f "$MODEL_SRC" ]; then
     exit 1
 fi
 
-echo "[build-cue] Building Cue.app v${VERSION} (${BUILD_NUMBER}) -> $APP_DIR (live daemon untouched)..."
-rm -rf "$APP_DIR"
-mkdir -p "$MACOS_DIR" "$RES_DIR"
+# shellcheck source=scripts/lib/nsh-stage.sh
+source "$ROOT_DIR/scripts/lib/nsh-stage.sh"
+nsh_prepare_stage "$ROOT_DIR"
 
-SOURCES=(
-    "$ROOT_DIR/src/sidecar/Logger.swift"
-    "$ROOT_DIR/src/sidecar/CommandTypes.swift"
-    "$ROOT_DIR/src/sidecar/MagnifierVoiceIntent.swift"
-    "$ROOT_DIR/src/sidecar/Config.swift"
-    "$ROOT_DIR/src/sidecar/TelemetryModels.swift"
-    "$ROOT_DIR/src/sidecar/PrefixSuffixDiff.swift"
-    "$ROOT_DIR/src/sidecar/PhonemeTokenizer.swift"
-    "$ROOT_DIR/src/sidecar/PhonemeNeuralNet.swift"
-    "$ROOT_DIR/src/sidecar/L1DecisionClient.swift"
-    "$ROOT_DIR/src/sidecar/AXHelper.swift"
-    "$ROOT_DIR/src/sidecar/HardwareProbe.swift"
-    "$ROOT_DIR/src/sidecar/RightPathASR.swift"
-    "$ROOT_DIR/src/sidecar/PostCommitRewriter.swift"
-    "$ROOT_DIR/src/sidecar/HudOverlay.swift"
-    "$ROOT_DIR/src/sidecar/SidecarCoordinator.swift"
-    "$ROOT_DIR/src/magnifier/MagnifierConfig.swift"
-    "$ROOT_DIR/src/magnifier/MagnifierGeometry.swift"
-    "$ROOT_DIR/src/magnifier/AdaptiveRefreshController.swift"
-    "$ROOT_DIR/src/magnifier/ScreenCaptureEngine.swift"
-    "$ROOT_DIR/src/magnifier/MagnifierHotkeyManager.swift"
-    "$ROOT_DIR/src/magnifier/BoundlessLensWindow.swift"
-    "$ROOT_DIR/src/magnifier/BoundlessMagnifierEngine.swift"
-    "$ROOT_DIR/src/boundless/CueRuntimeMigration.swift"
-    "$ROOT_DIR/src/boundless/BoundlessTheme.swift"
-    "$ROOT_DIR/src/boundless/BoundlessViewModel.swift"
-    "$ROOT_DIR/src/boundless/BoundlessViews.swift"
-    "$ROOT_DIR/src/boundless/MenuBarHubViews.swift"
-    "$ROOT_DIR/src/boundless/MenuBarHubPanel.swift"
-    "$ROOT_DIR/src/boundless/BoundlessWindowController.swift"
-    "$ROOT_DIR/src/boundless/CueServer.swift"
-    "$ROOT_DIR/src/boundless/CueAppMain.swift"
+echo "[build-cue] Building single-process NSH Cue.app v${VERSION} (${BUILD_NUMBER}) -> $APP_DIR (live daemon untouched)..."
+
+(
+    cd "$NSH_STAGE_DIR"
+    "$NSH_BIN_RESOLVED" check
+    rm -rf "$NSH_OUT_DIR"
+    "$NSH_BIN_RESOLVED" package \
+        --target macos \
+        --name "Cue" \
+        --id "io.grinzero.cue" \
+        --app-version "$VERSION" \
+        --build "$BUILD_NUMBER" \
+        --out "$NSH_OUT_DIR"
 )
 
-swiftc -O -parse-as-library \
-    -framework Cocoa \
-    -framework SwiftUI \
-    -framework Combine \
-    -framework QuartzCore \
-    -framework ApplicationServices \
-    -framework CoreGraphics \
-    -framework CoreMedia \
-    -framework CoreVideo \
-    -framework IOSurface \
-    -framework ScreenCaptureKit \
-    -framework AVFoundation \
-    -framework Speech \
-    -framework IOKit \
-    -framework Network \
-    -framework Carbon \
-    "${SOURCES[@]}" \
-    -o "$MACOS_DIR/Cue"
+PACKAGED_APP="$NSH_OUT_DIR/Cue.app"
+if [ ! -d "$PACKAGED_APP" ]; then
+    PACKAGED_APP="$(find "$NSH_OUT_DIR" -maxdepth 2 -name '*.app' -type d | head -n 1 || true)"
+fi
+if [ -z "$PACKAGED_APP" ] || [ ! -d "$PACKAGED_APP" ]; then
+    echo "[build-cue] ERROR: nsh package did not produce Cue.app under $NSH_OUT_DIR" >&2
+    exit 1
+fi
 
-cp "$MODEL_SRC" "$RES_DIR/voice_command_model.bin"
+rm -rf "$APP_DIR"
+ditto "$PACKAGED_APP" "$APP_DIR"
 
-cat > "$CONTENTS_DIR/Info.plist" << EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleDevelopmentRegion</key>
-    <string>zh_CN</string>
-    <key>CFBundleExecutable</key>
-    <string>Cue</string>
-    <key>CFBundleIdentifier</key>
-    <string>io.grinzero.cue</string>
-    <key>CFBundleInfoDictionaryVersion</key>
-    <string>6.0</string>
-    <key>CFBundleName</key>
-    <string>Cue</string>
-    <key>CFBundleDisplayName</key>
-    <string>Cue</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>${VERSION}</string>
-    <key>CFBundleVersion</key>
-    <string>${BUILD_NUMBER}</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
-    <key>LSUIElement</key>
-    <true/>
-    <key>NSMicrophoneUsageDescription</key>
-    <string>Cue 需要访问麦克风以在桌面/非输入框场景下识别语音意图。</string>
-    <key>NSSpeechRecognitionUsageDescription</key>
-    <string>Cue 使用本地语音识别器执行快捷意图，语音仅在本机处理。</string>
-    <key>NSScreenCaptureUsageDescription</key>
-    <string>Cue 使用 ScreenCaptureKit 在光标周围实时局部放大屏幕细节，不保存或上传任何画面。</string>
-</dict>
-</plist>
-EOF
+BIN_PATH="$APP_DIR/Contents/MacOS/Cue"
+PLIST_PATH="$APP_DIR/Contents/Info.plist"
+BUNDLE_PATH="$APP_DIR/Contents/Resources/nsh/bundle.nshc"
+ICNS_PATH="$APP_DIR/Contents/Resources/AppIcon.icns"
 
-test -x "$MACOS_DIR/Cue"
-test -s "$RES_DIR/voice_command_model.bin"
-test -s "$CONTENTS_DIR/Info.plist"
+# Ensure multi-resolution AppIcon.icns is present (generated by nsh package via sips+iconutil, with explicit fallback)
+if [ ! -s "$ICNS_PATH" ] && [ -f "$ROOT_DIR/ui/assets/icons/AppIcon.png" ]; then
+    ICONSET_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cue-icon.XXXXXX")/AppIcon.iconset"
+    mkdir -p "$ICONSET_DIR"
+    for sz in 16 32 128 256 512; do
+        sips -z "$sz" "$sz" "$ROOT_DIR/ui/assets/icons/AppIcon.png" --out "$ICONSET_DIR/icon_${sz}x${sz}.png" >/dev/null
+        sips -z "$((sz * 2))" "$((sz * 2))" "$ROOT_DIR/ui/assets/icons/AppIcon.png" --out "$ICONSET_DIR/icon_${sz}x${sz}@2x.png" >/dev/null
+    done
+    iconutil -c icns "$ICONSET_DIR" -o "$ICNS_PATH"
+    rm -rf "$(dirname "$ICONSET_DIR")"
+    /usr/libexec/PlistBuddy -c 'Delete :CFBundleIconFile' "$PLIST_PATH" >/dev/null 2>&1 || true
+    /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string AppIcon' "$PLIST_PATH"
+fi
+
+test -x "$BIN_PATH"
+test -s "$PLIST_PATH"
+test -s "$BUNDLE_PATH"
+test -s "$ICNS_PATH"
+
+echo "[build-cue] Verifying Info.plist metadata..."
+plutil -lint "$PLIST_PATH"
+ICON_FILE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$PLIST_PATH" 2>/dev/null || true)"
+if [ "$ICON_FILE" != "AppIcon" ]; then
+    echo "[build-cue] ERROR: Expected CFBundleIconFile=AppIcon in $PLIST_PATH (got '$ICON_FILE')" >&2
+    exit 1
+fi
+LSUI="$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$PLIST_PATH" 2>/dev/null || true)"
+if [ "$LSUI" != "true" ]; then
+    echo "[build-cue] ERROR: Expected LSUIElement=true in $PLIST_PATH (got '$LSUI')" >&2
+    exit 1
+fi
+for key in NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription NSScreenCaptureUsageDescription; do
+    VAL="$(/usr/libexec/PlistBuddy -c "Print :$key" "$PLIST_PATH" 2>/dev/null || true)"
+    if [ -z "$VAL" ]; then
+        echo "[build-cue] ERROR: Missing privacy usage description '$key' in $PLIST_PATH" >&2
+        exit 1
+    fi
+done
+
+echo "[build-cue] Verifying dynamic library links (no hardcoded build-machine paths)..."
+OTOOL_OUT="$(otool -L "$BIN_PATH")"
+echo "$OTOOL_OUT"
+if echo "$OTOOL_OUT" | tail -n +2 | grep -E '/Users/|/private/var/folders|/tmp/'; then
+    echo "[build-cue] ERROR: Found non-portable build path in otool -L output above!" >&2
+    exit 1
+fi
 
 codesign -f -s - --identifier io.grinzero.cue "$APP_DIR"
 codesign --verify --deep --strict "$APP_DIR"
-echo "[build-cue] Done: $APP_DIR (v${VERSION}, build ${BUILD_NUMBER})"
+echo "[build-cue] Done: $APP_DIR (v${VERSION}, build ${BUILD_NUMBER}; single-process NSH)"

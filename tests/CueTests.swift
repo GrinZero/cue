@@ -804,6 +804,33 @@ private func testCoordinatorEscapeCGEventIntegration(rootDir: String) {
     checkEqual(magCfg.enabled, true, "Cmd+Opt+ESC leaves magnifier untouched")
     checkEqual(panelState.isAnyPanelOpen, true, "Cmd+Opt+ESC leaves Hub untouched")
 
+    // 8. Outer CGEventTap callback IRON RULE: middle button (buttonNumber == 2) MUST return the EXACT original
+    //    CGEvent object untouched on line 1 with ZERO downstream callback/state invocations (even with userInfo == nil or live coord)!
+    var downstreamCursorCalls = 0
+    coord.onCursorQuartzLocation = { _ in downstreamCursorCalls += 1 }
+    var downstreamKeyCalls = 0
+    coord.onKeyStateChanged = { _ in downstreamKeyCalls += 1 }
+    magCfg.enabled = true
+    let selfPtr = Unmanaged.passUnretained(coord).toOpaque()
+    for evType: CGEventType in [.otherMouseDown, .otherMouseDragged, .otherMouseUp] {
+        let midEv = CGEvent(
+            mouseEventSource: nil,
+            mouseType: evType,
+            mouseCursorPosition: CGPoint(x: 512, y: 384),
+            mouseButton: .center
+        )!
+        midEv.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+        let returnedLive = SidecarCoordinator.dispatchOuterEventTap(type: evType, event: midEv, userInfo: selfPtr)
+        check(returnedLive != nil, "outer tap returns non-nil for middle button \(evType.rawValue)")
+        if let ret = returnedLive {
+            check(ret.takeUnretainedValue() === midEv, "outer tap returns exact same CGEvent identity for buttonNumber==2")
+        }
+        let returnedNilCtx = SidecarCoordinator.dispatchOuterEventTap(type: evType, event: midEv, userInfo: nil)
+        check(returnedNilCtx?.takeUnretainedValue() === midEv, "outer tap returns exact CGEvent before touching userInfo")
+    }
+    checkEqual(downstreamCursorCalls, 0, "buttonNumber == 2 triggers zero downstream cursor callbacks")
+    checkEqual(downstreamKeyCalls, 0, "buttonNumber == 2 triggers zero downstream key callbacks")
+
     coord.stop()
 }
 

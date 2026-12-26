@@ -23,7 +23,6 @@ LIB_SOURCES=(
     "$ROOT_DIR/src/sidecar/PostCommitRewriter.swift"
     "$ROOT_DIR/src/sidecar/HudOverlay.swift"
     "$ROOT_DIR/src/sidecar/SidecarCoordinator.swift"
-    "$ROOT_DIR/src/sidecar/WorkbenchServer.swift"
 )
 
 echo "[test] Compiling SidecarTests with -O..."
@@ -34,14 +33,18 @@ swiftc -O -parse-as-library \
     -framework AVFoundation \
     -framework Speech \
     -framework IOKit \
-    -framework Network \
     -framework Carbon \
     "${LIB_SOURCES[@]}" \
     "$ROOT_DIR/tests/SidecarTests.swift" \
     -o "$TEST_BIN"
 
-echo "[test] Running Cue suite..."
+echo "[test] Running CueTests suite..."
 "$ROOT_DIR/scripts/test-cue.sh"
 
-echo "[test] Running SidecarTests..."
+echo "[test] Running SidecarTests suite..."
 "$TEST_BIN" "$ROOT_DIR"
+
+if [ "${SKIP_NSH_TESTS:-0}" != "1" ]; then
+    echo "[test] Running NSH TSX + cue-native suite..."
+    "$ROOT_DIR/scripts/test-nsh.sh"
+fi
