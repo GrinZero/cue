@@ -203,8 +203,15 @@ final class SidecarCoordinator: @unchecked Sendable {
         // Guard against duplicate start
         if eventTap != nil { return true }
 
-        // Install passive `.listenOnly` CGEventTap on `flagsChanged` (keyCode 63 = Fn).
-        let mask: CGEventMask = (1 << CGEventType.flagsChanged.rawValue)
+        // Install `.defaultTap` CGEventTap with lossless pass-through (`return Unmanaged.passUnretained(event)`)
+        // so granted Accessibility permission (AXIsProcessTrusted) works directly without requiring Input Monitoring.
+        // Subscribes ONLY to flagsChanged + keyDown + keyUp (strictly filtered to keyCode == 63 in callback)
+        // so both physical Fn (flagsChanged) and PID 49284's synthetic Fn posted to .cghidEventTap are captured
+        // with zero interference to mouse buttons or middle-click passthrough.
+        let mask: CGEventMask =
+            (1 << CGEventType.flagsChanged.rawValue) |
+            (1 << CGEventType.keyDown.rawValue) |
+            (1 << CGEventType.keyUp.rawValue)
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
 
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
@@ -218,8 +225,8 @@ final class SidecarCoordinator: @unchecked Sendable {
 
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
-            place: .tailAppendEventTap,
-            options: .listenOnly,
+            place: .headInsertEventTap,
+            options: .defaultTap,
             eventsOfInterest: mask,
             callback: callback,
             userInfo: selfPtr
@@ -263,7 +270,7 @@ final class SidecarCoordinator: @unchecked Sendable {
         CGEvent.tapEnable(tap: tap, enable: true)
 
         SidecarLogger.shared.info(
-            "SidecarCoordinator active (listenOnly flagsChanged tap, threshold=\(config.confidenceThreshold), " +
+            "SidecarCoordinator active (defaultTap passthrough on cgSessionEventTap keyCode=63, threshold=\(config.confidenceThreshold), " +
             "rightPathASR=\(config.enableRightPathASR), L1=\(l1Client.isEnabled), watchdog=\(config.maxFnHoldSec)s)"
         )
         return true
@@ -303,18 +310,36 @@ final class SidecarCoordinator: @unchecked Sendable {
             return
         }
 
-        guard type == .flagsChanged else { return }
+        guard type == .flagsChanged || type == .keyDown || type == .keyUp else { return }
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-        guard keyCode == 63 else { return } // kVK_Function
+        // Strictly recognize only Fn (keyCode == 63); never triggers on F1(122)/F3(99) or other keys.
+        guard keyCode == 63 else { return }
 
-        let hasFn = event.flags.contains(.maskSecondaryFn)
-        if hasFn {
+        let isDownEdge: Bool
+        switch type {
+        case .flagsChanged:
+            isDownEdge = event.flags.contains(.maskSecondaryFn)
+        case .keyDown:
+            isDownEdge = true
+        case .keyUp:
+            isDownEdge = false
+        default:
+            return
+        }
+
+        if isDownEdge {
             if let newId = fnState.handleFnDown() {
+                SidecarLogger.shared.info(
+                    String(format: "[Session #%llu] Captured Fn DOWN (type=%u keyCode=63 flags=0x%llx)", newId, type.rawValue, event.flags.rawValue)
+                )
                 onFnDown(sessionId: newId)
             }
         } else {
             // P1-2: `fnState.handleFnUp()` IMMEDIATELY stops right-path microphone capture!
             if let endedId = fnState.handleFnUp() {
+                SidecarLogger.shared.info(
+                    String(format: "[Session #%llu] Captured Fn UP (type=%u keyCode=63 flags=0x%llx)", endedId, type.rawValue, event.flags.rawValue)
+                )
                 onFnUp(sessionId: endedId)
             }
         }
