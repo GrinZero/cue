@@ -12,6 +12,33 @@ struct AXTextSnapshot: @unchecked Sendable {
     let beforeValue: String?
     let beforeSelectedText: String?
     let beforeRange: CFRange?
+    /// Non-empty placeholder candidates exposed by the focused control (e.g. `AXPlaceholderValue`
+    /// or `AXDescription` on Chromium/Electron `contenteditable` fields).
+    let placeholderCandidates: [String]
+
+    init(
+        timestamp: TimeInterval,
+        appPid: pid_t,
+        bundleId: String,
+        appName: String,
+        focusedElement: AXUIElement?,
+        role: String?,
+        beforeValue: String?,
+        beforeSelectedText: String?,
+        beforeRange: CFRange?,
+        placeholderCandidates: [String] = []
+    ) {
+        self.timestamp = timestamp
+        self.appPid = appPid
+        self.bundleId = bundleId
+        self.appName = appName
+        self.focusedElement = focusedElement
+        self.role = role
+        self.beforeValue = beforeValue
+        self.beforeSelectedText = beforeSelectedText
+        self.beforeRange = beforeRange
+        self.placeholderCandidates = placeholderCandidates
+    }
 
     var hadSelection: Bool {
         if let sel = beforeSelectedText, !sel.isEmpty { return true }
@@ -21,6 +48,11 @@ struct AXTextSnapshot: @unchecked Sendable {
 
     var inTextField: Bool {
         beforeValue != nil
+    }
+
+    var isBeforeValuePlaceholder: Bool {
+        guard let before = beforeValue else { return false }
+        return PrefixSuffixDiff.matchesPlaceholder(beforeValue: before, candidates: placeholderCandidates)
     }
 }
 
@@ -110,6 +142,16 @@ enum AXHelper {
         var beforeValue = focused.flatMap { copyStringAttr($0, kAXValueAttribute) }
         let beforeRange = focused.flatMap { copyRangeAttr($0, kAXSelectedTextRangeAttribute) }
         var beforeSelectedText = focused.flatMap { copyStringAttr($0, kAXSelectedTextAttribute) }
+        var placeholderCandidates: [String] = []
+        if let ph = focused.flatMap({ copyStringAttr($0, kAXPlaceholderValueAttribute) }),
+           !ph.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            placeholderCandidates.append(ph)
+        }
+        if let desc = focused.flatMap({ copyStringAttr($0, kAXDescriptionAttribute) }),
+           !desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !placeholderCandidates.contains(desc) {
+            placeholderCandidates.append(desc)
+        }
 
         if let r = role, !isLikelyTextRole(r, hasValue: beforeValue != nil, element: focused) {
             beforeValue = nil
@@ -129,7 +171,8 @@ enum AXHelper {
             role: role,
             beforeValue: beforeValue,
             beforeSelectedText: beforeSelectedText,
-            beforeRange: beforeRange
+            beforeRange: beforeRange,
+            placeholderCandidates: placeholderCandidates
         )
     }
 
@@ -356,7 +399,8 @@ enum AXHelper {
                 beforeValue: beforeVal,
                 beforeRange: snapshot.beforeRange,
                 afterValue: lastValue,
-                afterRange: finalRange
+                afterRange: finalRange,
+                placeholderCandidates: snapshot.placeholderCandidates
             )
         } else {
             diff = .empty

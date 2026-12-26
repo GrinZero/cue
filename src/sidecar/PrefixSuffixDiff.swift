@@ -53,16 +53,80 @@ enum PrefixSuffixDiff {
     /// 2. When `afterRange` is provided, the post-commit caret MUST be collapsed (`length == 0`)
     ///    and sit immediately at the end of the inserted span (`location == insertedUTF16Range.location + length`).
     /// 3. When `beforeRange == nil` (AX control didn't expose range), any unexpected deletion fails closed.
+    static func matchesPlaceholder(beforeValue: String, candidates: [String]) -> Bool {
+        let normalizedBefore = normalizePlaceholder(beforeValue)
+        guard !normalizedBefore.isEmpty else { return false }
+        return candidates.contains { normalizePlaceholder($0) == normalizedBefore }
+    }
+
+    private static func normalizePlaceholder(_ s: String) -> String {
+        s.replacingOccurrences(of: "\u{00A0}", with: " ")
+         .replacingOccurrences(of: "\r\n", with: "\n")
+         .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func compute(
         beforeValue: String,
         beforeRange: CFRange?,
         afterValue: String,
-        afterRange: CFRange? = nil
+        afterRange: CFRange? = nil,
+        placeholderCandidates: [String] = []
     ) -> TextDiffResult {
         // Fast path: unchanged text -> nothing inserted.
         if beforeValue == afterValue {
             return .empty
         }
+
+        let strictResult = computeStrict(
+            beforeValue: beforeValue,
+            beforeRange: beforeRange,
+            afterValue: afterValue,
+            afterRange: afterRange
+        )
+
+        if strictResult.isIntegrityValid {
+            return strictResult
+        }
+
+        // Chromium/Electron `contenteditable` fields (e.g. Orca composer) may expose empty-box
+        // placeholder text in `kAXValueAttribute` (matching `AXPlaceholderValue` or `AXDescription`).
+        // When WeType writes into such a box, the placeholder vanishes and `afterValue` replaces it.
+        // Only fall back to an empty baseline when strict invariants failed, `beforeValue` matches a
+        // real AX placeholder candidate, and there was no active selection (`location == 0, length == 0`
+        // or `beforeRange == nil`).
+        let isReplacementFailure =
+            strictResult.integrityFailureReason == "surrounding_text_mismatch" ||
+            strictResult.integrityFailureReason == "unexpected_deletion_without_before_range"
+        let hasCollapsedStartOrUnknownRange: Bool
+        if let r = beforeRange {
+            hasCollapsedStartOrUnknownRange = (r.location == 0 && r.length == 0)
+        } else {
+            hasCollapsedStartOrUnknownRange = true
+        }
+
+        if isReplacementFailure,
+           hasCollapsedStartOrUnknownRange,
+           matchesPlaceholder(beforeValue: beforeValue, candidates: placeholderCandidates) {
+            if afterValue.isEmpty {
+                return .empty
+            }
+            return computeStrict(
+                beforeValue: "",
+                beforeRange: CFRange(location: 0, length: 0),
+                afterValue: afterValue,
+                afterRange: afterRange
+            )
+        }
+
+        return strictResult
+    }
+
+    private static func computeStrict(
+        beforeValue: String,
+        beforeRange: CFRange?,
+        afterValue: String,
+        afterRange: CFRange? = nil
+    ) -> TextDiffResult {
 
         // Case 1: `beforeRange` is known (works identically for caret length == 0 and selection length > 0!)
         if let range = beforeRange {

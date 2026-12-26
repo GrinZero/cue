@@ -3,7 +3,7 @@ Train, evaluate, quantize (INT8), and export `VoiceCommandPhonemeNet` to
 `resources/voice_command_model.bin` + PyTorch parity test vectors `resources/test_vectors.json`.
 
 Usage:
-    /Users/bugyaluwang/project/super-looi/tools/fastpath-train/.venv/bin/python3 training/train.py
+    python3 training/train.py
 """
 
 from __future__ import annotations

@@ -45,6 +45,7 @@ private final class MockKeyPoster: KeyEventPosting {
 
 private final class MockPasteboard: PasteboardControlling {
     var items: [[NSPasteboard.PasteboardType: Data]] = []
+    var changeCount: Int = 10
     var setCount = 0
     var restoreCount = 0
 
@@ -59,6 +60,7 @@ private final class MockPasteboard: PasteboardControlling {
             } else {
                 items = []
             }
+            changeCount += 1
         }
     }
 
@@ -66,17 +68,20 @@ private final class MockPasteboard: PasteboardControlling {
         if let d = text.data(using: .utf8) {
             items = [[.string: d]]
         }
+        changeCount += 1
         setCount += 1
     }
 
     func getString() -> String? { content }
 
     func saveSnapshot() -> PasteboardSnapshot {
-        PasteboardSnapshot(items: items)
+        PasteboardSnapshot(items: items, changeCount: changeCount)
     }
 
     func restoreSnapshot(_ snapshot: PasteboardSnapshot) {
+        guard snapshot.canRestoreSafely else { return }
         items = snapshot.items
+        changeCount += 1
         restoreCount += 1
     }
 }
@@ -103,7 +108,8 @@ private func makeSnapshot(
     pid: pid_t = 100,
     beforeValue: String? = "前缀：",
     beforeSelectedText: String? = nil,
-    beforeRange: CFRange? = nil
+    beforeRange: CFRange? = nil,
+    placeholderCandidates: [String] = []
 ) -> AXTextSnapshot {
     AXTextSnapshot(
         timestamp: 1.0,
@@ -114,7 +120,8 @@ private func makeSnapshot(
         role: beforeValue != nil ? "AXTextArea" : nil,
         beforeValue: beforeValue,
         beforeSelectedText: beforeSelectedText,
-        beforeRange: beforeRange
+        beforeRange: beforeRange,
+        placeholderCandidates: placeholderCandidates
     )
 }
 
@@ -233,6 +240,75 @@ private func testPrefixSuffixDiff() {
         afterValue: "保持不变"
     )
     checkEqual(d7, .empty, "unchanged text returns empty diff")
+
+    // REGRESSION (Orca Session #4): Empty Chromium contenteditable exposes AXDescription as AXValue
+    let orcaPlaceholder = "有问题尽管问，@ 或 /"
+    let dOrca = PrefixSuffixDiff.compute(
+        beforeValue: orcaPlaceholder,
+        beforeRange: CFRange(location: 0, length: 0),
+        afterValue: "粘贴。",
+        afterRange: CFRange(location: 3, length: 0),
+        placeholderCandidates: [orcaPlaceholder]
+    )
+    checkEqual(dOrca.isIntegrityValid, true, "Orca placeholder replacement is valid")
+    checkEqual(dOrca.insertedText, "粘贴。", "Orca placeholder extracts '粘贴。'")
+    checkEqual(dOrca.charCount, 3, "Orca placeholder charCount == 3")
+    checkEqual(dOrca.insertedUTF16Range, NSRange(location: 0, length: 3), "Orca placeholder UTF-16 range")
+    checkEqual(dOrca.replacedOriginalSelection, false, "Orca placeholder is not selection replace")
+
+    // Placeholder match with nil beforeRange + NBSP whitespace quirk
+    let dPhNilRange = PrefixSuffixDiff.compute(
+        beforeValue: "请输入\u{00A0}内容",
+        beforeRange: nil,
+        afterValue: "粘贴。",
+        afterRange: CFRange(location: 3, length: 0),
+        placeholderCandidates: ["请输入 内容"]
+    )
+    checkEqual(dPhNilRange.isIntegrityValid, true, "placeholder match with nil range valid")
+    checkEqual(dPhNilRange.insertedText, "粘贴。", "placeholder match with nil range extracts text")
+
+    // Placeholder disappears leaving empty field -> empty diff (no false rewrite)
+    let dPhCleared = PrefixSuffixDiff.compute(
+        beforeValue: orcaPlaceholder,
+        beforeRange: CFRange(location: 0, length: 0),
+        afterValue: "",
+        afterRange: CFRange(location: 0, length: 0),
+        placeholderCandidates: [orcaPlaceholder]
+    )
+    checkEqual(dPhCleared, .empty, "placeholder cleared to empty returns empty diff")
+
+    // User literally typed the placeholder string & WeType inserted in-place keeping it -> strict diff wins
+    let dPhKept = PrefixSuffixDiff.compute(
+        beforeValue: orcaPlaceholder,
+        beforeRange: CFRange(location: 0, length: 0),
+        afterValue: "粘贴。" + orcaPlaceholder,
+        afterRange: CFRange(location: 3, length: 0),
+        placeholderCandidates: [orcaPlaceholder]
+    )
+    checkEqual(dPhKept.isIntegrityValid, true, "strict diff wins when placeholder text kept")
+    checkEqual(dPhKept.insertedText, "粘贴。", "strict diff extracts only inserted prefix")
+
+    // Non-placeholder 13-char real text replaced -> MUST STILL FAIL CLOSED!
+    let dRealMismatch = PrefixSuffixDiff.compute(
+        beforeValue: "这是用户真正输入的十三字文",
+        beforeRange: CFRange(location: 0, length: 0),
+        afterValue: "粘贴。",
+        afterRange: CFRange(location: 3, length: 0),
+        placeholderCandidates: [orcaPlaceholder]
+    )
+    checkEqual(dRealMismatch.isIntegrityValid, false, "non-placeholder mismatch MUST fail closed")
+    checkEqual(dRealMismatch.integrityFailureReason, "surrounding_text_mismatch", "mismatch reason preserved")
+
+    // Real text appended (Orca Session #6) still extracts cleanly
+    let dRealAppend = PrefixSuffixDiff.compute(
+        beforeValue: "我刚才试着测试一下这个框",
+        beforeRange: CFRange(location: 12, length: 0),
+        afterValue: "我刚才试着测试一下这个框有一点。",
+        afterRange: CFRange(location: 16, length: 0),
+        placeholderCandidates: [orcaPlaceholder]
+    )
+    checkEqual(dRealAppend.isIntegrityValid, true, "Session #6 append valid")
+    checkEqual(dRealAppend.insertedText, "有一点。", "Session #6 append insertedText")
 }
 
 // MARK: - 2. Neural Model Parity, P0-1 Blind-Review Regression, CRC32 & Latency Tests
@@ -570,6 +646,116 @@ private func testPostCommitRewriter() {
         checkEqual(kp.events[6], KeyStrokeRecord(keyCode: VirtualKey.ansiV, flagsRaw: CGEventFlags.maskCommand.rawValue), "PASTE_AND_SEND Cmd+V")
         checkEqual(kp.events[7], KeyStrokeRecord(keyCode: VirtualKey.returnKey, flagsRaw: 0), "PASTE_AND_SEND Return")
     }
+
+    // 3K. Clipboard Guard: PASTE restores t=0ms clipboard when WeType mutated it mid-session
+    do {
+        let kp = MockKeyPoster(), pb = MockPasteboard(), tv = MockTargetVerifier()
+        pb.content = "原始剪贴板内容"
+        let t0Snap = pb.saveSnapshot()
+
+        // Simulate WeType polluting clipboard with spoken command text "粘贴。"
+        pb.setString("粘贴。")
+        check(pb.changeCount != t0Snap.changeCount, "simulated WeType clipboard mutation changes changeCount")
+
+        var clipboardAtCmdV: String?
+        kp.onKeyTap = { code, flags in
+            if code == VirtualKey.ansiV && flags.contains(.maskCommand) {
+                clipboardAtCmdV = pb.getString()
+            }
+        }
+        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, targetVerifier: tv, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+        let snap = makeSnapshot(beforeValue: "有问题尽管问，@ 或 /", beforeRange: CFRange(location: 0, length: 0), placeholderCandidates: ["有问题尽管问，@ 或 /"])
+        let diff = PrefixSuffixDiff.compute(
+            beforeValue: "有问题尽管问，@ 或 /",
+            beforeRange: CFRange(location: 0, length: 0),
+            afterValue: "粘贴。",
+            afterRange: CFRange(location: 3, length: 0),
+            placeholderCandidates: ["有问题尽管问，@ 或 /"]
+        )
+        let res = rw.execute(command: .paste, snapshot: snap, diff: diff, expectedAfterValue: "粘贴。", initialClipboard: t0Snap)
+
+        checkEqual(res.executed, true, "clipboard guard PASTE executed")
+        checkEqual(res.restoredClipboard, true, "clipboard guard marked restoredClipboard=true")
+        checkEqual(clipboardAtCmdV, "原始剪贴板内容", "PASTE sent original t=0ms clipboard, NOT WeType's '粘贴。'!")
+        checkEqual(kp.events.count, 4, "clipboard guard PASTE: 3x bs + Cmd+V")
+    }
+
+    // 3L. Clipboard Guard: PASTE_AND_SEND restores multi-UTI (text + PNG + fileURL) snapshot before Cmd+V+Return
+    do {
+        let kp = MockKeyPoster(), pb = MockPasteboard(), tv = MockTargetVerifier()
+        let fakePng = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let fakeURL = Data("file:///tmp/demo.png".utf8)
+        pb.items = [[.png: fakePng, .fileURL: fakeURL, .string: Data("demo".utf8)]]
+        pb.changeCount = 42
+        let t0Snap = pb.saveSnapshot()
+
+        // WeType overwrites clipboard with spoken command
+        pb.setString("粘贴并发送。")
+
+        var pngAtCmdV: Data?
+        var urlAtCmdV: Data?
+        kp.onKeyTap = { code, flags in
+            if code == VirtualKey.ansiV && flags.contains(.maskCommand) {
+                pngAtCmdV = pb.items.first?[.png]
+                urlAtCmdV = pb.items.first?[.fileURL]
+            }
+        }
+        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, targetVerifier: tv, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+        let snap = makeSnapshot(beforeValue: "", beforeRange: CFRange(location: 0, length: 0))
+        let diff = PrefixSuffixDiff.compute(beforeValue: "", beforeRange: CFRange(location: 0, length: 0), afterValue: "粘贴并发送。", afterRange: CFRange(location: 6, length: 0))
+        let res = rw.execute(command: .pasteAndSend, snapshot: snap, diff: diff, expectedAfterValue: "粘贴并发送。", initialClipboard: t0Snap)
+
+        checkEqual(res.executed, true, "multi-UTI PASTE_AND_SEND executed")
+        checkEqual(res.restoredClipboard, true, "multi-UTI restoredClipboard=true")
+        checkEqual(pngAtCmdV, fakePng, "multi-UTI PNG restored before Cmd+V+Return")
+        checkEqual(urlAtCmdV, fakeURL, "multi-UTI fileURL restored before Cmd+V+Return")
+    }
+
+    // 3M. Clipboard Guard: PIN_IMAGE (F3) with overwritten selection restores t=0ms PNG (not dirty WeType text!)
+    do {
+        let kp = MockKeyPoster(), pb = MockPasteboard(), tv = MockTargetVerifier()
+        let fakePng = Data([0x89, 0x50, 0x4E, 0x47, 0xAA, 0xBB])
+        pb.items = [[.png: fakePng]]
+        pb.changeCount = 77
+        let t0Snap = pb.saveSnapshot()
+
+        // WeType polluted clipboard before F3 ran
+        pb.setString("贴图。")
+
+        var pngAtF3: Data?
+        kp.onKeyTap = { code, flags in
+            if code == VirtualKey.ansiV && flags.contains(.maskCommand) {
+                tv.liveValue = "A[code]B"
+            } else if code == VirtualKey.f3Key {
+                pngAtF3 = pb.items.first?[.png]
+            }
+        }
+        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, targetVerifier: tv, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+        let origRange = CFRange(location: 1, length: 6)
+        let snap = makeSnapshot(beforeValue: "A[code]B", beforeSelectedText: "[code]", beforeRange: origRange)
+        let diff = PrefixSuffixDiff.compute(beforeValue: "A[code]B", beforeRange: origRange, afterValue: "A贴图。B", afterRange: CFRange(location: 4, length: 0))
+        let res = rw.execute(command: .pinImage, snapshot: snap, diff: diff, expectedAfterValue: "A贴图。B", initialClipboard: t0Snap)
+
+        checkEqual(res.executed, true, "F3 with dirty clipboard executed")
+        checkEqual(res.restoredClipboard, true, "F3 used clean t=0ms clipboard snapshot")
+        checkEqual(pngAtF3, fakePng, "F3 received clean t=0ms PNG, NOT WeType dirty text!")
+    }
+
+    // 3N. Clipboard Guard: Unchanged changeCount does NOT trigger redundant restore; truncated empty snapshot never wipes!
+    do {
+        let kp = MockKeyPoster(), pb = MockPasteboard(), tv = MockTargetVerifier()
+        pb.content = "保持原样"
+        let t0Snap = pb.saveSnapshot()
+        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, targetVerifier: tv, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+        let snap = makeSnapshot(beforeValue: "", beforeRange: CFRange(location: 0, length: 0))
+        let diff = PrefixSuffixDiff.compute(beforeValue: "", beforeRange: CFRange(location: 0, length: 0), afterValue: "粘贴。", afterRange: CFRange(location: 3, length: 0))
+        let res = rw.execute(command: .paste, snapshot: snap, diff: diff, expectedAfterValue: "粘贴。", initialClipboard: t0Snap)
+        checkEqual(res.restoredClipboard, false, "unchanged changeCount does not restore clipboard")
+        checkEqual(pb.restoreCount, 0, "restoreCount remains 0 when clipboard untouched")
+
+        let truncatedEmpty = PasteboardSnapshot(items: [], changeCount: 1, wasTruncated: true, totalBytes: 0)
+        checkEqual(truncatedEmpty.canRestoreSafely, false, "truncated empty snapshot refuses to wipe clipboard")
+    }
 }
 
 // MARK: - 4. P1-1 WeType Commit Stabilization State Machine Tests (All 4 Codex Scenarios!)
@@ -642,6 +828,29 @@ private func testP1_1WeTypeCommitStabilization() {
         checkEqual(res.status, .confirmed, "P1-1 Case 4: late first text at 440ms -> .confirmed")
         checkEqual(res.diff.insertedText, "粘贴。", "P1-1 Case 4: captured late text")
         checkEqual(res.diff.charCount, 3, "P1-1 Case 4: 3 chars")
+    }
+
+    // Scenario 5: Orca empty-box placeholder ("有问题尽管问，@ 或 /") -> WeType commits "粘贴。" (3 chars < 13 chars)
+    do {
+        let placeholder = "有问题尽管问，@ 或 /"
+        let orcaSnap = makeSnapshot(
+            beforeValue: placeholder,
+            beforeRange: CFRange(location: 0, length: 0),
+            placeholderCandidates: [placeholder]
+        )
+        var nowMs = 0
+        let hooks = CommitPollHooks(
+            nowSec: { Double(nowMs) / 1000.0 },
+            readValue: { nowMs < 350 ? placeholder : "粘贴。" },
+            readRange: { nowMs < 350 ? CFRange(location: 0, length: 0) : CFRange(location: 3, length: 0) },
+            isOverlayVisible: { nowMs < 350 },
+            sleepStepMs: { step in nowMs += step }
+        )
+        let res = AXHelper.waitForWeTypeCommit(snapshot: orcaSnap, isCancelled: { false }, hooks: hooks)
+        checkEqual(res.status, .confirmed, "Orca Session #4 replay: .confirmed")
+        checkEqual(res.diff.isIntegrityValid, true, "Orca Session #4 replay: diff integrity valid")
+        checkEqual(res.diff.insertedText, "粘贴。", "Orca Session #4 replay: extracted '粘贴。'")
+        checkEqual(res.diff.charCount, 3, "Orca Session #4 replay: charCount == 3")
     }
 }
 

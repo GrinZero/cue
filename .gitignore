@@ -1,3 +1,49 @@
+# Build & packaging outputs
 build/
-.nsh/
+dist/
+*.app/
+*.dSYM/
+*.zip
+*.dmg
+*.sha256
+
+# macOS
 .DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Swift / Xcode
+.build/
+.swiftpm/
+xcuserdata/
+*.xcodeproj/
+*.xcworkspace/
+
+# Python training cache
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Legacy tool artifacts
+.nsh/
+node_modules/
+
+# Runtime logs, locks, local configs, secrets & screenshots
+*.log
+*.lock
+*.env
+.env.*
+config.local.json
+*.pem
+*.key
+*.p12
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.mov
+*.mp4
+!docs/assets/*

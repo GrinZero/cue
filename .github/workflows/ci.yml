@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  hygiene:
+    name: Hygiene & Link Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run repository hygiene checks
+        run: ./scripts/check-hygiene.sh
+
+  macos-build-and-test:
+    name: macOS Build & Unit Tests
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show Swift toolchain version
+        run: swift --version
+      - name: Build all targets (SuperFn.app, VoiceCommandSidecar.app, m575-voice-helper)
+        run: ./scripts/build.sh
+      - name: Run full Swift unit test suite
+        run: ./scripts/test.sh
+      - name: Package SuperFn.app artifact
+        run: ./scripts/package-superfn.sh
+      - name: Upload SuperFn zip artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuperFn-macos
+          path: dist/SuperFn-*.zip*
+          retention-days: 14

@@ -6,12 +6,20 @@ private final class ActiveSession: @unchecked Sendable {
     let startTime: TimeInterval
     let triggerSource: String
     let snapshot: AXTextSnapshot
+    let clipboardSnapshot: PasteboardSnapshot
 
-    init(id: UInt64, startTime: TimeInterval, triggerSource: String, snapshot: AXTextSnapshot) {
+    init(
+        id: UInt64,
+        startTime: TimeInterval,
+        triggerSource: String,
+        snapshot: AXTextSnapshot,
+        clipboardSnapshot: PasteboardSnapshot
+    ) {
         self.id = id
         self.startTime = startTime
         self.triggerSource = triggerSource
         self.snapshot = snapshot
+        self.clipboardSnapshot = clipboardSnapshot
     }
 }
 
@@ -166,6 +174,7 @@ final class SidecarCoordinator: @unchecked Sendable {
     let modelMetadata: ModelMetadataInfo
     private let l1Client: L1DecisionClient
     private let rightPathASR: RightPathASRControlling
+    private let clipboard: PasteboardControlling
     private let rewriter: PostCommitRewriter
     private let hud: HudOverlayController
 
@@ -238,7 +247,10 @@ final class SidecarCoordinator: @unchecked Sendable {
         )
         self.l1Client = L1DecisionClient(config: config.l1Decision)
         self.rightPathASR = rightPathASR
+        let pasteboard = SystemPasteboardController()
+        self.clipboard = pasteboard
         self.rewriter = PostCommitRewriter(
+            pasteboard: pasteboard,
             backspaceDelayMs: config.backspaceDelayMs,
             postBackspaceSettleMs: config.postBackspaceSettleMs
         )
@@ -806,8 +818,15 @@ final class SidecarCoordinator: @unchecked Sendable {
         onVoiceActivityChanged?(true, nil)
         workQueue.async { [weak self] in
             guard let self = self, self.fnState.isSessionStillCurrent(sessionId) else { return }
+            let clipSnapshot = self.clipboard.saveSnapshot()
             let snapshot = AXHelper.captureSnapshot()
-            let session = ActiveSession(id: sessionId, startTime: now, triggerSource: triggerSource, snapshot: snapshot)
+            let session = ActiveSession(
+                id: sessionId,
+                startTime: now,
+                triggerSource: triggerSource,
+                snapshot: snapshot,
+                clipboardSnapshot: clipSnapshot
+            )
 
             self.sessionLock.lock()
             self.activeSessions[sessionId] = session
@@ -821,7 +840,8 @@ final class SidecarCoordinator: @unchecked Sendable {
 
             SidecarLogger.shared.info(
                 "[Session #\(sessionId)] DOWN src=\(triggerSource) app='\(snapshot.appName)'(\(snapshot.appPid)) " +
-                "inTextField=\(snapshot.inTextField) hadSel=\(snapshot.hadSelection) valLen=\(snapshot.beforeValue?.count ?? -1)"
+                "inTextField=\(snapshot.inTextField) hadSel=\(snapshot.hadSelection) valLen=\(snapshot.beforeValue?.count ?? -1) " +
+                "placeholder=\(snapshot.isBeforeValuePlaceholder) clipCC=\(clipSnapshot.changeCount) clipBytes=\(clipSnapshot.totalBytes)"
             )
         }
     }
@@ -959,7 +979,9 @@ final class SidecarCoordinator: @unchecked Sendable {
                     executionMode: cfg.executionMode.rawValue,
                     actionKind: "pass",
                     actionResult: session.snapshot.inTextField
-                        ? "未检测到微信上屏文本 (\(commitStatusStr))"
+                        ? (stabilized.diff.isIntegrityValid
+                            ? "未检测到微信上屏文本 (\(commitStatusStr))"
+                            : "AX 差分校验未通过 (\(stabilized.diff.integrityFailureReason ?? "unknown"), \(commitStatusStr))")
                         : "非输入框场景且未开启右路本地ASR"
                 )
                 self.recordSession(rec)
@@ -986,7 +1008,8 @@ final class SidecarCoordinator: @unchecked Sendable {
                         ? self.rewriter.eraseCommittedUtteranceOnly(
                             snapshot: session.snapshot,
                             diff: stabilized.diff,
-                            expectedAfterValue: stabilized.afterValue
+                            expectedAfterValue: stabilized.afterValue,
+                            initialClipboard: session.clipboardSnapshot
                         )
                         : (ok: true, backspacesSent: 0, abortReason: nil)
                     if erase.ok {
@@ -1151,11 +1174,13 @@ final class SidecarCoordinator: @unchecked Sendable {
                         command: decision.command,
                         snapshot: session.snapshot,
                         diff: stabilized.diff,
-                        expectedAfterValue: stabilized.afterValue
+                        expectedAfterValue: stabilized.afterValue,
+                        initialClipboard: session.clipboardSnapshot
                     )
                     if outcome.executed {
                         actionKind = "executed"
-                        actionResult = "⚡ 已退格 \(outcome.backspacesSent) 字并执行 \(decision.command.displayName) \(decision.command.shortcutDisplay)"
+                        let clipSuffix = outcome.restoredClipboard ? " · 已复原剪贴板" : ""
+                        actionResult = "⚡ 已退格 \(outcome.backspacesSent) 字并执行 \(decision.command.displayName) \(decision.command.shortcutDisplay)\(clipSuffix)"
                         if cfg.enableHudPill, let msg = outcome.hudMessage, !msg.isEmpty {
                             self.hud.show(message: msg, duration: 0.7)
                         }

@@ -22,7 +22,28 @@ struct KeyStrokeRecord: Equatable, Sendable {
 }
 
 struct PasteboardSnapshot: Equatable {
+    let changeCount: Int
     let items: [[NSPasteboard.PasteboardType: Data]]
+    let wasTruncated: Bool
+    let totalBytes: Int
+
+    init(
+        items: [[NSPasteboard.PasteboardType: Data]],
+        changeCount: Int = 0,
+        wasTruncated: Bool = false,
+        totalBytes: Int? = nil
+    ) {
+        self.changeCount = changeCount
+        self.items = items
+        self.wasTruncated = wasTruncated
+        self.totalBytes = totalBytes ?? items.reduce(0) { sum, dict in
+            sum + dict.values.reduce(0) { $0 + $1.count }
+        }
+    }
+
+    var isEmpty: Bool { items.isEmpty }
+    /// Never wipe a user's clipboard back to empty if the snapshot skipped oversized payloads.
+    var canRestoreSafely: Bool { !items.isEmpty || !wasTruncated }
 }
 
 protocol KeyEventPosting {
@@ -31,6 +52,7 @@ protocol KeyEventPosting {
 }
 
 protocol PasteboardControlling {
+    var changeCount: Int { get }
     func setString(_ text: String)
     func getString() -> String?
     func saveSnapshot() -> PasteboardSnapshot
@@ -65,6 +87,27 @@ final class SystemKeyEventPoster: KeyEventPosting {
 }
 
 final class SystemPasteboardController: PasteboardControlling {
+    /// Bounded limits so `t=0ms` `Fn Down` snapshots stay fast (`<1ms` for typical text/URL/image payloads)
+    /// while preserving multi-UTI fidelity (text, file URLs, PNG/JPEG/TIFF, RTF, HTML).
+    static let maxItems = 16
+    static let maxPerTypeBytes = 4 * 1024 * 1024
+    static let maxTotalBytes = 8 * 1024 * 1024
+
+    private static let priorityTypes: [NSPasteboard.PasteboardType] = [
+        .string,
+        .fileURL,
+        .URL,
+        .png,
+        NSPasteboard.PasteboardType("public.jpeg"),
+        .rtf,
+        .html,
+        .tiff,
+    ]
+
+    var changeCount: Int {
+        NSPasteboard.general.changeCount
+    }
+
     func setString(_ text: String) {
         let pb = NSPasteboard.general
         pb.clearContents()
@@ -76,29 +119,81 @@ final class SystemPasteboardController: PasteboardControlling {
     }
 
     func saveSnapshot() -> PasteboardSnapshot {
+        let start = ProcessInfo.processInfo.systemUptime
         let pb = NSPasteboard.general
+        let cc = pb.changeCount
         var captured: [[NSPasteboard.PasteboardType: Data]] = []
+        var totalBytes = 0
+        var wasTruncated = false
+
         if let items = pb.pasteboardItems {
-            for item in items {
-                var dict: [NSPasteboard.PasteboardType: Data] = [:]
-                for t in item.types {
-                    if let d = item.data(forType: t) {
-                        dict[t] = d
+            if items.count > Self.maxItems {
+                wasTruncated = true
+            }
+            for item in items.prefix(Self.maxItems) {
+                if totalBytes >= Self.maxTotalBytes {
+                    wasTruncated = true
+                    break
+                }
+                let dict = autoreleasepool { () -> [NSPasteboard.PasteboardType: Data] in
+                    var result: [NSPasteboard.PasteboardType: Data] = [:]
+                    let orderedTypes = Self.orderedSnapshotTypes(item.types)
+                    var hasPNG = false
+                    for t in orderedTypes {
+                        let raw = t.rawValue.lowercased()
+                        // Skip lazy/promised representations that could block IPC on Finder/Mail items.
+                        if raw.contains("promise") || raw.contains("file-contents") {
+                            wasTruncated = true
+                            continue
+                        }
+                        if t == .tiff && hasPNG && (totalBytes + 1_048_576 > Self.maxTotalBytes) {
+                            wasTruncated = true
+                            continue
+                        }
+                        if totalBytes >= Self.maxTotalBytes {
+                            wasTruncated = true
+                            break
+                        }
+                        if let d = item.data(forType: t) {
+                            if d.count > Self.maxPerTypeBytes || (totalBytes + d.count) > Self.maxTotalBytes {
+                                wasTruncated = true
+                                continue
+                            }
+                            result[t] = d
+                            totalBytes += d.count
+                            if t == .png { hasPNG = true }
+                        }
                     }
+                    return result
                 }
                 if !dict.isEmpty {
                     captured.append(dict)
                 }
             }
         }
-        return PasteboardSnapshot(items: captured)
+
+        let elapsedMs = (ProcessInfo.processInfo.systemUptime - start) * 1000.0
+        if elapsedMs > 5.0 {
+            SidecarLogger.shared.debug(String(format: "Pasteboard snapshot took %.2fms (%d bytes, truncated=%@)", elapsedMs, totalBytes, wasTruncated ? "true" : "false"))
+        }
+        return PasteboardSnapshot(
+            items: captured,
+            changeCount: cc,
+            wasTruncated: wasTruncated,
+            totalBytes: totalBytes
+        )
     }
 
     func restoreSnapshot(_ snapshot: PasteboardSnapshot) {
+        guard snapshot.canRestoreSafely else {
+            SidecarLogger.shared.warn("Skipped clipboard restore because snapshot was truncated with no captured payloads.")
+            return
+        }
         let pb = NSPasteboard.general
         pb.clearContents()
         guard !snapshot.items.isEmpty else { return }
         var newItems: [NSPasteboardItem] = []
+        newItems.reserveCapacity(snapshot.items.count)
         for dict in snapshot.items {
             let item = NSPasteboardItem()
             for (t, d) in dict {
@@ -107,6 +202,19 @@ final class SystemPasteboardController: PasteboardControlling {
             newItems.append(item)
         }
         pb.writeObjects(newItems)
+    }
+
+    private static func orderedSnapshotTypes(_ types: [NSPasteboard.PasteboardType]) -> [NSPasteboard.PasteboardType] {
+        var seen = Set<NSPasteboard.PasteboardType>()
+        var ordered: [NSPasteboard.PasteboardType] = []
+        ordered.reserveCapacity(types.count)
+        for p in priorityTypes where types.contains(p) && seen.insert(p).inserted {
+            ordered.append(p)
+        }
+        for t in types where seen.insert(t).inserted {
+            ordered.append(t)
+        }
+        return ordered
     }
 }
 
@@ -133,8 +241,27 @@ struct RewriteOutcome: Equatable, Sendable {
     let command: VoiceCommand
     let backspacesSent: Int
     let restoredSelection: Bool
+    let restoredClipboard: Bool
     let hudMessage: String?
     let abortReason: String?
+
+    init(
+        executed: Bool,
+        command: VoiceCommand,
+        backspacesSent: Int,
+        restoredSelection: Bool,
+        restoredClipboard: Bool = false,
+        hudMessage: String?,
+        abortReason: String?
+    ) {
+        self.executed = executed
+        self.command = command
+        self.backspacesSent = backspacesSent
+        self.restoredSelection = restoredSelection
+        self.restoredClipboard = restoredClipboard
+        self.hudMessage = hudMessage
+        self.abortReason = abortReason
+    }
 }
 
 /// Post-Commit Rewriter with full P0-2 & P0-3 safety guarantees:
@@ -176,7 +303,8 @@ final class PostCommitRewriter {
         command: VoiceCommand,
         snapshot: AXTextSnapshot,
         diff: TextDiffResult,
-        expectedAfterValue: String?
+        expectedAfterValue: String?,
+        initialClipboard: PasteboardSnapshot? = nil
     ) -> RewriteOutcome {
         guard command != .passDictation else {
             return RewriteOutcome(
@@ -236,7 +364,14 @@ final class PostCommitRewriter {
 
         // Step 2 (P0-3): Restore overwritten `beforeSelectedText` + read-back verify for ALL non-replacing commands!
         var restoredSelection = false
+        var restoredClipboard = false
         var hudMsg = command.hudLabel
+
+        let clipboardMutatedSinceDown: Bool = {
+            guard let initial = initialClipboard else { return false }
+            return pasteboard.changeCount != initial.changeCount
+        }()
+        let canUseInitialClipboard = clipboardMutatedSinceDown && (initialClipboard?.canRestoreSafely == true)
 
         let origSelection = snapshot.beforeSelectedText
         let hasOverwrittenSelection = (deleteCount > 0) && (origSelection?.isEmpty == false)
@@ -263,14 +398,22 @@ final class PostCommitRewriter {
                     command: .copy,
                     backspacesSent: deleteCount,
                     restoredSelection: restoredSelection,
+                    restoredClipboard: false,
                     hudMessage: hudMsg,
                     abortReason: nil
                 )
             } else {
                 // Non-COPY, non-replacing command (SAVE, PIN_IMAGE, SCREENSHOT, SELECT_ALL, UNDO, REDO, ENTER, NEWLINE):
-                // Preserve user's clipboard (critical for F3 image pin!), paste back original selection,
-                // read-back verify FULL document restoration, restore user's clipboard, and ONLY THEN fire shortcut!
-                let savedClip = pasteboard.saveSnapshot()
+                // Preserve user's clipboard (preferring clean t=0ms snapshot if WeType mutated it!),
+                // paste back original selection, read-back verify FULL document restoration,
+                // restore user's clipboard, and ONLY THEN fire shortcut!
+                let savedClip: PasteboardSnapshot
+                if canUseInitialClipboard, let initial = initialClipboard {
+                    savedClip = initial
+                    restoredClipboard = true
+                } else {
+                    savedClip = pasteboard.saveSnapshot()
+                }
                 pasteboard.setString(origSel)
                 keyPoster.sleepMs(15)
                 keyPoster.postKeyTap(keyCode: VirtualKey.ansiV, flags: [.maskCommand])
@@ -278,6 +421,11 @@ final class PostCommitRewriter {
                 let verified = verifyRestoredValue(snapshot: snapshot)
                 // Always restore user's original clipboard before either proceeding or aborting!
                 pasteboard.restoreSnapshot(savedClip)
+                if restoredClipboard {
+                    SidecarLogger.shared.info(
+                        "Restored t=0ms clipboard (changeCount \(savedClip.changeCount)->\(pasteboard.changeCount)) before \(command.canonicalName)"
+                    )
+                }
 
                 guard verified else {
                     SidecarLogger.shared.error(
@@ -289,6 +437,7 @@ final class PostCommitRewriter {
                         command: command,
                         backspacesSent: deleteCount,
                         restoredSelection: false,
+                        restoredClipboard: restoredClipboard,
                         hudMessage: nil,
                         abortReason: "selection_restore_verification_failed"
                     )
@@ -300,6 +449,16 @@ final class PostCommitRewriter {
                 restoredSelection = true
                 hudMsg = "\(command.hudLabel) · 已复原选区"
             }
+        } else if canUseInitialClipboard, let initial = initialClipboard, command != .cut {
+            // WeType mutated NSPasteboard during this voice session (e.g. injected spoken command text
+            // like "粘贴。"). Restore the clean t=0ms snapshot BEFORE dispatching ⌘V / ⌘V+↵ / F3 / etc.
+            let mutatedChangeCount = pasteboard.changeCount
+            pasteboard.restoreSnapshot(initial)
+            keyPoster.sleepMs(15)
+            restoredClipboard = true
+            SidecarLogger.shared.info(
+                "Restored t=0ms clipboard (changeCount \(initial.changeCount)->\(mutatedChangeCount)) before \(command.canonicalName)"
+            )
         }
 
         // Step 3: Dispatch target command shortcut.
@@ -363,17 +522,20 @@ final class PostCommitRewriter {
             command: command,
             backspacesSent: deleteCount,
             restoredSelection: restoredSelection,
+            restoredClipboard: restoredClipboard,
             hudMessage: hudMsg,
             abortReason: nil
         )
     }
 
-    /// Safely erases WeType's committed command text (with full P0-2 / P0-3 verification and selection restore)
-    /// without dispatching any system shortcut — used for in-app intents such as controlling the Boundless Magnifier.
+    /// Safely erases WeType's committed command text (with full P0-2 / P0-3 verification, selection restore,
+    /// and t=0ms clipboard protection) without dispatching any system shortcut — used for in-app intents
+    /// such as controlling the Boundless Magnifier.
     func eraseCommittedUtteranceOnly(
         snapshot: AXTextSnapshot,
         diff: TextDiffResult,
-        expectedAfterValue: String?
+        expectedAfterValue: String?,
+        initialClipboard: PasteboardSnapshot? = nil
     ) -> (ok: Bool, backspacesSent: Int, abortReason: String?) {
         let deleteCount = diff.charCount
         guard deleteCount > 0 else {
@@ -402,8 +564,11 @@ final class PostCommitRewriter {
         }
         keyPoster.sleepMs(postBackspaceSettleMs)
 
+        let clipboardMutated = initialClipboard.map { pasteboard.changeCount != $0.changeCount } ?? false
+        let canUseInitial = clipboardMutated && (initialClipboard?.canRestoreSafely == true)
+
         if let origSel = snapshot.beforeSelectedText, !origSel.isEmpty {
-            let savedClip = pasteboard.saveSnapshot()
+            let savedClip = (canUseInitial ? initialClipboard : nil) ?? pasteboard.saveSnapshot()
             pasteboard.setString(origSel)
             keyPoster.sleepMs(15)
             keyPoster.postKeyTap(keyCode: VirtualKey.ansiV, flags: [.maskCommand])
@@ -412,6 +577,11 @@ final class PostCommitRewriter {
             if verified, let origRange = snapshot.beforeRange {
                 targetVerifier.restoreSelectedRange(origRange, for: snapshot)
             }
+        } else if canUseInitial, let initial = initialClipboard {
+            pasteboard.restoreSnapshot(initial)
+            SidecarLogger.shared.info(
+                "Restored t=0ms clipboard (changeCount \(initial.changeCount)->\(pasteboard.changeCount)) after magnifier intent erase"
+            )
         }
         return (true, deleteCount, nil)
     }
