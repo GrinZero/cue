@@ -1,24 +1,25 @@
 import Cocoa
 import Darwin
 
-/// Entry point for `SuperFn.app` — the quiet optical-acoustic macOS Super Fn application.
+/// Entry point for `Cue.app` — the quiet optical-acoustic macOS Cue application.
 /// Strict process, port, lock, and config isolation:
-/// - Default lock: `/tmp/superfn-boundless.lock` (NEVER touches `/tmp/m575-voice-helper.lock`!)
+/// - Default lock: `/tmp/cue-app.lock` (gracefully replaces legacy `/tmp/superfn-boundless.lock`; NEVER touches `/tmp/m575-voice-helper.lock`!)
 /// - Default port: `18775` (overridable via `--port` for parallel isolated development)
-/// - Default config: `~/.config/superfn-boundless/{config.json, magnifier.json, ui.json}`
+/// - Default config: `~/.config/cue/{config.json, magnifier.json, ui.json}` (auto-migrated losslessly from `~/.config/superfn-boundless/` on first run)
 /// - Middle mouse button (`buttonNumber == 2`): 100% passthrough untouched.
 @main
-enum SuperFnBoundlessApp {
-    static let defaultLockPath = "/tmp/superfn-boundless.lock"
-    static let defaultPort: UInt16 = 18775
-    static let defaultConfigDir = NSHomeDirectory() + "/.config/superfn-boundless"
+enum CueApp {
+    static let defaultLockPath = CueAppPaths.defaultLockPath
+    static let legacyLockPath = CueAppPaths.legacyLockPath
+    static let defaultPort: UInt16 = CueAppPaths.defaultPort
+    static let defaultConfigDir = CueAppPaths.defaultConfigDir
 
     private static var lockFD: Int32 = -1
     private static var coordinator: SidecarCoordinator?
     private static var magnifierEngine: BoundlessMagnifierEngine?
     private static var viewModel: BoundlessViewModel?
     private static var windowController: BoundlessWindowController?
-    private static var httpServer: SuperFnServer?
+    private static var httpServer: CueServer?
     private static var permissionRetryTimer: DispatchSourceTimer?
 
     @MainActor
@@ -83,28 +84,37 @@ enum SuperFnBoundlessApp {
             }
         }
 
-        // 1. Strictly isolated single-instance lock
-        if shouldReplace,
-           let oldPidStr = try? String(contentsOfFile: customLockPath, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
-           let oldPid = pid_t(oldPidStr), oldPid > 1, oldPid != getpid() {
-            kill(oldPid, SIGTERM)
-            usleep(180_000)
-        }
-
-        lockFD = open(customLockPath, O_CREAT | O_RDWR, 0o644)
-        if lockFD < 0 || flock(lockFD, LOCK_EX | LOCK_NB) != 0 {
-            SidecarLogger.shared.info("Another SuperFn instance is already running (\(customLockPath)). Pass --replace to restart it.")
+        // 1. Strictly isolated single-instance lock (smoothly detects & replaces legacy SuperFn lock when using default lock)
+        let legacyLocks = (customLockPath == defaultLockPath) ? [legacyLockPath] : []
+        let lockResult = CueLockManager.acquireSingleInstanceLock(
+            lockPath: customLockPath,
+            legacyLockPaths: legacyLocks,
+            shouldReplace: shouldReplace
+        )
+        guard lockResult.acquired else {
+            let holder = lockResult.blockingLockPath ?? customLockPath
+            SidecarLogger.shared.info("Another Cue or legacy SuperFn instance is already running (\(holder)). Pass --replace to restart it.")
             exit(0)
         }
-        _ = ftruncate(lockFD, 0)
-        let pidData = "\(getpid())\n".data(using: .utf8)!
-        _ = pidData.withUnsafeBytes { write(lockFD, $0.baseAddress, pidData.count) }
+        lockFD = lockResult.fd
+        if !lockResult.replacedPIDs.isEmpty {
+            let pidList = lockResult.replacedPIDs.map(String.init).joined(separator: ", ")
+            SidecarLogger.shared.info("Cue smoothly replaced previous instance PID(s): \(pidList)")
+        }
 
         // 2. Configure NSApplication as borderless menu bar accessory
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
 
-        // 3. Load isolated configs + real on-device phoneme neural network (`voice_command_model.bin`)
+        // 3. Lossless first-run migration from ~/.config/superfn-boundless/ -> ~/.config/cue/
+        if customConfigDir == defaultConfigDir {
+            _ = CueConfigMigrator.migrateLegacyConfigIfNeeded(
+                newConfigDir: customConfigDir,
+                legacyConfigDir: CueAppPaths.legacyConfigDir
+            )
+        }
+
+        // 4. Load isolated configs + real on-device phoneme neural network (`voice_command_model.bin`)
         let sidecarConfigPath = customConfigDir + "/config.json"
         let magnifierConfigPath = customConfigDir + "/magnifier.json"
         let uiPrefsPath = customConfigDir + "/ui.json"
@@ -142,7 +152,7 @@ enum SuperFnBoundlessApp {
         let model: PhonemeNeuralNet
         do {
             model = try PhonemeNeuralNet(contentsOf: modelURL)
-            SidecarLogger.shared.info("SuperFn loaded neural model \(modelURL.path) (vocab=\(model.vocabSize), classes=\(model.numCommands))")
+            SidecarLogger.shared.info("Cue loaded neural model \(modelURL.path) (vocab=\(model.vocabSize), classes=\(model.numCommands))")
         } catch {
             SidecarLogger.shared.error("Failed to load neural model: \(error.localizedDescription)")
             exit(1)
@@ -207,7 +217,7 @@ enum SuperFnBoundlessApp {
         // 6. Start Magnifier Engine & Local HTTP API
         magEngine.start()
 
-        let server = SuperFnServer(
+        let server = CueServer(
             port: customPort,
             lockPath: customLockPath,
             coordinator: coord,
@@ -219,7 +229,7 @@ enum SuperFnBoundlessApp {
 
         // 7. Attach lossless CGEventTap (btn 2 100% untouched!)
         if AXIsProcessTrusted() && coord.start() {
-            SidecarLogger.shared.info("SuperFn active (PID \(getpid()), port=\(customPort), lock=\(customLockPath)).")
+            SidecarLogger.shared.info("Cue active (PID \(getpid()), port=\(customPort), lock=\(customLockPath)).")
             vm.refreshHealth()
         } else {
             if !AXIsProcessTrusted() && !noPrompt {
@@ -230,7 +240,7 @@ enum SuperFnBoundlessApp {
             timer.schedule(deadline: .now() + 1.5, repeating: 1.5)
             timer.setEventHandler {
                 if AXIsProcessTrusted() && coord.start() {
-                    SidecarLogger.shared.info("Accessibility granted; SuperFn EventTap now active.")
+                    SidecarLogger.shared.info("Accessibility granted; Cue EventTap now active.")
                     vm.refreshHealth()
                     permissionRetryTimer?.cancel()
                     permissionRetryTimer = nil
@@ -256,7 +266,7 @@ enum SuperFnBoundlessApp {
 
     @MainActor
     private static func shutdownAndExit() {
-        SidecarLogger.shared.info("SuperFn exiting cleanly (PID \(getpid())).")
+        SidecarLogger.shared.info("Cue exiting cleanly (PID \(getpid())).")
         permissionRetryTimer?.cancel()
         httpServer?.stop()
         magnifierEngine?.stop()

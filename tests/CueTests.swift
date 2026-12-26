@@ -309,7 +309,7 @@ private func testRealNeuralModelAndIsolation(rootDir: String) {
 
 private func testConfigSchemaMigration() {
     print("--- [5/6] Testing MagnifierConfig Schema Migration (v0/v1 -> v2) ---")
-    let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("superfn-mig-\(UUID().uuidString)")
+    let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("cue-mig-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: tmpDir) }
     try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
 
@@ -699,7 +699,7 @@ private func testCoordinatorEscapeCGEventIntegration(rootDir: String) {
         return
     }
 
-    let tmpCfgPath = NSTemporaryDirectory() + "superfn-esc-test-\(UUID().uuidString).json"
+    let tmpCfgPath = NSTemporaryDirectory() + "cue-esc-test-\(UUID().uuidString).json"
     defer { try? FileManager.default.removeItem(atPath: tmpCfgPath) }
 
     let coord = SidecarCoordinator(config: SidecarConfig(), model: model, modelPath: modelPath, configPath: tmpCfgPath)
@@ -863,8 +863,132 @@ private func testProMotion120HzAndPerformanceInvariants() {
     check(snapTotalMs < 5.0, "100x ScreenCaptureEngine.currentSnapshot() zero-IPC < 5ms (got \(String(format: "%.3f", snapTotalMs)) ms)")
 }
 
+private func testCueConfigMigrationAndLegacyLockTakeover() {
+    print("--- [10/10] Testing Cue Config Migration & Legacy Lock Compatibility ---")
+
+    // 1. Canonical Cue paths & live mouse daemon hard guardrail
+    checkEqual(CueAppPaths.defaultLockPath, "/tmp/cue-app.lock", "default lock path is /tmp/cue-app.lock")
+    checkEqual(CueAppPaths.legacyLockPath, "/tmp/superfn-boundless.lock", "legacy lock path recorded")
+    check(CueAppPaths.defaultConfigDir.hasSuffix("/.config/cue"), "default config dir is ~/.config/cue")
+    check(CueAppPaths.legacyConfigDir.hasSuffix("/.config/superfn-boundless"), "legacy config dir is ~/.config/superfn-boundless")
+    checkEqual(CueLockManager.isProtectedLiveDaemonLock("/tmp/m575-voice-helper.lock"), true, "protects live m575 lock")
+    let blockedLive = CueLockManager.acquireSingleInstanceLock(
+        lockPath: "/tmp/m575-voice-helper.lock",
+        legacyLockPaths: [],
+        shouldReplace: true
+    )
+    checkEqual(blockedLive.acquired, false, "refuses to acquire live m575 lock")
+
+    // 2. Lossless config migration from legacy directory -> new Cue directory
+    let baseTmp = FileManager.default.temporaryDirectory.appendingPathComponent("cue-rebrand-test-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: baseTmp) }
+    let legacyDir = baseTmp.appendingPathComponent("superfn-boundless")
+    let newDir = baseTmp.appendingPathComponent("cue")
+    try? FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+
+    var legacySidecar = SidecarConfig()
+    legacySidecar.executionMode = .live
+    legacySidecar.workbenchPort = 18775
+    legacySidecar.save(to: legacyDir.appendingPathComponent("config.json").path)
+
+    var legacyMag = MagnifierConfig()
+    legacyMag.enabled = false
+    legacyMag.lensWidth = 820
+    legacyMag.lensHeight = 520
+    legacyMag.zoomFactor = 1.25
+    legacyMag.save(to: legacyDir.appendingPathComponent("magnifier.json").path)
+
+    let migrated = CueConfigMigrator.migrateLegacyConfigIfNeeded(
+        newConfigDir: newDir.path,
+        legacyConfigDir: legacyDir.path
+    )
+    checkEqual(Set(migrated), Set(["config.json", "magnifier.json"]), "migrates config.json and magnifier.json")
+
+    let loadedMag = MagnifierConfig.load(from: newDir.appendingPathComponent("magnifier.json").path)
+    checkEqual(loadedMag.enabled, false, "migrated magnifier keeps enabled=false standby")
+    checkEqual(loadedMag.lensWidth, 820, "migrated magnifier keeps 820 width")
+    checkEqual(loadedMag.lensHeight, 520, "migrated magnifier keeps 520 height")
+    checkEqual(loadedMag.zoomFactor, 1.25, "migrated magnifier keeps 1.25x zoom")
+
+    let loadedSidecar = SidecarConfig.load(from: newDir.appendingPathComponent("config.json").path)
+    checkEqual(loadedSidecar.executionMode, .live, "migrated sidecar config keeps live mode")
+
+    // Legacy files remain intact as backup; second call is a no-op because newDir now exists
+    check(FileManager.default.fileExists(atPath: legacyDir.appendingPathComponent("magnifier.json").path), "legacy backup preserved")
+    let migratedAgain = CueConfigMigrator.migrateLegacyConfigIfNeeded(
+        newConfigDir: newDir.path,
+        legacyConfigDir: legacyDir.path
+    )
+    checkEqual(migratedAgain, [], "migration does not overwrite existing Cue config directory")
+
+    // 3. Legacy lock blocking (no --replace) & graceful takeover (--replace) with a real child holder
+    let legacyLock = baseTmp.appendingPathComponent("legacy-superfn.lock").path
+    let newLock = baseTmp.appendingPathComponent("cue-app.lock").path
+
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+    proc.arguments = [
+        "-c",
+        """
+        import fcntl, os, signal, sys, time
+        p = sys.argv[1]
+        fd = os.open(p, os.O_CREAT | os.O_RDWR, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.ftruncate(fd, 0)
+        os.write(fd, f"{os.getpid()}\\n".encode())
+        os.fsync(fd)
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        while True:
+            time.sleep(0.05)
+        """,
+        legacyLock,
+    ]
+    do {
+        try proc.run()
+        // Wait briefly for child to acquire flock and write PID
+        let deadline = Date().addingTimeInterval(2.0)
+        while Date() < deadline {
+            if CueLockManager.isLockHeldByAnotherProcess(at: legacyLock),
+               CueLockManager.readLockPID(at: legacyLock) == proc.processIdentifier {
+                break
+            }
+            usleep(20_000)
+        }
+        checkEqual(CueLockManager.isLockHeldByAnotherProcess(at: legacyLock), true, "child process holds legacy lock")
+
+        // Without --replace: Cue refuses to launch alongside active legacy holder
+        let blocked = CueLockManager.acquireSingleInstanceLock(
+            lockPath: newLock,
+            legacyLockPaths: [legacyLock],
+            shouldReplace: false
+        )
+        checkEqual(blocked.acquired, false, "without --replace, legacy lock blocks duplicate listener")
+        checkEqual(blocked.blockingLockPath, legacyLock, "reports legacy lock as blocker")
+
+        // With --replace: Cue gracefully terminates legacy holder, removes stale legacy lock, and acquires new lock
+        let takenOver = CueLockManager.acquireSingleInstanceLock(
+            lockPath: newLock,
+            legacyLockPaths: [legacyLock],
+            shouldReplace: true
+        )
+        checkEqual(takenOver.acquired, true, "with --replace, Cue acquires new lock after replacing legacy holder")
+        checkEqual(takenOver.replacedPIDs, [proc.processIdentifier], "records replaced legacy PID")
+        checkEqual(FileManager.default.fileExists(atPath: legacyLock), false, "stale legacy lock file cleaned up")
+        if takenOver.fd >= 0 {
+            _ = flock(takenOver.fd, LOCK_UN)
+            close(takenOver.fd)
+        }
+        if proc.isRunning {
+            proc.terminate()
+        }
+        proc.waitUntilExit()
+    } catch {
+        check(false, "failed to spawn lock-holder test subprocess: \(error)")
+    }
+}
+
 @main
-enum SuperFnTestRunner {
+enum CueTestRunner {
     static func main() {
         let rootDir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : FileManager.default.currentDirectoryPath
         testMagnifierVoiceIntents()
@@ -876,8 +1000,9 @@ enum SuperFnTestRunner {
         testQuickCancelGesturesAndWheelRestore()
         testCoordinatorEscapeCGEventIntegration(rootDir: rootDir)
         testProMotion120HzAndPerformanceInvariants()
+        testCueConfigMigrationAndLegacyLockTakeover()
 
-        print("\n=== SuperFnTests Summary: \(passed) passed, \(failed) failed ===")
+        print("\n=== CueTests Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 { exit(1) }
     }
 }

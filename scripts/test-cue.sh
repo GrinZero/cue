@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/build"
 mkdir -p "$BUILD_DIR"
 
-TEST_BIN="$BUILD_DIR/SuperFnTests"
+TEST_BIN="$BUILD_DIR/CueTests"
 
 SOURCES=(
     "$ROOT_DIR/src/sidecar/Logger.swift"
@@ -28,11 +28,12 @@ SOURCES=(
     "$ROOT_DIR/src/magnifier/AdaptiveRefreshController.swift"
     "$ROOT_DIR/src/magnifier/ScreenCaptureEngine.swift"
     "$ROOT_DIR/src/magnifier/MagnifierHotkeyManager.swift"
+    "$ROOT_DIR/src/boundless/CueRuntimeMigration.swift"
     "$ROOT_DIR/src/boundless/BoundlessTheme.swift"
-    "$ROOT_DIR/tests/SuperFnTests.swift"
+    "$ROOT_DIR/tests/CueTests.swift"
 )
 
-echo "[test-superfn] Compiling SuperFnTests with -O..."
+echo "[test-cue] Compiling CueTests with -O..."
 swiftc -O -parse-as-library \
     -framework Cocoa \
     -framework SwiftUI \
@@ -51,5 +52,5 @@ swiftc -O -parse-as-library \
     "${SOURCES[@]}" \
     -o "$TEST_BIN"
 
-echo "[test-superfn] Running SuperFnTests..."
+echo "[test-cue] Running CueTests..."
 "$TEST_BIN" "$ROOT_DIR"

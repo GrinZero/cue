@@ -175,7 +175,7 @@ struct MenuBarHubRootView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .help("退出 Super Fn")
+            .help("退出 Cue")
         }
     }
 }
@@ -268,7 +268,7 @@ private struct OpticalHeroBanner: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text("Super Fn")
+                        Text("Cue")
                             .font(.system(size: 16, weight: .bold, design: .rounded))
                             .foregroundColor(BoundlessTheme.porcelainInk)
                         StatusModeChip(viewModel: viewModel)

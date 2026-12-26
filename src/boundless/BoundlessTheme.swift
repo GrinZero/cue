@@ -1,7 +1,7 @@
 import Cocoa
 import SwiftUI
 
-/// Design Token System for Super Fn (Quiet Optical-Acoustic Instrument)
+/// Design Token System for Cue (Quiet Optical-Acoustic Instrument)
 /// Direction: Less is more — disciplined frosted obsidian canvas, hairline prism bevel,
 /// with visual brilliance concentrated inside the Menu Bar Hub's aperture hero.
 public enum BoundlessTheme {

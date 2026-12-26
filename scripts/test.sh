@@ -40,8 +40,8 @@ swiftc -O -parse-as-library \
     "$ROOT_DIR/tests/SidecarTests.swift" \
     -o "$TEST_BIN"
 
-echo "[test] Running SuperFn boundless suite..."
-"$ROOT_DIR/scripts/test-superfn.sh"
+echo "[test] Running Cue suite..."
+"$ROOT_DIR/scripts/test-cue.sh"
 
 echo "[test] Running SidecarTests..."
 "$TEST_BIN" "$ROOT_DIR"

@@ -17,7 +17,7 @@ private final class DisplayLinkProxy: NSObject {
     }
 }
 
-/// High-cohesion, ultra-low-latency optical magnifier engine embedded directly into Super Fn.
+/// High-cohesion, ultra-low-latency optical magnifier engine embedded directly into Cue.
 /// - Zero-copy ScreenCaptureKit capture + self-exclusion of BOTH lens and host floating capsule/deck windows.
 /// - 100% click-through & scroll-through lens (`ignoresMouseEvents = true`).
 /// - ProMotion 120Hz native VSync (`CADisplayLink`) + immediate-first pointer coalescing + single-transaction GPU updates.
@@ -76,9 +76,9 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     private var excludedWindowCount: Int = 0
     private var lastError: String?
 
-    /// Provides the frame of the Super Fn floating capsule/deck so the lens gracefully parks beside it while tuning.
+    /// Provides the frame of the Cue floating capsule/deck so the lens gracefully parks beside it while tuning.
     public var hostPanelFrameProvider: (() -> CGRect?)?
-    /// Provides any additional Super Fn window IDs to exclude from ScreenCaptureKit so zero mirror artifacts occur.
+    /// Provides any additional Cue window IDs to exclude from ScreenCaptureKit so zero mirror artifacts occur.
     public var additionalExcludedWindowIDsProvider: (() -> Set<CGWindowID>)?
     /// Notifies Boundless UI whenever magnifier state changes (called on main queue).
     public var onSnapshotChanged: ((MagnifierRuntimeSnapshot) -> Void)?

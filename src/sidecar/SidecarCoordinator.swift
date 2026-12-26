@@ -63,7 +63,7 @@ struct EscapeCancelDecision: Equatable, Sendable {
     }
 }
 
-/// Lock-protected snapshot of open SuperFn UI panels (`MenuBarHubPanel` & standalone floating deck)
+/// Lock-protected snapshot of open Cue UI panels (`MenuBarHubPanel` & standalone floating deck)
 /// so `CGEventTap` can synchronously decide conditional `ESC` interception without blocking or deadlocking MainActor.
 final class PanelDismissState: @unchecked Sendable {
     enum Target: Equatable, Sendable {
@@ -369,7 +369,7 @@ final class FnWheelGestureState: @unchecked Sendable {
         }
     }
 
-    /// Handles `ESC` (`keyCode 53`) strictly when a SuperFn surface is active:
+    /// Handles `ESC` (`keyCode 53`) strictly when a Cue surface is active:
     /// 1. Optical magnifier open (following OR pinned) -> immediately dismisses magnifier.
     /// 2. MenuBarHubPanel or standalone floating deck expanded -> cleanly dismisses panel.
     /// 3. Neither open -> passes `keyDown` & `keyUp` through 100% untouched.
@@ -1134,7 +1134,7 @@ final class SidecarCoordinator: @unchecked Sendable {
                     SidecarLogger.shared.info("Quick-cancelled magnifier via ESC (swallowed)")
                     onQuickCancelMagnifier?("esc")
                 case .panel:
-                    SidecarLogger.shared.info("Quick-dismissed SuperFn panel via ESC (swallowed)")
+                    SidecarLogger.shared.info("Quick-dismissed Cue panel via ESC (swallowed)")
                     onQuickDismissPanel?("esc")
                 case .none:
                     break

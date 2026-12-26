@@ -3,31 +3,31 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/build"
-APP_DIR="$BUILD_DIR/SuperFn.app"
+APP_DIR="$BUILD_DIR/Cue.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RES_DIR="$CONTENTS_DIR/Resources"
 
-RAW_VERSION="${SUPERFN_VERSION:-2.0.0}"
+RAW_VERSION="${CUE_VERSION:-${SUPERFN_VERSION:-2.0.0}}"
 VERSION="${RAW_VERSION#v}"
-BUILD_NUMBER="${SUPERFN_BUILD_NUMBER:-1}"
+BUILD_NUMBER="${CUE_BUILD_NUMBER:-${SUPERFN_BUILD_NUMBER:-1}}"
 
 if [[ ! "$VERSION" =~ ^[0-9A-Za-z._+-]+$ ]]; then
-    echo "[build-superfn] ERROR: Invalid SUPERFN_VERSION: $RAW_VERSION" >&2
+    echo "[build-cue] ERROR: Invalid CUE_VERSION: $RAW_VERSION" >&2
     exit 1
 fi
 if [[ ! "$BUILD_NUMBER" =~ ^[0-9A-Za-z._-]+$ ]]; then
-    echo "[build-superfn] ERROR: Invalid SUPERFN_BUILD_NUMBER: $BUILD_NUMBER" >&2
+    echo "[build-cue] ERROR: Invalid CUE_BUILD_NUMBER: $BUILD_NUMBER" >&2
     exit 1
 fi
 
 MODEL_SRC="$ROOT_DIR/resources/voice_command_model.bin"
 if [ ! -f "$MODEL_SRC" ]; then
-    echo "[build-superfn] ERROR: Missing trained model weights at $MODEL_SRC" >&2
+    echo "[build-cue] ERROR: Missing trained model weights at $MODEL_SRC" >&2
     exit 1
 fi
 
-echo "[build-superfn] Building boundless SuperFn.app v${VERSION} (${BUILD_NUMBER}) -> $APP_DIR (live daemon untouched)..."
+echo "[build-cue] Building Cue.app v${VERSION} (${BUILD_NUMBER}) -> $APP_DIR (live daemon untouched)..."
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RES_DIR"
 
@@ -54,14 +54,15 @@ SOURCES=(
     "$ROOT_DIR/src/magnifier/MagnifierHotkeyManager.swift"
     "$ROOT_DIR/src/magnifier/BoundlessLensWindow.swift"
     "$ROOT_DIR/src/magnifier/BoundlessMagnifierEngine.swift"
+    "$ROOT_DIR/src/boundless/CueRuntimeMigration.swift"
     "$ROOT_DIR/src/boundless/BoundlessTheme.swift"
     "$ROOT_DIR/src/boundless/BoundlessViewModel.swift"
     "$ROOT_DIR/src/boundless/BoundlessViews.swift"
     "$ROOT_DIR/src/boundless/MenuBarHubViews.swift"
     "$ROOT_DIR/src/boundless/MenuBarHubPanel.swift"
     "$ROOT_DIR/src/boundless/BoundlessWindowController.swift"
-    "$ROOT_DIR/src/boundless/SuperFnServer.swift"
-    "$ROOT_DIR/src/boundless/SuperFnAppMain.swift"
+    "$ROOT_DIR/src/boundless/CueServer.swift"
+    "$ROOT_DIR/src/boundless/CueAppMain.swift"
 )
 
 swiftc -O -parse-as-library \
@@ -81,7 +82,7 @@ swiftc -O -parse-as-library \
     -framework Network \
     -framework Carbon \
     "${SOURCES[@]}" \
-    -o "$MACOS_DIR/SuperFn"
+    -o "$MACOS_DIR/Cue"
 
 cp "$MODEL_SRC" "$RES_DIR/voice_command_model.bin"
 
@@ -93,15 +94,15 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
     <key>CFBundleDevelopmentRegion</key>
     <string>zh_CN</string>
     <key>CFBundleExecutable</key>
-    <string>SuperFn</string>
+    <string>Cue</string>
     <key>CFBundleIdentifier</key>
-    <string>com.yuanxinsuo.SuperFn</string>
+    <string>io.grinzero.cue</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>SuperFn</string>
+    <string>Cue</string>
     <key>CFBundleDisplayName</key>
-    <string>Super Fn</string>
+    <string>Cue</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -113,19 +114,19 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
     <key>LSUIElement</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Super Fn 需要访问麦克风以在桌面/非输入框场景下识别语音意图。</string>
+    <string>Cue 需要访问麦克风以在桌面/非输入框场景下识别语音意图。</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>Super Fn 使用本地语音识别器执行快捷意图，语音仅在本机处理。</string>
+    <string>Cue 使用本地语音识别器执行快捷意图，语音仅在本机处理。</string>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>Super Fn 使用 ScreenCaptureKit 在光标周围实时局部放大屏幕细节，不保存或上传任何画面。</string>
+    <string>Cue 使用 ScreenCaptureKit 在光标周围实时局部放大屏幕细节，不保存或上传任何画面。</string>
 </dict>
 </plist>
 EOF
 
-test -x "$MACOS_DIR/SuperFn"
+test -x "$MACOS_DIR/Cue"
 test -s "$RES_DIR/voice_command_model.bin"
 test -s "$CONTENTS_DIR/Info.plist"
 
-codesign -f -s - --identifier com.yuanxinsuo.SuperFn "$APP_DIR"
+codesign -f -s - --identifier io.grinzero.cue "$APP_DIR"
 codesign --verify --deep --strict "$APP_DIR"
-echo "[build-superfn] Done: $APP_DIR (v${VERSION}, build ${BUILD_NUMBER})"
+echo "[build-cue] Done: $APP_DIR (v${VERSION}, build ${BUILD_NUMBER})"

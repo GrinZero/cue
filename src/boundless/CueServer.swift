@@ -2,7 +2,7 @@ import Cocoa
 import Foundation
 import Network
 
-public struct SuperFnUIControlRequest: Codable, Sendable {
+public struct CueUIControlRequest: Codable, Sendable {
     public var expanded: Bool?
     public var tab: BoundlessDeckTab?
     public var hubOpen: Bool?
@@ -16,7 +16,7 @@ public struct SuperFnUIControlRequest: Codable, Sendable {
     public var previewLensAtY: Double?
 }
 
-struct SuperFnStatusResponse: Codable, Sendable {
+struct CueStatusResponse: Codable, Sendable {
     let app: String
     let pid: Int32
     let port: Int
@@ -25,20 +25,20 @@ struct SuperFnStatusResponse: Codable, Sendable {
     let magnifier: MagnifierRuntimeSnapshot
 }
 
-/// Lightweight local HTTP/1.1 control & telemetry bridge for Super Fn on `127.0.0.1:18775`.
+/// Lightweight local HTTP/1.1 control & telemetry bridge for Cue on `127.0.0.1:18775`.
 /// Strictly isolated from legacy/parallel ports (`18765`, `8795`, `18769`).
-final class SuperFnServer: @unchecked Sendable {
+final class CueServer: @unchecked Sendable {
     let port: UInt16
     let lockPath: String
     private let coordinator: SidecarCoordinator
     private let magnifierEngine: BoundlessMagnifierEngine
     private weak var viewModel: BoundlessViewModel?
-    private let queue = DispatchQueue(label: "com.yuanxinsuo.SuperFn.server", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "io.grinzero.cue.server", qos: .userInteractive)
     private var listener: NWListener?
 
     init(
-        port: UInt16 = 18775,
-        lockPath: String = "/tmp/superfn-boundless.lock",
+        port: UInt16 = CueAppPaths.defaultPort,
+        lockPath: String = CueAppPaths.defaultLockPath,
         coordinator: SidecarCoordinator,
         magnifierEngine: BoundlessMagnifierEngine,
         viewModel: BoundlessViewModel?
@@ -61,9 +61,9 @@ final class SuperFnServer: @unchecked Sendable {
             l.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
-                    SidecarLogger.shared.info("SuperFnServer listening on http://127.0.0.1:\(self.port)")
+                    SidecarLogger.shared.info("CueServer listening on http://127.0.0.1:\(self.port)")
                 case .failed(let err):
-                    SidecarLogger.shared.error("SuperFnServer failed: \(err.localizedDescription)")
+                    SidecarLogger.shared.error("CueServer failed: \(err.localizedDescription)")
                 default:
                     break
                 }
@@ -75,7 +75,7 @@ final class SuperFnServer: @unchecked Sendable {
             self.listener = l
             return true
         } catch {
-            SidecarLogger.shared.error("Failed to start SuperFnServer on 127.0.0.1:\(port): \(error.localizedDescription)")
+            SidecarLogger.shared.error("Failed to start CueServer on 127.0.0.1:\(port): \(error.localizedDescription)")
             return false
         }
     }
@@ -154,8 +154,8 @@ final class SuperFnServer: @unchecked Sendable {
 
         switch (method, path) {
         case ("GET", "/api/health"), ("GET", "/api/status"):
-            let resp = SuperFnStatusResponse(
-                app: "SuperFn",
+            let resp = CueStatusResponse(
+                app: "Cue",
                 pid: getpid(),
                 port: Int(port),
                 lockPath: lockPath,
@@ -188,7 +188,7 @@ final class SuperFnServer: @unchecked Sendable {
             return (200, (try? encoder.encode(snap)) ?? Data("{}".utf8))
 
         case ("POST", "/api/ui"):
-            guard let req = try? decoder.decode(SuperFnUIControlRequest.self, from: body) else {
+            guard let req = try? decoder.decode(CueUIControlRequest.self, from: body) else {
                 return (400, Data("{\"error\":\"invalid_ui_request\"}".utf8))
             }
             let sem = DispatchSemaphore(value: 0)

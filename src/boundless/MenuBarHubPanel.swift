@@ -109,7 +109,7 @@ final class MenuBarHubController {
         btn.target = self
         btn.action = #selector(handleStatusItemClick(_:))
         btn.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        btn.toolTip = "Super Fn · 点击展开光学菜单栏"
+        btn.toolTip = "Cue · 点击展开光学菜单栏"
         updateStatusIcon()
     }
 
@@ -334,7 +334,7 @@ final class MenuBarHubController {
         }
         let orbRoot = NSMenuItem(title: "桌面小光球", action: nil, keyEquivalent: "")
         orbRoot.submenu = orbMenu
-        let quitItem = NSMenuItem(title: "退出 Super Fn", action: #selector(ctxQuit), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "退出 Cue", action: #selector(ctxQuit), keyEquivalent: "q")
 
         for item in [openItem, magItem, quitItem] { item.target = self }
         menu.addItem(openItem)

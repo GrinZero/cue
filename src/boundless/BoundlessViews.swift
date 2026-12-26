@@ -75,7 +75,7 @@ struct BoundlessRootView: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help("Super Fn · 点击打开顶部菜单栏面板")
+        .help("Cue · 点击打开顶部菜单栏面板")
     }
 
     // MARK: Slim 244×46pt Transient Pill (Appears Only During Active Listening or Brief Pulse)
@@ -341,7 +341,7 @@ struct MicroDeckView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text("Super Fn")
+                    Text("Cue")
                         .font(.system(size: 14, weight: .bold, design: .rounded))
                         .foregroundColor(BoundlessTheme.porcelainInk)
 
@@ -1332,7 +1332,7 @@ struct CoreDeckView: View {
                         .foregroundColor(BoundlessTheme.mistSlate.opacity(0.7))
                     Spacer()
                     Button(action: { viewModel.requestQuit() }) {
-                        Text("退出 Super Fn")
+                        Text("退出 Cue")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundColor(BoundlessTheme.coralAlert.opacity(0.9))
                             .padding(.horizontal, 8)
