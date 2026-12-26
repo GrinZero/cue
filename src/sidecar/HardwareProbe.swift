@@ -92,7 +92,22 @@ enum HardwareProbe {
         ]
         let installed = installedPaths.contains { FileManager.default.fileExists(atPath: $0) }
 
-        // Check running processes via libproc (catches background Input Method daemons not listed in NSWorkspace)
+        // Fast path: check NSWorkspace runningApplications first (microseconds, zero full-PID proc_pidpath crawl)
+        let workspaceRunning = NSWorkspace.shared.runningApplications.contains { app in
+            if let bid = app.bundleIdentifier, bid.localizedCaseInsensitiveContains("wetype") {
+                return true
+            }
+            if let name = app.localizedName,
+               name.localizedCaseInsensitiveContains("WeType") || name.contains("微信输入法") {
+                return true
+            }
+            return false
+        }
+        if workspaceRunning {
+            return (true, true)
+        }
+
+        // Fallback via libproc (catches headless Input Method daemons not listed in NSWorkspace) using zero-alloc C matching.
         let running = isProcessRunning(matchingSubstrings: ["WeType.app", "/WeType", "微信输入法"])
         return (installed || running, running)
     }
@@ -160,19 +175,27 @@ enum HardwareProbe {
         let actualCount = Int(actualBytes) / MemoryLayout<pid_t>.size
 
         var pathBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-        for i in 0..<actualCount {
-            let pid = pids[i]
-            if pid <= 0 { continue }
-            let len = proc_pidpath(pid, &pathBuf, UInt32(pathBuf.count))
-            if len > 0 {
-                let path = String(cString: pathBuf)
-                for needle in needles {
-                    if path.localizedCaseInsensitiveContains(needle) {
-                        return true
+        let cNeedles: [[CChar]] = needles.map { Array($0.utf8CString) }
+        return pathBuf.withUnsafeMutableBufferPointer { buf -> Bool in
+            guard let base = buf.baseAddress else { return false }
+            let bufSize = UInt32(buf.count)
+            for i in 0..<actualCount {
+                let pid = pids[i]
+                if pid <= 0 { continue }
+                let len = proc_pidpath(pid, base, bufSize)
+                if len > 0 {
+                    for needle in cNeedles {
+                        let matched = needle.withUnsafeBufferPointer { nBuf -> Bool in
+                            guard let nPtr = nBuf.baseAddress else { return false }
+                            return strcasestr(base, nPtr) != nil
+                        }
+                        if matched {
+                            return true
+                        }
                     }
                 }
             }
+            return false
         }
-        return false
     }
 }

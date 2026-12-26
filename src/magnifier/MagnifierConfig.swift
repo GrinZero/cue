@@ -74,8 +74,8 @@ public enum LensSizePreset: String, Codable, CaseIterable, Equatable, Sendable {
         switch self {
         case .compact: return "卡片"
         case .balanced: return "整段"
-        case .large: return "半屏"
-        case .codeStrip: return "横幅"
+        case .large: return "大屏"
+        case .codeStrip: return "宽幅"
         }
     }
 
@@ -90,10 +90,10 @@ public enum LensSizePreset: String, Codable, CaseIterable, Equatable, Sendable {
 
     public var lensSize: CGSize {
         switch self {
-        case .compact: return CGSize(width: 480, height: 300)
-        case .balanced: return CGSize(width: 820, height: 520)
-        case .large: return CGSize(width: 1120, height: 700)
-        case .codeStrip: return CGSize(width: 1280, height: 420)
+        case .compact: return CGSize(width: 560, height: 350)
+        case .balanced: return CGSize(width: 960, height: 600)
+        case .large: return CGSize(width: 1360, height: 850)
+        case .codeStrip: return CGSize(width: 1520, height: 520)
         }
     }
 
@@ -115,18 +115,18 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
     public static let currentSchemaVersion: Int = 2
 
     public static let minWidth: Double = 220
-    public static let maxWidth: Double = 1440
+    public static let maxWidth: Double = 2240
     public static let minHeight: Double = 140
-    public static let maxHeight: Double = 900
-    public static let defaultWidth: Double = 820
-    public static let defaultHeight: Double = 520
+    public static let maxHeight: Double = 1400
+    public static let defaultWidth: Double = 960
+    public static let defaultHeight: Double = 600
     public static let wheelCloseThresholdWidth: Double = 380
     public static let wheelCloseThresholdHeight: Double = 240
-    public static let wheelEnlargeWidthStep: Double = 96
-    public static let wheelShrinkWidthStep: Double = 150
+    public static let wheelEnlargeWidthStep: Double = 128
+    public static let wheelShrinkWidthStep: Double = 192
 
     public static let minZoom: Double = 1.10
-    public static let maxZoom: Double = 2.20
+    public static let maxZoom: Double = 3.00
     public static let defaultZoom: Double = 1.25
     public static let minDeadzoneRatio: Double = 0.55
     public static let maxDeadzoneRatio: Double = 0.90
@@ -253,7 +253,7 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
     }
 
     @discardableResult
-    public mutating func applyFnWheelSteps(_ steps: Int) -> FnWheelStepOutcome {
+    public mutating func applyFnWheelSteps(_ steps: Int, maxDisplaySize: CGSize? = nil) -> FnWheelStepOutcome {
         guard steps != 0 else { return .noChange }
         if steps > 0 {
             if !enabled {
@@ -264,12 +264,12 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
                 enabled = true
                 pinned = false
                 if steps > 1 {
-                    stepAreaProportional(steps: steps - 1, widthStep: Self.wheelEnlargeWidthStep)
+                    stepAreaProportional(steps: steps - 1, widthStep: Self.wheelEnlargeWidthStep, maxDisplaySize: maxDisplaySize)
                 }
                 sanitize()
                 return .opened
             } else {
-                stepAreaProportional(steps: steps, widthStep: Self.wheelEnlargeWidthStep)
+                stepAreaProportional(steps: steps, widthStep: Self.wheelEnlargeWidthStep, maxDisplaySize: maxDisplaySize)
                 return .resized
             }
         } else {
@@ -282,7 +282,7 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
                 sanitize()
                 return .closedAndRestoredStandardSize
             }
-            stepAreaProportional(steps: steps, widthStep: Self.wheelShrinkWidthStep)
+            stepAreaProportional(steps: steps, widthStep: Self.wheelShrinkWidthStep, maxDisplaySize: maxDisplaySize)
             if isAtMinimumArea {
                 enabled = false
                 pinned = false
@@ -296,12 +296,17 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
     }
 
     /// Smoothly steps reading pane size proportionally (preserving current aspect ratio) for wheel gestures.
-    public mutating func stepAreaProportional(steps: Int, widthStep: Double = 96.0) {
+    /// When `maxDisplaySize` is provided, caps expansion cleanly to the active display bounds so scrolling back
+    /// down responds immediately on the very first notch with zero dead travel.
+    public mutating func stepAreaProportional(steps: Int, widthStep: Double = 128.0, maxDisplaySize: CGSize? = nil) {
         guard steps != 0 else { return }
         let aspect = max(0.65, min(3.2, lensHeight > 1 ? lensWidth / lensHeight : defaultAspect))
-        let maxW = min(Self.maxWidth, Self.maxHeight * aspect)
+        let capW = maxDisplaySize.map { min(Self.maxWidth, max(Self.minWidth, Double($0.width))) } ?? Self.maxWidth
+        let capH = maxDisplaySize.map { min(Self.maxHeight, max(Self.minHeight, Double($0.height))) } ?? Self.maxHeight
+        let maxW = min(capW, capH * aspect)
         let minW = max(Self.minWidth, Self.minHeight * aspect)
-        let nextW = min(maxW, max(minW, lensWidth + Double(steps) * widthStep))
+        let effectiveStartW = steps < 0 ? min(lensWidth, maxW) : lensWidth
+        let nextW = min(maxW, max(minW, effectiveStartW + Double(steps) * widthStep))
         lensWidth = nextW
         lensHeight = nextW / aspect
         sanitize()

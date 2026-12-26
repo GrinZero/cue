@@ -191,11 +191,17 @@ private struct FloatingOrbApertureGlyph: View {
     let isLiveMode: Bool
     let isMagnifierActive: Bool
     let reduceMotion: Bool
+    let isVisibleOnScreen: Bool
     let size: CGFloat
     let subtle: Bool
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: reduceMotion ? 1.0 : (isListening ? 1.0 / 60.0 : (subtle ? 1.0 / 12.0 : 1.0 / 24.0)))) { timeline in
+        TimelineView(
+            .animation(
+                minimumInterval: reduceMotion ? 1.0 : (isListening ? 1.0 / 60.0 : (subtle ? 1.0 / 12.0 : 1.0 / 24.0)),
+                paused: !isVisibleOnScreen || reduceMotion
+            )
+        ) { timeline in
             let t = reduceMotion ? 0.0 : timeline.date.timeIntervalSinceReferenceDate
             Canvas { ctx, canvasSize in
                 let center = CGPoint(x: canvasSize.width * 0.5, y: canvasSize.height * 0.5)
@@ -321,6 +327,7 @@ private struct FloatingOrbView: View {
                     isLiveMode: state.isLiveMode,
                     isMagnifierActive: state.isMagnifierActive,
                     reduceMotion: state.reduceMotion,
+                    isVisibleOnScreen: state.shouldShowOrb,
                     size: 36,
                     subtle: true
                 )
@@ -342,6 +349,7 @@ private struct FloatingOrbView: View {
                     isLiveMode: state.isLiveMode,
                     isMagnifierActive: state.isMagnifierActive,
                     reduceMotion: state.reduceMotion,
+                    isVisibleOnScreen: state.shouldShowOrb,
                     size: 32,
                     subtle: false
                 )

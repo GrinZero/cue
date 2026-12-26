@@ -401,6 +401,26 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
         }
     }
 
+    /// Computes native Retina capture pixel dimensions, preserving 1:1 sharpness on MacBook Pro / 4K displays
+    /// while capping ultra-high-resolution 5K/6K displays inside `4096×2560` to prevent VRAM stalls.
+    public static func computeCapturePixelDimensions(
+        widthPoints: CGFloat,
+        heightPoints: CGFloat,
+        backingScale: CGFloat,
+        maxPixelWidth: Int = 4096,
+        maxPixelHeight: Int = 2560
+    ) -> (width: Int, height: Int) {
+        let scale = max(1.0, backingScale)
+        let rawW = max(64.0, (widthPoints * scale).rounded())
+        let rawH = max(64.0, (heightPoints * scale).rounded())
+        let capW = CGFloat(max(64, maxPixelWidth))
+        let capH = CGFloat(max(64, maxPixelHeight))
+        let downscale = min(1.0, min(capW / rawW, capH / rawH))
+        let finalW = max(64, Int((rawW * downscale).rounded()))
+        let finalH = max(64, Int((rawH * downscale).rounded()))
+        return (finalW, finalH)
+    }
+
     private func makeStreamConfiguration(
         widthPoints: CGFloat,
         heightPoints: CGFloat,
@@ -408,13 +428,18 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
         targetFPS: Int
     ) -> SCStreamConfiguration {
         let cfg = SCStreamConfiguration()
-        cfg.width = max(64, Int((widthPoints * backingScale).rounded()))
-        cfg.height = max(64, Int((heightPoints * backingScale).rounded()))
+        let dims = Self.computeCapturePixelDimensions(
+            widthPoints: widthPoints,
+            heightPoints: heightPoints,
+            backingScale: backingScale
+        )
+        cfg.width = dims.width
+        cfg.height = dims.height
         cfg.pixelFormat = kCVPixelFormatType_32BGRA
         cfg.showsCursor = false
         cfg.capturesAudio = false
-        // Tighter queueDepth (3 vs 4) cuts frame-queue latency while sustaining ProMotion 120Hz smoothly.
-        cfg.queueDepth = 3
+        // Tighter queueDepth (2 for <= 60Hz capture) saves a full ~30MB Retina IOSurface and trims latency by 1 frame.
+        cfg.queueDepth = targetFPS > 60 ? 3 : 2
         cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, targetFPS)))
         return cfg
     }

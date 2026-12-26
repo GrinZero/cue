@@ -192,9 +192,9 @@ public final class BoundlessLensWindowController {
         shadow.position = initialCenter
         shadow.backgroundColor = Self.clearCG
         shadow.shadowColor = Self.shadowBlackCG
-        shadow.shadowOpacity = 0.30
-        shadow.shadowRadius = 16.0
-        shadow.shadowOffset = CGSize(width: 0, height: -5)
+        shadow.shadowOpacity = 0.26
+        shadow.shadowRadius = 10.0
+        shadow.shadowOffset = CGSize(width: 0, height: -4)
         shadow.actions = Self.noActions
         rLayer.addSublayer(shadow)
 
@@ -209,10 +209,11 @@ public final class BoundlessLensWindowController {
         clip.actions = Self.noActions
         rLayer.addSublayer(clip)
 
-        // 2. Live GPU IOSurface layer (zero-copy direct display texture)
+        // 2. Live GPU IOSurface layer (zero-copy direct display texture; isOpaque=true skips WindowServer behind-lens alpha overdraw!)
         let img = CALayer()
         img.bounds = initialLensBounds
         img.position = CGPoint(x: initialLensBounds.midX, y: initialLensBounds.midY)
+        img.isOpaque = true
         img.contentsGravity = .resize
         img.magnificationFilter = .linear
         img.minificationFilter = .trilinear
@@ -220,17 +221,16 @@ public final class BoundlessLensWindowController {
         img.actions = Self.noActions
         clip.addSublayer(img)
 
-        // 3. Ultra-subtle optical glass curvature top sheen
+        // 3. Lightweight top-edge optical glass sheen strip (44pt height -> >95% less GPU gradient overdraw on large panes!)
         let sheen = CAGradientLayer()
-        sheen.bounds = initialLensBounds
-        sheen.position = CGPoint(x: initialLensBounds.midX, y: initialLensBounds.midY)
+        sheen.bounds = CGRect(x: 0, y: 0, width: initialLensBounds.width, height: 44.0)
+        sheen.position = CGPoint(x: initialLensBounds.midX, y: initialLensBounds.height - 22.0)
         sheen.colors = [
-            Self.prismWhite.withAlphaComponent(0.14).cgColor,
+            Self.prismWhite.withAlphaComponent(0.13).cgColor,
             Self.opticCyan.withAlphaComponent(0.03).cgColor,
             Self.clearCG,
-            NSColor.black.withAlphaComponent(0.08).cgColor,
         ]
-        sheen.locations = [0.0, 0.14, 0.52, 1.0]
+        sheen.locations = [0.0, 0.35, 1.0]
         sheen.startPoint = CGPoint(x: 0.5, y: 1.0)
         sheen.endPoint = CGPoint(x: 0.5, y: 0.0)
         sheen.actions = Self.noActions
@@ -496,10 +496,13 @@ public final class BoundlessLensWindowController {
         }
 
         // 5. Lens size / shape geometry update (wheel resize / preset switch — zero NSWindow resize!)
-        if sizeChanged {
+        if sizeChanged || displayChanged {
             currentLensSize = targetSize
             currentShape = config.shape
             rebuildGeometryLayers(size: targetSize, shape: config.shape)
+            // Hide outer drop shadow when pane covers virtually the entire display (saves full-screen blur cost!)
+            let isNearFullscreen = (targetSize.width >= df.width - 8.0) && (targetSize.height >= df.height - 8.0)
+            shadowLayer.isHidden = isNearFullscreen
             if calibrationOverlayVisible {
                 positionBadge(in: targetSize, shape: config.shape)
             }
@@ -675,8 +678,9 @@ public final class BoundlessLensWindowController {
         imageLayer.bounds = bounds
         imageLayer.position = mid
 
-        topSheenLayer.bounds = bounds
-        topSheenLayer.position = mid
+        let sheenH = min(44.0, max(16.0, size.height * 0.12))
+        topSheenLayer.bounds = CGRect(x: 0, y: 0, width: size.width, height: sheenH)
+        topSheenLayer.position = CGPoint(x: mid.x, y: size.height - sheenH * 0.5)
 
         prismEdgeLayer.bounds = bounds
         prismEdgeLayer.position = mid

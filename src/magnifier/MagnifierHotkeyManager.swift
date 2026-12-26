@@ -9,9 +9,10 @@ public enum MagnifierHotkeyAction: UInt32, CaseIterable, Sendable {
     case enlargeArea = 2         // ⌥⌘]  (Primary: expand reading pane)
     case shrinkArea = 3          // ⌥⌘[  (Primary: shrink reading pane)
     case togglePin = 4           // ⌥⌘P  (Primary: pin pane in place / follow cursor)
-    case zoomIn = 5              // ⌥⌘=  (Secondary: gentle zoom +0.1×)
-    case zoomOut = 6             // ⌥⌘-  (Secondary: gentle zoom -0.1×)
+    case zoomIn = 5              // ⌥⌘=  (Secondary: zoom +0.1×)
+    case zoomOut = 6             // ⌥⌘-  (Secondary: zoom -0.1×)
     case toggleControlPanel = 7  // ⌥⌘,
+    case resetZoom = 8           // ⌥⌘0  (Reset zoom to default 1.25×)
 
     public var keyCode: UInt32 {
         switch self {
@@ -22,6 +23,7 @@ public enum MagnifierHotkeyAction: UInt32, CaseIterable, Sendable {
         case .zoomIn: return UInt32(kVK_ANSI_Equal)
         case .zoomOut: return UInt32(kVK_ANSI_Minus)
         case .toggleControlPanel: return UInt32(kVK_ANSI_Comma)
+        case .resetZoom: return UInt32(kVK_ANSI_0)
         }
     }
 
@@ -38,6 +40,7 @@ public enum MagnifierHotkeyAction: UInt32, CaseIterable, Sendable {
         case .zoomIn: return "⌥⌘="
         case .zoomOut: return "⌥⌘-"
         case .toggleControlPanel: return "⌥⌘,"
+        case .resetZoom: return "⌥⌘0"
         }
     }
 }

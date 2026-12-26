@@ -37,6 +37,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     // C-level nanosecond unfair lock for EventTap pointer sync & SCStream frame coalescing
     private var hotLock = os_unfair_lock_s()
     private var enabledThreadSafeFlag: Bool = false
+    private var displayLinkHighRateThreadSafe: Bool = false
     private var pendingQuartzCursor: CGPoint?
     private var pendingUserInteraction: Bool = false
     private var pendingCursorDispatchScheduled: Bool = false
@@ -45,10 +46,12 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     private var pendingSurfaceDispatchScheduled: Bool = false
 
     private var config: MagnifierConfig
+    // Longer idle thresholds (4s / 15s) prevent SCStream.updateConfiguration() hitching during normal reading pauses
+    // (ScreenCaptureKit is already dirty-rect event-driven and emits 0 frames while desktop content is static!).
     private var refreshController = AdaptiveRefreshController(
         movementDeadzonePt: 0.75,
-        idleThresholdSec: 1.5,
-        deepIdleThresholdSec: 6.0
+        idleThresholdSec: 4.0,
+        deepIdleThresholdSec: 15.0
     )
     private var displayLink: CADisplayLink?
     private var displayLinkProxy: DisplayLinkProxy?
@@ -192,8 +195,19 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         latestSurfaceDisplayID = 0
     }
 
+    /// Pure coalescing decision helper (unit-testable & benchmarkable):
+    /// When 120Hz `CADisplayLink` is actively driving VSync, high-frequency `mouseMoved` / `SCStream` frames
+    /// stay purely in the lock-protected slot and drain ONCE per VSync (zero mid-frame redundant commits!).
+    /// Immediate main-thread dispatch is used ONLY to wake from low-rate idle or on discrete clicks/keystrokes.
+    public static func shouldDispatchImmediatelyToMain(
+        displayLinkHighRate: Bool,
+        isInteractionWake: Bool
+    ) -> Bool {
+        !displayLinkHighRate || isInteractionWake
+    }
+
     /// High-frequency pointer tracking hook called from `CGEventTap` (`mouseMoved`, `*MouseDragged`, `scrollWheel`).
-    /// Ultra-lightweight `os_unfair_lock` coalescing (~30 ns) — never blocks EventTap and never floods main queue.
+    /// Ultra-lightweight `os_unfair_lock` coalescing (~25 ns) — never blocks EventTap and coalesces into 120Hz VSync.
     public func updateCursorFromQuartzEvent(_ quartzPoint: CGPoint) {
         os_unfair_lock_lock(&hotLock)
         guard enabledThreadSafeFlag else {
@@ -201,7 +215,11 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
             return
         }
         pendingQuartzCursor = quartzPoint
-        let shouldDispatch = !pendingCursorDispatchScheduled
+        let needImmediate = Self.shouldDispatchImmediatelyToMain(
+            displayLinkHighRate: displayLinkHighRateThreadSafe,
+            isInteractionWake: false
+        )
+        let shouldDispatch = needImmediate && !pendingCursorDispatchScheduled
         if shouldDispatch {
             pendingCursorDispatchScheduled = true
         }
@@ -323,6 +341,49 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     }
 
     @discardableResult
+    public func resetZoomSync() -> MagnifierRuntimeSnapshot {
+        let runner: () -> MagnifierRuntimeSnapshot = {
+            self.applyPatchOnMain(
+                MagnifierConfigPatch(zoomFactor: MagnifierConfig.defaultZoom),
+                flashLens: true,
+                throttleSnapshotEmit: false
+            )
+            let snap = self.buildSnapshotOnMain()
+            self.onWheelFeedback?("◎ 倍率已复位 \(snap.config.formattedZoom)")
+            return snap
+        }
+        if Thread.isMainThread { return runner() }
+        return DispatchQueue.main.sync(execute: runner)
+    }
+
+    /// Handles `Fn / btn 4 + ⌥ + scroll wheel` smooth single-hand zoom control (0.1× per notch, zero-parallax).
+    @discardableResult
+    public func handleFnOptionWheelZoomStepsSync(_ steps: Int) -> MagnifierRuntimeSnapshot {
+        let runner: () -> MagnifierRuntimeSnapshot = {
+            guard steps != 0 else { return self.buildSnapshotOnMain() }
+            var next = self.config
+            let wasEnabled = next.enabled
+            if !wasEnabled {
+                next.enabled = true
+                next.pinned = false
+            }
+            next.stepZoom(delta: Double(steps) * 0.1)
+            self.applyPatchOnMain(
+                MagnifierConfigPatch(
+                    enabled: true,
+                    zoomFactor: next.zoomFactor,
+                    pinned: wasEnabled ? nil : false
+                ),
+                flashLens: true,
+                throttleSnapshotEmit: true
+            )
+            return self.buildSnapshotOnMain()
+        }
+        if Thread.isMainThread { return runner() }
+        return DispatchQueue.main.sync(execute: runner)
+    }
+
+    @discardableResult
     public func stepAreaSync(deltaWidth: Double, deltaHeight: Double) -> MagnifierRuntimeSnapshot {
         let runner: () -> MagnifierRuntimeSnapshot = {
             var next = self.config
@@ -339,14 +400,17 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     }
 
     /// Handles zero-click `Fn` (or mouse `btn 4`) + scroll wheel steps:
-    /// - `steps > 0`: opens immediately at cursor if closed (restoring `820×520` if previously compact); otherwise enlarges.
-    /// - `steps < 0`: shrinks briskly; once at close threshold, smoothly closes AND restores `820×520` so it never sticks tiny.
+    /// - `steps > 0`: opens immediately at cursor if closed (restoring `960×600` if previously compact); otherwise enlarges up to active display bounds.
+    /// - `steps < 0`: shrinks briskly; once at close threshold, smoothly closes AND restores `960×600` so it never sticks tiny.
     @discardableResult
     public func handleFnWheelStepsSync(_ steps: Int) -> MagnifierRuntimeSnapshot {
         let runner: () -> MagnifierRuntimeSnapshot = {
             guard steps != 0 else { return self.buildSnapshotOnMain() }
+            if self.cachedDisplays.isEmpty {
+                self.refreshCachedDisplaysOnMain()
+            }
             var next = self.config
-            let outcome = next.applyFnWheelSteps(steps)
+            let outcome = next.applyFnWheelSteps(steps, maxDisplaySize: self.activeDisplay.frame.size)
             switch outcome {
             case .noChange:
                 return self.buildSnapshotOnMain()
@@ -544,6 +608,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         }
 
         // Latest-frame coalescing slot: never queues stale IOSurfaces onto the main thread!
+        // When 120Hz CADisplayLink is running, drains atomically inside onDisplayLinkTick() (zero mid-frame CA storms!).
         captureEngine.onFrame = { [weak self] surface, displayID, _ in
             guard let self = self else { return }
             os_unfair_lock_lock(&self.hotLock)
@@ -553,7 +618,11 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
             }
             self.pendingSurface = surface
             self.pendingSurfaceDisplayID = displayID
-            let shouldDispatch = !self.pendingSurfaceDispatchScheduled
+            let needImmediate = Self.shouldDispatchImmediatelyToMain(
+                displayLinkHighRate: self.displayLinkHighRateThreadSafe,
+                isInteractionWake: false
+            )
+            let shouldDispatch = needImmediate && !self.pendingSurfaceDispatchScheduled
             if shouldDispatch {
                 self.pendingSurfaceDispatchScheduled = true
             }
@@ -607,6 +676,8 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
             var next = config
             next.stepZoom(delta: -0.1)
             applyPatchOnMain(MagnifierConfigPatch(zoomFactor: next.zoomFactor), flashLens: true, throttleSnapshotEmit: false)
+        case .resetZoom:
+            _ = resetZoomSync()
         case .toggleControlPanel:
             onToggleDeckRequested?()
         }
@@ -724,6 +795,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
                 self.displayLink = link
                 self.displayLinkScreenID = display.displayID
                 self.displayLinkHighRate = highRate
+                setDisplayLinkHighRateThreadSafe(highRate)
                 return
             }
 
@@ -737,6 +809,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
             fallbackTrackingTimer = timer
             displayLinkScreenID = display.displayID
             displayLinkHighRate = highRate
+            setDisplayLinkHighRateThreadSafe(false)
             timer.resume()
             return
         }
@@ -744,7 +817,14 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         if let link = displayLink, displayLinkHighRate != highRate {
             applyFrameRateRange(to: link, display: display, highRate: highRate)
             displayLinkHighRate = highRate
+            setDisplayLinkHighRateThreadSafe(highRate)
         }
+    }
+
+    private func setDisplayLinkHighRateThreadSafe(_ highRate: Bool) {
+        os_unfair_lock_lock(&hotLock)
+        displayLinkHighRateThreadSafe = highRate
+        os_unfair_lock_unlock(&hotLock)
     }
 
     private func applyFrameRateRange(to link: CADisplayLink, display: DisplayDescriptor, highRate: Bool) {
@@ -763,6 +843,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         displayLinkProxy = nil
         displayLinkScreenID = 0
         displayLinkHighRate = false
+        setDisplayLinkHighRateThreadSafe(false)
         fallbackTrackingTimer?.cancel()
         fallbackTrackingTimer = nil
     }
@@ -990,7 +1071,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         }
         activeDisplay = layout.display
 
-        let targetFPS = tier.targetFPS(forMaxDisplayHz: layout.display.maxRefreshRateHz)
+        let captureFPS = tier.captureFPS(forMaxDisplayHz: layout.display.maxRefreshRateHz)
 
         // 1. Order/update the lens overlay FIRST so its real `windowNumber` exists before `SCStream` builds its exclusion filter!
         if permissionState != .deniedWaiting {
@@ -1051,9 +1132,9 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
             ensureDisplayDriverRunning(for: layout.display, highRate: tier == .active)
         }
 
-        // 3. Reconfigure ScreenCaptureKit ONLY when display, tier/FPS, or enabled state actually changed!
+        // 3. Reconfigure ScreenCaptureKit ONLY when display, tier/captureFPS, or enabled state actually changed!
         if allowCaptureReconfigure && (displayChanged || tierChanged || !lastConfiguredCaptureEnabled) {
-            configureCaptureIfNeeded(enabled: true, display: layout.display, targetFPS: targetFPS)
+            configureCaptureIfNeeded(enabled: true, display: layout.display, targetFPS: captureFPS)
             if displayChanged || tierChanged {
                 emitSnapshotOnMain(immediate: false)
             }

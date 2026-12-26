@@ -121,22 +121,30 @@ export function CueApp() {
   });
 
   // Keep macOS NSStatusItem icon & menu reactive to listening / magnifier / paused states.
-  // Never mount a tray icon until the native single-instance lock is confirmed acquired!
+  // Never mount a tray icon until the native single-instance lock is confirmed acquired, and
+  // deduplicate Tray.set() updates so unrelated snapshot ticks never re-decode SVG or rebuild NSMenu!
+  let lastTrayKey = "";
   effect(() => {
     const s = snapshot();
     if (!s.running) return;
+    const isOpen = hubOpen();
+    const tooltip = s.isListening
+      ? "Cue · 聆听中"
+      : s.magnifier.enabled
+        ? `Cue · 阅读视窗 ${s.magnifier.formattedSize} · ${s.magnifier.formattedZoom}`
+        : s.copilotEnabled
+          ? "Cue · 按住 Fn 开口即达"
+          : "Cue · 已静默暂停";
+
+    const trayKey = `${s.isListening}|${s.magnifier.enabled}|${s.copilotEnabled}|${s.orbMode}|${isOpen}|${tooltip}`;
+    if (trayKey === lastTrayKey) return;
+    lastTrayKey = trayKey;
+
     const icon = resolveTrayIcon({
       isListening: s.isListening,
       magnifierEnabled: s.magnifier.enabled,
       copilotEnabled: s.copilotEnabled,
     });
-    const tooltip = s.isListening
-      ? "Cue · 聆听中"
-      : s.magnifier.enabled
-        ? `Cue · 阅读视窗 ${s.magnifier.formattedSize}`
-        : s.copilotEnabled
-          ? "Cue · 按住 Fn 开口即达"
-          : "Cue · 已静默暂停";
 
     Tray.set({
       icon,
@@ -144,7 +152,7 @@ export function CueApp() {
       onClick: toggleHubFromTray,
       menu: [
         {
-          label: hubOpen() ? "收起控制面板" : "打开控制面板",
+          label: isOpen ? "收起控制面板" : "打开控制面板",
           onSelect: () => {
             if (hubOpen()) closeHub();
             else openHubAt(lastTrayBounds);

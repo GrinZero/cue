@@ -40,6 +40,25 @@ struct HealthSnapshot: Codable, Equatable, Sendable {
     let legacyDaemonRunning: Bool
     let copilotEnabled: Bool
     let executionMode: ExecutionMode
+
+    /// Operational equality ignoring `timestampMs` so periodic health polls never trigger
+    /// spurious JSON serialization / C-FFI / NSH Tray rebuilds when nothing actually changed.
+    func hasSameOperationalState(as other: HealthSnapshot) -> Bool {
+        sidecarPid == other.sidecarPid
+            && port == other.port
+            && accessibilityGranted == other.accessibilityGranted
+            && eventTapActive == other.eventTapActive
+            && weTypeInstalled == other.weTypeInstalled
+            && weTypeRunning == other.weTypeRunning
+            && weTypeOverlayVisible == other.weTypeOverlayVisible
+            && model == other.model
+            && devices == other.devices
+            && m575Online == other.m575Online
+            && legacyDaemonPid == other.legacyDaemonPid
+            && legacyDaemonRunning == other.legacyDaemonRunning
+            && copilotEnabled == other.copilotEnabled
+            && executionMode == other.executionMode
+    }
 }
 
 struct KeyTelemetryState: Codable, Equatable, Sendable {

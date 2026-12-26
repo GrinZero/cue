@@ -183,13 +183,13 @@ impl FakeBackend {
             m.target_fps = if v { 120 } else { 0 };
         }
         if let Some(v) = patch.lens_width {
-            m.lens_width = v.clamp(220.0, 1440.0);
+            m.lens_width = v.clamp(220.0, 2240.0);
         }
         if let Some(v) = patch.lens_height {
-            m.lens_height = v.clamp(140.0, 900.0);
+            m.lens_height = v.clamp(140.0, 1400.0);
         }
         if let Some(v) = patch.zoom_factor {
-            m.zoom_factor = v.clamp(1.10, 2.20);
+            m.zoom_factor = (v.clamp(1.10, 3.00) * 20.0).round() / 20.0;
         }
         if let Some(v) = patch.shape {
             m.shape = v;
@@ -220,10 +220,10 @@ impl FakeBackend {
 
     pub(crate) fn apply_preset(&self, preset: &str) -> CueSnapshot {
         let (w, h) = match preset {
-            "compact" => (480.0, 300.0),
-            "large" => (1120.0, 700.0),
-            "codeStrip" => (1280.0, 420.0),
-            _ => (820.0, 520.0),
+            "compact" => (560.0, 350.0),
+            "large" => (1360.0, 850.0),
+            "codeStrip" => (1520.0, 520.0),
+            _ => (960.0, 600.0),
         };
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         g.snapshot.magnifier.lens_width = w;
@@ -237,8 +237,9 @@ impl FakeBackend {
 
     pub(crate) fn step_area(&self, dw: f64, dh: f64) -> CueSnapshot {
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        g.snapshot.magnifier.lens_width = (g.snapshot.magnifier.lens_width + dw).clamp(220.0, 1440.0);
-        g.snapshot.magnifier.lens_height = (g.snapshot.magnifier.lens_height + dh).clamp(140.0, 900.0);
+        g.snapshot.magnifier.lens_width = (g.snapshot.magnifier.lens_width + dw).clamp(220.0, 2240.0);
+        g.snapshot.magnifier.lens_height = (g.snapshot.magnifier.lens_height + dh).clamp(140.0, 1400.0);
+        g.snapshot.magnifier.active_preset = None;
         refresh_mag_labels(&mut g.snapshot.magnifier);
         g.seq += 1;
         g.snapshot.seq = g.seq;
@@ -247,8 +248,8 @@ impl FakeBackend {
 
     pub(crate) fn set_area_scale(&self, progress: f64) -> CueSnapshot {
         let clamped = progress.clamp(0.0, 1.0);
-        let w = 220.0 + (1440.0 - 220.0) * clamped;
-        let h = (w / (820.0 / 520.0)).clamp(140.0, 900.0);
+        let w = 220.0 + (2240.0 - 220.0) * clamped;
+        let h = (w / (960.0 / 600.0)).clamp(140.0, 1400.0);
         self.patch_magnifier(MagnifierPatch {
             enabled: Some(true),
             lens_width: Some(w),
@@ -259,7 +260,7 @@ impl FakeBackend {
 
     pub(crate) fn step_zoom(&self, delta: f64) -> CueSnapshot {
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        g.snapshot.magnifier.zoom_factor = (g.snapshot.magnifier.zoom_factor + delta).clamp(1.10, 2.20);
+        g.snapshot.magnifier.zoom_factor = ((g.snapshot.magnifier.zoom_factor + delta).clamp(1.10, 3.00) * 20.0).round() / 20.0;
         refresh_mag_labels(&mut g.snapshot.magnifier);
         g.seq += 1;
         g.snapshot.seq = g.seq;
@@ -420,10 +421,10 @@ fn default_snapshot(model_size_bytes: u32) -> CueSnapshot {
         magnifier: CueMagnifierState {
             enabled: false,
             pinned: false,
-            lens_width: 820.0,
-            lens_height: 520.0,
+            lens_width: 960.0,
+            lens_height: 600.0,
             zoom_factor: 1.25,
-            formatted_size: "820×520".into(),
+            formatted_size: "960×600".into(),
             formatted_zoom: "1.25×".into(),
             shape: "roundedRect".into(),
             placement: "centered".into(),

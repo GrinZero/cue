@@ -627,6 +627,8 @@ final class SidecarCoordinator: @unchecked Sendable {
     var onMagnifierIntent: ((MagnifierVoiceIntent) -> String)?
     /// Optional zero-click `Fn` (or mouse `btn 4`) + scroll wheel handler (`steps > 0` open/enlarge, `steps < 0` shrink/close).
     var onFnScrollWheel: ((Int) -> Void)?
+    /// Optional single-hand `Fn` (or mouse `btn 4`) + `⌥ Option` + scroll wheel handler (`steps > 0` zoom in, `steps < 0` zoom out).
+    var onFnOptionScrollWheel: ((Int) -> Void)?
     /// Lock-free / fast check whether the optical magnifier is currently open (used by `CGEventTap` for conditional ESC & Fn+right-click cancel).
     var isMagnifierEnabledProvider: (() -> Bool)?
     /// Immediate magnifier dismiss callback invoked from `CGEventTap` (`"esc"` or `"fn_right_click"`).
@@ -1170,8 +1172,14 @@ final class SidecarCoordinator: @unchecked Sendable {
 
             if decision.steps != 0 {
                 let steps = decision.steps
+                let isOptionZoom = event.flags.contains(.maskAlternate)
+                let zoomHandler = onFnOptionScrollWheel
                 DispatchQueue.main.async {
-                    wheelHandler(steps)
+                    if isOptionZoom, let zoomHandler = zoomHandler {
+                        zoomHandler(steps)
+                    } else {
+                        wheelHandler(steps)
+                    }
                 }
             }
             return true

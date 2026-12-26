@@ -236,6 +236,7 @@ public final class CueRuntime: @unchecked Sendable {
     private var permissionRetryTimer: DispatchSourceTimer?
     private var healthRefreshTimer: DispatchSourceTimer?
     private var isRefreshingHealth: Bool = false
+    private var lastHealthRefreshUptime: TimeInterval = 0
 
     /// Native -> Rust event sink (receives owned JSON UTF-8 data).
     public var onEventJSON: ((Data) -> Void)?
@@ -460,6 +461,13 @@ public final class CueRuntime: @unchecked Sendable {
                        hubWin.isVisible {
                         return hubWin.frame
                     }
+                    // Fast path: skip MainActor hop completely when orb is in smartAuto/hidden standby!
+                    self.stateLock.lock()
+                    let currentOrbMode = self.orbMode
+                    self.stateLock.unlock()
+                    if currentOrbMode == .hidden {
+                        return nil
+                    }
                 }
                 guard let orb = orb else { return nil }
                 return MainActor.assumeIsolated { orb.interactivePanelFrame }
@@ -544,6 +552,12 @@ public final class CueRuntime: @unchecked Sendable {
             self.updateMagnifierCacheAndEmit(snap)
         }
 
+        coord.onFnOptionScrollWheel = { [weak self] steps in
+            guard let self = self, let mag = self.magnifierEngine else { return }
+            let snap = mag.handleFnOptionWheelZoomStepsSync(steps)
+            self.updateMagnifierCacheAndEmit(snap)
+        }
+
         coord.isMagnifierEnabledProvider = { [weak self] in
             self?.magnifierEngine?.isEnabledThreadSafe ?? false
         }
@@ -617,10 +631,12 @@ public final class CueRuntime: @unchecked Sendable {
             SidecarLogger.shared.info("CueRuntime started in isolated NO-TAP mode (zero EventTap, zero hotkeys, zero TCP ports).")
         }
 
+        // Demand-driven health cadence: 5s tick checks whether refresh is actually needed
+        // (fast 5s when Hub is open or permissions are missing; quiet 30s lazy check while Hub is closed!).
         let healthTimer = DispatchSource.makeTimerSource(queue: .main)
-        healthTimer.schedule(deadline: .now() + 3.0, repeating: 3.0)
+        healthTimer.schedule(deadline: .now() + 5.0, repeating: 5.0, leeway: .milliseconds(500))
         healthTimer.setEventHandler { [weak self] in
-            self?.refreshHealthAsync()
+            self?.refreshHealthAsync(force: false)
         }
         healthRefreshTimer = healthTimer
         healthTimer.resume()
@@ -699,6 +715,10 @@ public final class CueRuntime: @unchecked Sendable {
         if changed {
             DispatchQueue.main.async { [weak self] in
                 self?.magnifierEngine?.refreshExclusionNow()
+                if visible {
+                    // Refresh live hardware/permission snapshot immediately whenever the user opens the Hub!
+                    self?.refreshHealthAsync(force: true)
+                }
             }
         }
     }
@@ -1282,13 +1302,25 @@ public final class CueRuntime: @unchecked Sendable {
         }
     }
 
-    private func refreshHealthAsync() {
+    private func refreshHealthAsync(force: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        hubWindowLock.lock()
+        let hubOpen = hubWindowVisible
+        hubWindowLock.unlock()
+
         stateLock.lock()
         guard started, !isRefreshingHealth, let coord = coordinator else {
             stateLock.unlock()
             return
         }
+        let missingPerm = !(cachedHealth?.accessibilityGranted ?? false) || !(cachedMagnifier?.permissionGranted ?? false)
+        let minInterval: TimeInterval = (hubOpen || missingPerm) ? 4.5 : 30.0
+        if !force && (now - lastHealthRefreshUptime) < minInterval {
+            stateLock.unlock()
+            return
+        }
         isRefreshingHealth = true
+        lastHealthRefreshUptime = now
         stateLock.unlock()
 
         healthQueue.async { [weak self] in
@@ -1297,7 +1329,12 @@ public final class CueRuntime: @unchecked Sendable {
                 guard let self = self else { return }
                 self.stateLock.lock()
                 self.isRefreshingHealth = false
-                let changed = (self.cachedHealth != nextHealth)
+                let changed: Bool
+                if let prev = self.cachedHealth {
+                    changed = !prev.hasSameOperationalState(as: nextHealth)
+                } else {
+                    changed = true
+                }
                 self.cachedHealth = nextHealth
                 let stillRunning = self.started
                 self.stateLock.unlock()

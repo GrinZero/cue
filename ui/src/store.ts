@@ -48,10 +48,10 @@ const INITIAL_SNAPSHOT: CueSnapshot = {
   magnifier: {
     enabled: false,
     pinned: false,
-    lensWidth: 820,
-    lensHeight: 520,
+    lensWidth: 960,
+    lensHeight: 600,
     zoomFactor: 1.25,
-    formattedSize: "820×520",
+    formattedSize: "960×600",
     formattedZoom: "1.25×",
     shape: "roundedRect",
     placement: "centered",

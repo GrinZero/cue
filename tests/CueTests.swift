@@ -104,22 +104,23 @@ private func testMagnifierGeometryAndSelfExclusion() {
     var cfg = MagnifierConfig()
     checkEqual(cfg.schemaVersion, MagnifierConfig.currentSchemaVersion, "default schemaVersion is v2")
     checkEqual(cfg.zoomFactor, 1.25, "default gentle zoom is 1.25x")
-    checkEqual(cfg.lensWidth, 820, "default reading pane width is 820")
-    checkEqual(cfg.lensHeight, 520, "default reading pane height is 520")
+    checkEqual(cfg.lensWidth, 960, "default reading pane width is 960")
+    checkEqual(cfg.lensHeight, 600, "default reading pane height is 600")
     checkEqual(cfg.pinned, false, "default not pinned")
     checkEqual(cfg.formattedZoom, "1.25×", "formattedZoom preserves 1.25×")
-    checkEqual(cfg.activePreset, .balanced, "820x520 matches balanced preset")
+    checkEqual(cfg.activePreset, .balanced, "960x600 matches balanced preset")
     checkEqual(MagnifierConfig.minZoom, 1.10, "minZoom supports 1.10x")
-    checkEqual(MagnifierConfig.maxWidth, 1440, "maxWidth widened to 1440")
-    checkEqual(MagnifierConfig.maxHeight, 900, "maxHeight widened to 900")
-    checkEqual(LensSizePreset.large.lensSize, CGSize(width: 1120, height: 700), "large preset is 1120x700")
-    checkEqual(LensSizePreset.codeStrip.lensSize, CGSize(width: 1280, height: 420), "codeStrip preset is 1280x420")
+    checkEqual(MagnifierConfig.maxZoom, 3.00, "maxZoom expanded to 3.00x")
+    checkEqual(MagnifierConfig.maxWidth, 2240, "maxWidth widened to 2240")
+    checkEqual(MagnifierConfig.maxHeight, 1400, "maxHeight widened to 1400")
+    checkEqual(LensSizePreset.large.lensSize, CGSize(width: 1360, height: 850), "large preset is 1360x850")
+    checkEqual(LensSizePreset.codeStrip.lensSize, CGSize(width: 1520, height: 520), "codeStrip preset is 1520x520")
 
-    // Legacy 3.0x zoom is clamped cleanly into comfortable mild reading range (<= 2.20x)
-    cfg.zoomFactor = 3.0
+    // Excessive zoom (e.g. 5.0x) is clamped cleanly to maxZoom (3.00x)
+    cfg.zoomFactor = 5.0
     cfg.sanitize()
-    checkEqual(cfg.zoomFactor, MagnifierConfig.maxZoom, "legacy 3.0x clamped to gentle maxZoom")
-    check(MagnifierConfig.maxWidth >= 1400 && MagnifierConfig.maxHeight >= 880, "area bounds support spacious half-screen pane")
+    checkEqual(cfg.zoomFactor, MagnifierConfig.maxZoom, "excessive zoom clamped to maxZoom (3.00x)")
+    check(MagnifierConfig.maxWidth >= 2000 && MagnifierConfig.maxHeight >= 1200, "area bounds support spacious full/widescreen pane")
 
     // Area scale slider smoothly expands from compact card to large pane
     cfg.setAreaScale(0.0)
@@ -321,8 +322,8 @@ private func testConfigSchemaMigration() {
     try? v1JSON.write(toFile: v1Path, atomically: true, encoding: .utf8)
     let migratedV1 = MagnifierConfig.load(from: v1Path)
     checkEqual(migratedV1.schemaVersion, 2, "v1 migrated to schemaVersion 2")
-    checkEqual(migratedV1.lensWidth, 820, "v1 560 width migrated to 820")
-    checkEqual(migratedV1.lensHeight, 520, "v1 360 height migrated to 520")
+    checkEqual(migratedV1.lensWidth, 960, "v1 560 width migrated to 960")
+    checkEqual(migratedV1.lensHeight, 600, "v1 360 height migrated to 600")
     checkEqual(migratedV1.zoomFactor, 1.25, "v1 1.45x zoom migrated to 1.25x")
     checkEqual(migratedV1.enabled, true, "v1 preserves enabled flag")
 
@@ -331,7 +332,7 @@ private func testConfigSchemaMigration() {
     let persistedStr = persistedData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
     check(persistedStr.contains("\"schemaVersion\" : 2"), "migrated config persisted schemaVersion 2 to disk")
 
-    // 2. Legacy v0 config (360x230, 2.2x) auto-upgrades to 820x520 / 1.25x
+    // 2. Legacy v0 config (360x230, 2.2x) auto-upgrades to 960x600 / 1.25x
     let v0Path = tmpDir.appendingPathComponent("v0.json").path
     let v0JSON = """
     {"enabled":true,"httpPort":18769,"lensHeight":230,"lensWidth":360,"placement":"centered","shape":"roundedRect","zoomFactor":2.2}
@@ -339,8 +340,8 @@ private func testConfigSchemaMigration() {
     try? v0JSON.write(toFile: v0Path, atomically: true, encoding: .utf8)
     let migratedV0 = MagnifierConfig.load(from: v0Path)
     checkEqual(migratedV0.schemaVersion, 2, "v0 migrated to schemaVersion 2")
-    checkEqual(migratedV0.lensWidth, 820, "v0 360 width migrated to 820")
-    checkEqual(migratedV0.lensHeight, 520, "v0 230 height migrated to 520")
+    checkEqual(migratedV0.lensWidth, 960, "v0 360 width migrated to 960")
+    checkEqual(migratedV0.lensHeight, 600, "v0 230 height migrated to 600")
     checkEqual(migratedV0.zoomFactor, 1.25, "v0 2.2x zoom migrated to 1.25x")
 
     // 3. Unversioned config with genuinely custom user size/zoom preserves user values while bumping schema
@@ -635,11 +636,11 @@ private func testQuickCancelGesturesAndWheelRestore() {
     checkEqual(healedDown.consumeEvent, false, "fresh ESC keyDown after lost keyUp passes through")
     checkEqual(healedUp.consumeEvent, false, "matching ESC keyUp after lost keyUp passes through paired")
 
-    // 5. Fn + scroll wheel shrink-to-close is snappy AND restores standard 820x520 (never stuck tiny!)
+    // 5. Fn + scroll wheel shrink-to-close is snappy AND restores standard 960x600 (never stuck tiny!)
     var cfg = MagnifierConfig()
     cfg.enabled = true
-    cfg.lensWidth = 820
-    cfg.lensHeight = 520
+    cfg.lensWidth = 960
+    cfg.lensHeight = 600
     var ticksToClose = 0
     var outcome: MagnifierConfig.FnWheelStepOutcome = .noChange
     while cfg.enabled && ticksToClose < 8 {
@@ -648,25 +649,25 @@ private func testQuickCancelGesturesAndWheelRestore() {
     }
     checkEqual(cfg.enabled, false, "Fn+wheel scroll back closes magnifier")
     checkEqual(outcome, .closedAndRestoredStandardSize, "reports closedAndRestoredStandardSize")
-    check(ticksToClose <= 4, "820x520 closes briskly within <= 4 wheel notches (took \(ticksToClose))")
-    checkEqual(cfg.lensWidth, 820, "width restored to standard 820 after wheel close")
-    checkEqual(cfg.lensHeight, 520, "height restored to standard 520 after wheel close")
+    check(ticksToClose <= 5, "960x600 closes briskly within <= 5 wheel notches (took \(ticksToClose))")
+    checkEqual(cfg.lensWidth, 960, "width restored to standard 960 after wheel close")
+    checkEqual(cfg.lensHeight, 600, "height restored to standard 600 after wheel close")
 
-    // Next Fn + wheel up (+1) re-opens directly at spacious 820x520!
+    // Next Fn + wheel up (+1) re-opens directly at spacious 960x600!
     let reopenOutcome = cfg.applyFnWheelSteps(1)
     checkEqual(reopenOutcome, .opened, "next Fn+wheel up opens magnifier")
     checkEqual(cfg.enabled, true, "magnifier enabled on reopen")
-    checkEqual(cfg.lensWidth, 820, "reopens at standard 820 width")
-    checkEqual(cfg.lensHeight, 520, "reopens at standard 520 height")
+    checkEqual(cfg.lensWidth, 960, "reopens at standard 960 width")
+    checkEqual(cfg.lensHeight, 600, "reopens at standard 600 height")
 
-    // Even if config had been persisted tiny (220x140) while closed, Fn+wheel up restores standard 820x520!
+    // Even if config had been persisted tiny (220x140) while closed, Fn+wheel up restores standard 960x600!
     cfg.enabled = false
     cfg.lensWidth = 220
     cfg.lensHeight = 140
     _ = cfg.applyFnWheelSteps(1)
     checkEqual(cfg.enabled, true, "reopens from tiny closed state")
-    checkEqual(cfg.lensWidth, 820, "restores standard 820 width from tiny closed state")
-    checkEqual(cfg.lensHeight, 520, "restores standard 520 height from tiny closed state")
+    checkEqual(cfg.lensWidth, 960, "restores standard 960 width from tiny closed state")
+    checkEqual(cfg.lensHeight, 600, "restores standard 600 height from tiny closed state")
 }
 
 private func makeEscEvent(keyDown: Bool, flags: CGEventFlags = [], isAutoRepeat: Bool = false) -> CGEvent {
@@ -1346,6 +1347,106 @@ private func testCursorSyncRegressionsAndSingleInstanceGuard() {
     }
 }
 
+private func testZoomFlexibilityExpandedAreaAndPerfOptimizations() {
+    print("--- [13/13] Testing Zoom 1.10x-3.00x, Expanded Display-Aware Area & Performance Optimizations ---")
+
+    let mbp16 = DisplayDescriptor(
+        displayID: 1,
+        frame: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+        backingScaleFactor: 2.0,
+        maxRefreshRateHz: 120
+    )
+    let monitor4K = DisplayDescriptor(
+        displayID: 2,
+        frame: CGRect(x: 0, y: 0, width: 2560, height: 1440),
+        backingScaleFactor: 2.0,
+        maxRefreshRateHz: 60
+    )
+
+    // 1. Live zoom sweep 1.10x -> 1.25x -> 1.5x -> 2.0x -> 2.5x -> 3.0x -> 1.25x preserves 0.00pt zero-parallax on cursor!
+    var ctrl = DeadzoneViewportController()
+    var cfg = MagnifierConfig()
+    cfg.enabled = true
+    cfg.trackingMode = .deadzonePush
+    cfg.placement = .centered
+    let cursorPt = CGPoint(x: 1280, y: 310)
+    _ = ctrl.step(realCursor: cursorPt, config: cfg, displays: [mbp16])!
+
+    for z in [1.10, 1.25, 1.50, 2.00, 2.50, 3.00, 1.25] {
+        cfg.zoomFactor = z
+        cfg.sanitize()
+        checkEqual(cfg.zoomFactor, z, "zoom \(z)x accepted cleanly without premature cap")
+        let l = ctrl.step(realCursor: cursorPt, config: cfg, displays: [mbp16])!
+        let err = hypot(l.visualCursorScreenPoint.x - cursorPt.x, l.visualCursorScreenPoint.y - cursorPt.y)
+        check(err < 0.05, "live zoom to \(z)x preserves 0.00pt cursor alignment (err=\(err))")
+        let inv = MagnifierGeometry.inverseScreenPoint(for: l.visualCursorScreenPoint, sourceRect: l.sourceRect, lensFrame: l.lensFrame)
+        check(hypot(inv.x - cursorPt.x, inv.y - cursorPt.y) < 1e-4, "live zoom \(z)x preserves exact inverse click target")
+    }
+
+    // 2. Display-aware Fn+wheel expansion caps cleanly to active display bounds (zero dead notches on shrink!)
+    var wheelCfg = MagnifierConfig()
+    wheelCfg.enabled = true
+    wheelCfg.lensWidth = 960
+    wheelCfg.lensHeight = 600
+    for _ in 0..<20 {
+        _ = wheelCfg.applyFnWheelSteps(1, maxDisplaySize: mbp16.frame.size)
+    }
+    check(wheelCfg.lensWidth <= Double(mbp16.frame.width) + 2.0 && wheelCfg.lensHeight <= Double(mbp16.frame.height) + 2.0,
+          "Fn+wheel caps cleanly to 1728x1117 display bounds (got \(wheelCfg.formattedSize))")
+    check(wheelCfg.lensWidth >= 1650.0, "Fn+wheel expands far beyond old 1440 cap on 1728x1117 (got \(wheelCfg.lensWidth))")
+    let peakWidth = wheelCfg.lensWidth
+    _ = wheelCfg.applyFnWheelSteps(-1, maxDisplaySize: mbp16.frame.size)
+    check(wheelCfg.lensWidth < peakWidth, "first backward notch immediately shrinks with zero dead travel")
+
+    // On 4K display (2560x1440), expands up to 2240x1400 spacious cap and supports 4-way edge-push!
+    var wheel4KCfg = MagnifierConfig()
+    wheel4KCfg.enabled = true
+    for _ in 0..<20 {
+        _ = wheel4KCfg.applyFnWheelSteps(1, maxDisplaySize: monitor4K.frame.size)
+    }
+    checkEqual(wheel4KCfg.lensWidth, 2240, "expands to full 2240w on 4K display")
+    checkEqual(wheel4KCfg.lensHeight, 1400, "expands to full 1400h on 4K display")
+    var bigCtrl = DeadzoneViewportController()
+    wheel4KCfg.zoomFactor = 1.5
+    let bigInit = bigCtrl.step(realCursor: CGPoint(x: 1280, y: 720), config: wheel4KCfg, displays: [monitor4K])!
+    checkEqual(bigInit.lensFrame.width, 2240, "large 2240x1400 lens fits cleanly on 2560x1440")
+    let bigRight = bigCtrl.step(realCursor: CGPoint(x: 2560, y: 720), config: wheel4KCfg, displays: [monitor4K])!
+    checkEqual(bigRight.isPushingEdge, true, "edge-push works smoothly at 2240x1400")
+    check(hypot(bigRight.visualCursorScreenPoint.x - 2560, bigRight.visualCursorScreenPoint.y - 720) < 0.05, "far right edge reachable at 2240x1400 with 0 deadspot")
+
+    // 3. Hotkey resetZoom (⌥⌘0) exists and no bare ESC
+    check(MagnifierHotkeyAction.allCases.contains(.resetZoom), "resetZoom (⌥⌘0) hotkey registered")
+
+    // 4. Performance invariants:
+    // 4a. Capture FPS decoupled from 120Hz VSync presentation (50% GPU bandwidth reduction!)
+    checkEqual(RefreshTier.active.targetFPS(forMaxDisplayHz: 120), 120, "ProMotion presentation VSync stays 120Hz")
+    checkEqual(RefreshTier.active.captureFPS(forMaxDisplayHz: 120), 60, "ProMotion SCStream capture capped at 60Hz (-50% VRAM bandwidth)")
+    checkEqual(RefreshTier.idle.captureFPS(forMaxDisplayHz: 120), 10, "idle capture is gentle 10Hz")
+
+    // 4b. Capture pixel dimensions preserve native 16" MBP Retina (3456x2234) & 4K, cap 6K (6016x3384 -> <=4096x2560)
+    let mbpDims = ScreenCaptureEngine.computeCapturePixelDimensions(widthPoints: 1728, heightPoints: 1117, backingScale: 2.0)
+    checkEqual(mbpDims.width, 3456, "16-inch MBP stays 1:1 native 3456px wide")
+    checkEqual(mbpDims.height, 2234, "16-inch MBP stays 1:1 native 2234px tall")
+    let sixKDims = ScreenCaptureEngine.computeCapturePixelDimensions(widthPoints: 3008, heightPoints: 1692, backingScale: 2.0)
+    check(sixKDims.width <= 4096 && sixKDims.height <= 2560, "6K display capped cleanly inside 4096x2560 (got \(sixKDims.width)x\(sixKDims.height))")
+
+    // 4c. VSync coalescing suppresses mid-frame DispatchQueue.main.async storms when 120Hz DisplayLink is active
+    checkEqual(BoundlessMagnifierEngine.shouldDispatchImmediatelyToMain(displayLinkHighRate: true, isInteractionWake: false), false,
+               "coalesces high-rate mouse/surface updates into 120Hz VSync")
+    checkEqual(BoundlessMagnifierEngine.shouldDispatchImmediatelyToMain(displayLinkHighRate: false, isInteractionWake: false), true,
+               "wakes immediately from idle low-rate DisplayLink")
+    checkEqual(BoundlessMagnifierEngine.shouldDispatchImmediatelyToMain(displayLinkHighRate: true, isInteractionWake: true), true,
+               "discrete interaction wake dispatches immediately")
+
+    // 4d. HealthSnapshot.hasSameOperationalState eliminates 100% of timestampMs false-dirty snapshot storms!
+    let coord = SidecarCoordinator(config: SidecarConfig(), model: nil, enforceL1Disabled: true)
+    let h1 = coord.buildHealthSnapshot(port: 0)
+    usleep(2000)
+    let h2 = coord.buildHealthSnapshot(port: 0)
+    check(h1.timestampMs != h2.timestampMs, "timestamps differ across ticks")
+    checkEqual(h1.hasSameOperationalState(as: h2), true, "operational equality ignores timestampMs -> 0% false-dirty snapshots")
+}
+
 @main
 enum CueTestRunner {
     static func main() {
@@ -1362,6 +1463,7 @@ enum CueTestRunner {
         testCueConfigMigrationAndLegacyLockTakeover()
         testDeadzoneAnchorPushAndInverseMapping()
         testCursorSyncRegressionsAndSingleInstanceGuard()
+        testZoomFlexibilityExpandedAreaAndPerfOptimizations()
 
         print("\n=== CueTests Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 { exit(1) }

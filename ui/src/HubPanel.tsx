@@ -45,10 +45,18 @@ const TABS: { id: HubTab; label: string }[] = [
 const QUICK_SAMPLES = ["帮我贴一下", "钉在屏幕上", "打开放大镜"];
 
 const PRESETS = [
-  { id: "compact", label: "卡片", size: "480×300" },
-  { id: "balanced", label: "整段", size: "820×520" },
-  { id: "large", label: "半屏", size: "1120×700" },
-  { id: "codeStrip", label: "横幅", size: "1280×420" },
+  { id: "compact", label: "卡片", size: "560×350" },
+  { id: "balanced", label: "整段", size: "960×600" },
+  { id: "large", label: "大屏", size: "1360×850" },
+  { id: "codeStrip", label: "宽幅", size: "1520×520" },
+];
+
+const ZOOM_PRESETS = [
+  { value: 1.25, label: "1.25×" },
+  { value: 1.5, label: "1.5×" },
+  { value: 2.0, label: "2.0×" },
+  { value: 2.5, label: "2.5×" },
+  { value: 3.0, label: "3.0×" },
 ];
 
 const ORB_MODES = [
@@ -420,17 +428,27 @@ function OverviewPane(props: { onFocusRequest: () => void }) {
           </View>
 
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-            <Text testID="magnifier-size-label" style={{ fontSize: 15.5, fontWeight: "700", color: theme.ink }}>
+            <Text testID="magnifier-size-label" style={{ fontSize: 15, fontWeight: "700", color: theme.ink }}>
               {mag().formattedSize}
             </Text>
             <View style={{ flexDirection: "row", gap: 5 }}>
-              <MiniCircleButton label="−" onPress={() => void stepArea(-64, -40)} />
-              <MiniCircleButton label="+" onPress={() => void stepArea(64, 40)} />
+              <MiniCircleButton label="缩小画幅" glyph="−" onPress={() => void stepArea(-128, -80)} />
+              <MiniCircleButton label="放大画幅" glyph="+" onPress={() => void stepArea(128, 80)} />
+            </View>
+          </View>
+
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+            <Text testID="magnifier-zoom-label" style={{ fontSize: 12, fontWeight: "600", color: theme.cyan }}>
+              {`倍率 ${mag().formattedZoom}`}
+            </Text>
+            <View style={{ flexDirection: "row", gap: 5 }}>
+              <MiniCircleButton label="减小倍率" glyph="−" onPress={() => void stepZoom(-0.1)} />
+              <MiniCircleButton label="增大倍率" glyph="+" onPress={() => void stepZoom(0.1)} />
             </View>
           </View>
 
           <Text style={{ fontSize: 10, color: theme.slate, numberOfLines: 1 }}>
-            {`${mag().pinned ? "已钉住" : mag().trackingMode === "deadzonePush" ? "定锚推墙" : "实时跟随"} · ${mag().formattedZoom} · ${mag().targetFps}Hz`}
+            {`${mag().pinned ? "已钉住" : mag().trackingMode === "deadzonePush" ? "定锚推墙" : "实时跟随"} · ${mag().targetFps}Hz`}
           </Text>
         </View>
 
@@ -567,7 +585,7 @@ function OverviewPane(props: { onFocusRequest: () => void }) {
           />
           <QuickTile
             testID="quick-large"
-            label="半屏大窗"
+            label="大屏视窗"
             active={mag().activePreset === "large"}
             onPress={() => void applyPreset("large")}
           />
@@ -840,16 +858,57 @@ function OpticsPane() {
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
           <Text style={{ fontSize: 11.5, color: theme.inkSoft }}>区域画幅</Text>
           <View style={{ flexDirection: "row", gap: 6 }}>
-            <PillAction label="缩小一档" active={false} tone="cyan" onPress={() => void stepArea(-96, -60)} />
-            <PillAction label="扩大一档" active={false} tone="cyan" onPress={() => void stepArea(96, 60)} />
+            <PillAction label="缩小一档" active={false} tone="cyan" onPress={() => void stepArea(-128, -80)} />
+            <PillAction label="扩大一档" active={false} tone="cyan" onPress={() => void stepArea(128, 80)} />
           </View>
         </View>
 
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-          <Text style={{ fontSize: 11.5, color: theme.inkSoft }}>{`轻倍率 (${mag().formattedZoom})`}</Text>
-          <View style={{ flexDirection: "row", gap: 6 }}>
-            <PillAction label="− 0.1×" active={false} tone="cyan" onPress={() => void stepZoom(-0.1)} />
-            <PillAction label="+ 0.1×" active={false} tone="cyan" onPress={() => void stepZoom(0.1)} />
+        <View style={{ gap: 7 }}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+            <Text style={{ fontSize: 11.5, color: theme.inkSoft }}>{`放大倍率 (${mag().formattedZoom})`}</Text>
+            <View style={{ flexDirection: "row", gap: 6 }}>
+              <PillAction label="− 0.1×" active={false} tone="cyan" onPress={() => void stepZoom(-0.1)} />
+              <PillAction label="+ 0.1×" active={false} tone="cyan" onPress={() => void stepZoom(0.1)} />
+            </View>
+          </View>
+          <View
+            style={{
+              flexDirection: "row",
+              gap: 3,
+              padding: 3,
+              borderRadius: 10,
+              backgroundColor: theme.well,
+            }}
+          >
+            {ZOOM_PRESETS.map((z) => {
+              const active = () => Math.abs(mag().zoomFactor - z.value) < 0.03;
+              return (
+                <View
+                  testID={`zoom-preset-${z.label}`}
+                  role="button"
+                  accessibilityLabel={z.label}
+                  onPress={() => void patchMagnifier({ zoomFactor: z.value })}
+                  style={{
+                    flex: 1,
+                    height: 26,
+                    borderRadius: 7.5,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: active() ? theme.cyanSoft : "transparent",
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: active() ? "700" : "500",
+                      color: active() ? theme.cyan : theme.slate,
+                    }}
+                  >
+                    {z.label}
+                  </Text>
+                </View>
+              );
+            })}
           </View>
         </View>
       </View>
@@ -952,7 +1011,7 @@ function OpticsPane() {
       </View>
 
       <Text style={{ fontSize: 10, color: theme.slateDim }}>
-        手势：Fn / 上侧键 + 滚轮直开调大 · 安全区内静止点击选字，顶边平滑推墙 · ESC 秒关
+        手势：Fn / 上侧键 + 滚轮调画幅 · 加按 ⌥ + 滚轮调倍率 · ⌥⌘=/−/0 调倍率 · ESC 秒关
       </Text>
     </Scroll>
   );
@@ -1026,7 +1085,7 @@ function SettingsPane() {
   );
 }
 
-function MiniCircleButton(props: { label: string; onPress: () => void }) {
+function MiniCircleButton(props: { label: string; glyph?: string; onPress: () => void }) {
   return (
     <View
       role="button"
@@ -1041,7 +1100,7 @@ function MiniCircleButton(props: { label: string; onPress: () => void }) {
         backgroundColor: theme.cardRaised,
       }}
     >
-      <Text style={{ fontSize: 12.5, fontWeight: "700", color: theme.ink }}>{props.label}</Text>
+      <Text style={{ fontSize: 12.5, fontWeight: "700", color: theme.ink }}>{props.glyph ?? props.label}</Text>
     </View>
   );
 }
