@@ -33,10 +33,14 @@ struct SidecarConfig: Codable, Equatable, Sendable {
     var enableRightPathASR: Bool = true
     var enableHudPill: Bool = true
     var weTypeSettleStableMs: Int = 80
-    var weTypeMaxWaitMs: Int = 1200
-    var weTypeOverlayGraceMs: Int = 220
+    var weTypeNoOverlayStableMs: Int = 520
+    var weTypeNoOverlayFirstTextWaitMs: Int = 600
+    var weTypeMaxWaitMs: Int = 1400
+    var weTypeOverlayGraceMs: Int = 240
     var backspaceDelayMs: Int = 12
     var postBackspaceSettleMs: Int = 35
+    var maxFnHoldSec: Int = 30
+    var axPermissionTimeoutSec: Int = 300
     var l1Decision: L1DecisionConfig = L1DecisionConfig()
 
     enum CodingKeys: String, CodingKey {
@@ -45,10 +49,14 @@ struct SidecarConfig: Codable, Equatable, Sendable {
         case enableRightPathASR
         case enableHudPill
         case weTypeSettleStableMs
+        case weTypeNoOverlayStableMs
+        case weTypeNoOverlayFirstTextWaitMs
         case weTypeMaxWaitMs
         case weTypeOverlayGraceMs
         case backspaceDelayMs
         case postBackspaceSettleMs
+        case maxFnHoldSec
+        case axPermissionTimeoutSec
         case l1Decision
     }
 
@@ -61,10 +69,14 @@ struct SidecarConfig: Codable, Equatable, Sendable {
         enableRightPathASR = try c.decodeIfPresent(Bool.self, forKey: .enableRightPathASR) ?? true
         enableHudPill = try c.decodeIfPresent(Bool.self, forKey: .enableHudPill) ?? true
         weTypeSettleStableMs = try c.decodeIfPresent(Int.self, forKey: .weTypeSettleStableMs) ?? 80
-        weTypeMaxWaitMs = try c.decodeIfPresent(Int.self, forKey: .weTypeMaxWaitMs) ?? 1200
-        weTypeOverlayGraceMs = try c.decodeIfPresent(Int.self, forKey: .weTypeOverlayGraceMs) ?? 220
+        weTypeNoOverlayStableMs = try c.decodeIfPresent(Int.self, forKey: .weTypeNoOverlayStableMs) ?? 520
+        weTypeNoOverlayFirstTextWaitMs = try c.decodeIfPresent(Int.self, forKey: .weTypeNoOverlayFirstTextWaitMs) ?? 600
+        weTypeMaxWaitMs = try c.decodeIfPresent(Int.self, forKey: .weTypeMaxWaitMs) ?? 1400
+        weTypeOverlayGraceMs = try c.decodeIfPresent(Int.self, forKey: .weTypeOverlayGraceMs) ?? 240
         backspaceDelayMs = try c.decodeIfPresent(Int.self, forKey: .backspaceDelayMs) ?? 12
         postBackspaceSettleMs = try c.decodeIfPresent(Int.self, forKey: .postBackspaceSettleMs) ?? 35
+        maxFnHoldSec = try c.decodeIfPresent(Int.self, forKey: .maxFnHoldSec) ?? 30
+        axPermissionTimeoutSec = try c.decodeIfPresent(Int.self, forKey: .axPermissionTimeoutSec) ?? 300
         l1Decision = try c.decodeIfPresent(L1DecisionConfig.self, forKey: .l1Decision) ?? L1DecisionConfig()
     }
 

@@ -3,13 +3,13 @@
   "quantMode": "INT8_SYMMETRIC_PER_ROW",
   "params": 86813,
   "binaryBytes": 140336,
-  "crc32Hex": "0x129aadc1",
+  "crc32Hex": "0xd18d4ebb",
   "confidenceThreshold": 0.88,
-  "valPosRecall": 0.88636,
-  "valNegFpr": 0.0,
-  "unseenPosRecall": 0.96528,
+  "valPosRecall": 0.84091,
+  "valNegFpr": 0.00685,
+  "unseenPosRecall": 0.93056,
   "hardNegFpr": 0.0,
   "hardNegFpCount": 0,
-  "hardNegTotal": 288,
-  "trainSeconds": 97.2
+  "hardNegTotal": 340,
+  "trainSeconds": 118.56
 }

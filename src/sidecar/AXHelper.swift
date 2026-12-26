@@ -24,12 +24,49 @@ struct AXTextSnapshot: @unchecked Sendable {
     }
 }
 
-struct AXStabilizedResult {
+/// Explicit commit-stabilization states (P1-1).
+/// Only `.confirmed` allows post-commit rewriting in a text field!
+enum AXCommitStatus: Equatable, Sendable {
+    case confirmed
+    case noChange
+    case unconfirmedDraft
+    case timedOut
+    case cancelled
+}
+
+struct AXStabilizedResult: Equatable, Sendable {
+    let status: AXCommitStatus
     let afterValue: String?
+    let afterRange: CFRange?
     let diff: TextDiffResult
     let waitMs: Int
     let overlayWasSeen: Bool
     let overlayDismissed: Bool
+
+    static func == (lhs: AXStabilizedResult, rhs: AXStabilizedResult) -> Bool {
+        lhs.status == rhs.status &&
+        lhs.afterValue == rhs.afterValue &&
+        lhs.afterRange?.location == rhs.afterRange?.location &&
+        lhs.afterRange?.length == rhs.afterRange?.length &&
+        lhs.diff == rhs.diff &&
+        lhs.waitMs == rhs.waitMs &&
+        lhs.overlayWasSeen == rhs.overlayWasSeen &&
+        lhs.overlayDismissed == rhs.overlayDismissed
+    }
+}
+
+/// Injectable hooks for deterministic unit testing of `waitForWeTypeCommit` (all 4 P1-1 scenarios).
+struct CommitPollHooks {
+    let nowSec: () -> TimeInterval
+    let readValue: () -> String?
+    let readRange: () -> CFRange?
+    let isOverlayVisible: () -> Bool
+    let sleepStepMs: (Int) -> Void
+}
+
+enum TargetVerificationResult: Equatable, Sendable {
+    case verified
+    case failed(String)
 }
 
 enum AXHelper {
@@ -66,7 +103,6 @@ enum AXHelper {
         let appName = frontApp.localizedName ?? ""
 
         let appEl = AXUIElementCreateApplication(pid)
-        // Set a short messaging timeout so an unresponsive app can NEVER stall our callback
         AXUIElementSetMessagingTimeout(appEl, 0.08)
 
         let focused = copyFocusedElement(appEl: appEl)
@@ -75,13 +111,10 @@ enum AXHelper {
         let beforeRange = focused.flatMap { copyRangeAttr($0, kAXSelectedTextRangeAttribute) }
         var beforeSelectedText = focused.flatMap { copyStringAttr($0, kAXSelectedTextAttribute) }
 
-        // Ensure non-editable container elements (e.g. AXGroup with empty value) aren't mistaken for text fields
         if let r = role, !isLikelyTextRole(r, hasValue: beforeValue != nil, element: focused) {
             beforeValue = nil
         }
 
-        // Fallback: if `AXSelectedText` wasn't returned directly (common in some Electron WebAreas),
-        // extract the selected substring safely using `beforeValue` + `beforeRange`.
         if (beforeSelectedText == nil || beforeSelectedText?.isEmpty == true),
            let val = beforeValue, let rng = beforeRange, rng.length > 0 {
             beforeSelectedText = PrefixSuffixDiff.extractSelectedText(from: val, range: rng)
@@ -104,17 +137,73 @@ enum AXHelper {
         NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
     }
 
+    /// P0-2: ONLY reads from the original `snapshot.focusedElement` (never falls back to another control!).
     static func readCurrentValue(for snapshot: AXTextSnapshot) -> String? {
-        if let el = snapshot.focusedElement, let val = copyStringAttr(el, kAXValueAttribute) {
-            return val
+        guard let el = snapshot.focusedElement else { return nil }
+        return copyStringAttr(el, kAXValueAttribute)
+    }
+
+    static func readCurrentRange(for snapshot: AXTextSnapshot) -> CFRange? {
+        guard let el = snapshot.focusedElement else { return nil }
+        return copyRangeAttr(el, kAXSelectedTextRangeAttribute)
+    }
+
+    /// Best-effort restoration of the original selection highlight range after restoring text.
+    static func restoreSelectedRange(_ range: CFRange, for snapshot: AXTextSnapshot) {
+        guard let el = snapshot.focusedElement else { return }
+        var mutableRange = range
+        if let axVal = AXValueCreate(.cfRange, &mutableRange) {
+            _ = AXUIElementSetAttributeValue(el, kAXSelectedTextRangeAttribute as CFString, axVal)
         }
-        guard snapshot.appPid > 0 else { return nil }
+    }
+
+    /// P0-2: Live pre-backspace verification of frontmost app PID, exact focused AX element identity
+    /// (`CFEqual`), complete text value, and collapsed caret position immediately at insertion end.
+    static func verifyTarget(
+        snapshot: AXTextSnapshot,
+        expectedValue: String,
+        expectedCaretUTF16: Int
+    ) -> TargetVerificationResult {
+        if snapshot.appPid > 0 {
+            let curPid = currentFrontmostPid()
+            if curPid != snapshot.appPid {
+                return .failed("frontmost_app_changed:\(snapshot.appPid)->\(curPid)")
+            }
+        }
+
+        guard let origEl = snapshot.focusedElement else {
+            return .failed("missing_focused_element")
+        }
+
+        // Verify the currently focused element in the target app is STILL the exact same control!
         let appEl = AXUIElementCreateApplication(snapshot.appPid)
         AXUIElementSetMessagingTimeout(appEl, 0.08)
-        if let el = copyFocusedElement(appEl: appEl), let val = copyStringAttr(el, kAXValueAttribute) {
-            return val
+        guard let liveFocused = copyFocusedElement(appEl: appEl) else {
+            return .failed("live_focused_element_unreadable")
         }
-        return nil
+        guard CFEqual(origEl, liveFocused) else {
+            return .failed("focused_element_changed_within_app")
+        }
+
+        // Verify the full AXValue matches what we classified (no late WeType edit or manual typing)
+        guard let liveValue = copyStringAttr(origEl, kAXValueAttribute) else {
+            return .failed("live_value_unreadable")
+        }
+        guard liveValue == expectedValue else {
+            return .failed("live_value_changed")
+        }
+
+        // Verify collapsed caret sits at the exact end of `insertedText`
+        if let liveRange = copyRangeAttr(origEl, kAXSelectedTextRangeAttribute) {
+            if liveRange.length != 0 || liveRange.location != expectedCaretUTF16 {
+                return .failed("live_caret_mismatch:expected=\(expectedCaretUTF16),actual=\(liveRange.location)+\(liveRange.length)")
+            }
+        } else if snapshot.beforeRange != nil {
+            // Range was readable at t=0ms but became unreadable -> fail closed
+            return .failed("live_caret_unreadable")
+        }
+
+        return .verified
     }
 
     /// Checks whether WeType (`微信输入法`) currently has an on-screen recording/voice overlay window.
@@ -140,42 +229,72 @@ enum AXHelper {
         return false
     }
 
-    /// Waits after `Fn Up` until WeType's floating overlay dismisses and `AXValue` stabilizes
-    /// for `stableMs` (default 80ms), capped at `maxWaitMs` (default 1200ms).
-    /// Periodically checks `isCancelled()` so a new `Fn Down` immediately aborts stale polling.
+    /// Waits after `Fn Up` until WeType's commit is explicitly confirmed.
+    ///
+    /// P1-1 Guarantees:
+    /// - If WeType overlay WAS seen: waits until overlay disappears AND `AXValue` stabilizes for `stableMs`.
+    ///   If overlay is still visible when `maxWaitMs` expires -> returns `.unconfirmedDraft` (NO rewrite!).
+    /// - If WeType overlay was NEVER seen (e.g. window query missed it or hid early): uses conservative
+    ///   extended stability (`noOverlayStableMs`, default 520ms) and first-text wait (`noOverlayFirstTextWaitMs`,
+    ///   default 600ms) so cloud finalization at ~450ms is NOT preempted at 100ms!
+    /// - On timeout without stability or on cancellation -> returns `.timedOut`/`.unconfirmedDraft`/`.cancelled` (NO rewrite!).
     static func waitForWeTypeCommit(
         snapshot: AXTextSnapshot,
         stableMs: Int = 80,
-        overlayGraceMs: Int = 220,
-        maxWaitMs: Int = 1200,
-        isCancelled: () -> Bool
+        overlayGraceMs: Int = 240,
+        noOverlayStableMs: Int = 520,
+        noOverlayFirstTextWaitMs: Int = 600,
+        maxWaitMs: Int = 1400,
+        pollStepMs: Int = 20,
+        isCancelled: () -> Bool,
+        hooks: CommitPollHooks? = nil
     ) -> AXStabilizedResult {
+        let resolvedHooks = hooks ?? CommitPollHooks(
+            nowSec: { ProcessInfo.processInfo.systemUptime },
+            readValue: { readCurrentValue(for: snapshot) },
+            readRange: { readCurrentRange(for: snapshot) },
+            isOverlayVisible: { isWeTypeOverlayVisible() },
+            sleepStepMs: { ms in usleep(useconds_t(ms) * 1000) }
+        )
+
         guard let beforeVal = snapshot.beforeValue else {
+            let visible = resolvedHooks.isOverlayVisible()
             return AXStabilizedResult(
+                status: .noChange,
                 afterValue: nil,
+                afterRange: nil,
                 diff: .empty,
                 waitMs: 0,
-                overlayWasSeen: isWeTypeOverlayVisible(),
-                overlayDismissed: true
+                overlayWasSeen: visible,
+                overlayDismissed: !visible
             )
         }
 
-        let start = ProcessInfo.processInfo.systemUptime
-        var lastValue = readCurrentValue(for: snapshot) ?? beforeVal
+        let start = resolvedHooks.nowSec()
+        var lastValue = resolvedHooks.readValue() ?? beforeVal
         var lastChangeTime = start
         var hasChanged = (lastValue != beforeVal)
-        var overlaySeen = isWeTypeOverlayVisible()
+        var overlaySeen = resolvedHooks.isOverlayVisible()
         var overlayHideTime: TimeInterval? = overlaySeen ? nil : start
 
         let stableSec = Double(stableMs) / 1000.0
         let graceSec = Double(overlayGraceMs) / 1000.0
+        let noOverlayStableSec = Double(noOverlayStableMs) / 1000.0
+        let noOverlayFirstSec = Double(noOverlayFirstTextWaitMs) / 1000.0
         let maxWaitSec = Double(maxWaitMs) / 1000.0
 
-        while !isCancelled() {
-            let now = ProcessInfo.processInfo.systemUptime
+        var finalStatus: AXCommitStatus = .timedOut
+
+        while true {
+            if isCancelled() {
+                finalStatus = .cancelled
+                break
+            }
+
+            let now = resolvedHooks.nowSec()
             let elapsed = now - start
 
-            let overlayNow = isWeTypeOverlayVisible()
+            let overlayNow = resolvedHooks.isOverlayVisible()
             if overlayNow {
                 overlaySeen = true
                 overlayHideTime = nil
@@ -183,7 +302,7 @@ enum AXHelper {
                 overlayHideTime = now
             }
 
-            if let cur = readCurrentValue(for: snapshot), cur != lastValue {
+            if let cur = resolvedHooks.readValue(), cur != lastValue {
                 lastValue = cur
                 lastChangeTime = now
                 if cur != beforeVal {
@@ -191,38 +310,66 @@ enum AXHelper {
                 }
             }
 
-            // Completion condition 1: WeType overlay is gone AND text has changed AND remained stable for `stableMs`
-            if !overlayNow && hasChanged && (now - lastChangeTime) >= stableSec {
-                if let hideT = overlayHideTime, (now - hideT) >= stableSec {
+            if overlaySeen {
+                // Path A: We saw the WeType overlay! Confirm once overlay hides + text stabilizes.
+                if !overlayNow, let hideT = overlayHideTime {
+                    if hasChanged && (now - lastChangeTime) >= stableSec && (now - hideT) >= stableSec {
+                        finalStatus = .confirmed
+                        break
+                    }
+                    if !hasChanged && (now - hideT) >= graceSec {
+                        finalStatus = .noChange
+                        break
+                    }
+                }
+            } else {
+                // Path B: Overlay never observed; apply conservative cloud-finalization wait window!
+                if hasChanged && (now - lastChangeTime) >= noOverlayStableSec {
+                    finalStatus = .confirmed
+                    break
+                }
+                if !hasChanged && elapsed >= noOverlayFirstSec {
+                    finalStatus = .noChange
                     break
                 }
             }
 
-            // Completion condition 2: Overlay already disappeared, no text ever appeared after grace window
-            if !overlayNow && !hasChanged, let hideT = overlayHideTime, (now - hideT) >= graceSec && elapsed >= graceSec {
-                break
-            }
-
-            // Hard upper bound timeout
             if elapsed >= maxWaitSec {
+                if overlayNow || hasChanged {
+                    finalStatus = .unconfirmedDraft
+                } else {
+                    finalStatus = .timedOut
+                }
                 break
             }
 
-            usleep(20_000) // 20ms poll cadence
+            resolvedHooks.sleepStepMs(pollStepMs)
         }
 
-        let waitMs = Int((ProcessInfo.processInfo.systemUptime - start) * 1000.0)
-        let diff = PrefixSuffixDiff.compute(
-            beforeValue: beforeVal,
-            beforeRange: snapshot.beforeRange,
-            afterValue: lastValue
-        )
+        let waitMs = Int(round((resolvedHooks.nowSec() - start) * 1000.0))
+        let overlayStillVisible = resolvedHooks.isOverlayVisible()
+        let finalRange = resolvedHooks.readRange()
+
+        let diff: TextDiffResult
+        if finalStatus == .confirmed {
+            diff = PrefixSuffixDiff.compute(
+                beforeValue: beforeVal,
+                beforeRange: snapshot.beforeRange,
+                afterValue: lastValue,
+                afterRange: finalRange
+            )
+        } else {
+            diff = .empty
+        }
+
         return AXStabilizedResult(
+            status: finalStatus,
             afterValue: lastValue,
+            afterRange: finalRange,
             diff: diff,
             waitMs: waitMs,
             overlayWasSeen: overlaySeen,
-            overlayDismissed: !isWeTypeOverlayVisible()
+            overlayDismissed: !overlayStillVisible
         )
     }
 
@@ -233,14 +380,6 @@ enum AXHelper {
         let err = AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &val)
         if err == .success, let v = val, CFGetTypeID(v) == AXUIElementGetTypeID() {
             return (v as! AXUIElement)
-        }
-        // System-wide fallback
-        let sysEl = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(sysEl, 0.08)
-        var sysVal: CFTypeRef?
-        if AXUIElementCopyAttributeValue(sysEl, kAXFocusedUIElementAttribute as CFString, &sysVal) == .success,
-           let sv = sysVal, CFGetTypeID(sv) == AXUIElementGetTypeID() {
-            return (sv as! AXUIElement)
         }
         return nil
     }
@@ -273,7 +412,6 @@ enum AXHelper {
         if AXUIElementIsAttributeSettable(el, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue {
             return true
         }
-        // Some Electron contenteditable elements expose AXWebArea or AXGroup with AXSelectedTextRange
         if copyRangeAttr(el, kAXSelectedTextRangeAttribute) != nil {
             return true
         }

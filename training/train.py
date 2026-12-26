@@ -172,6 +172,12 @@ def export_parity_test_vectors(qmodel: VoiceCommandPhonemeNet, out_path: Path) -
         ("先别发送。", 800.0, False, True, "PASS_DICTATION"),
         ("粘贴吗？", 650.0, False, True, "PASS_DICTATION"),
         ("好的。", 400.0, True, True, "PASS_DICTATION"),
+        # Codex blind-review P0-1 regression cases (must all be PASS_DICTATION!)
+        ("火车。", 850.0, False, True, "PASS_DICTATION"),
+        ("还没发送。", 850.0, False, True, "PASS_DICTATION"),
+        ("他说发出去。", 850.0, False, True, "PASS_DICTATION"),
+        ("粘贴后发送失败。", 850.0, False, True, "PASS_DICTATION"),
+        ("我刚刚粘贴并发送了。", 1600.0, False, True, "PASS_DICTATION"),
     ]
 
     vectors = []

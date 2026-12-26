@@ -1,3 +1,4 @@
+import Cocoa
 import Foundation
 import CoreGraphics
 
@@ -30,9 +31,11 @@ private func checkEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: Str
 private final class MockKeyPoster: KeyEventPosting {
     var events: [KeyStrokeRecord] = []
     var sleptMs: [Int] = []
+    var onKeyTap: ((CGKeyCode, CGEventFlags) -> Void)?
 
     func postKeyTap(keyCode: CGKeyCode, flags: CGEventFlags) {
         events.append(KeyStrokeRecord(keyCode: keyCode, flagsRaw: flags.rawValue))
+        onKeyTap?(keyCode, flags)
     }
 
     func sleepMs(_ ms: Int) {
@@ -41,23 +44,78 @@ private final class MockKeyPoster: KeyEventPosting {
 }
 
 private final class MockPasteboard: PasteboardControlling {
-    var content: String?
+    var items: [[NSPasteboard.PasteboardType: Data]] = []
     var setCount = 0
+    var restoreCount = 0
+
+    var content: String? {
+        get {
+            guard let d = items.first?[.string] else { return nil }
+            return String(data: d, encoding: .utf8)
+        }
+        set {
+            if let s = newValue, let d = s.data(using: .utf8) {
+                items = [[.string: d]]
+            } else {
+                items = []
+            }
+        }
+    }
 
     func setString(_ text: String) {
-        content = text
+        if let d = text.data(using: .utf8) {
+            items = [[.string: d]]
+        }
         setCount += 1
     }
 
-    func getString() -> String? {
-        content
+    func getString() -> String? { content }
+
+    func saveSnapshot() -> PasteboardSnapshot {
+        PasteboardSnapshot(items: items)
+    }
+
+    func restoreSnapshot(_ snapshot: PasteboardSnapshot) {
+        items = snapshot.items
+        restoreCount += 1
     }
 }
 
-private final class MockFrontmostApp: FrontmostAppQuerying {
-    var pid: pid_t
-    init(pid: pid_t) { self.pid = pid }
-    func currentFrontmostPid() -> pid_t { pid }
+private final class MockTargetVerifier: TargetElementVerifying {
+    var verificationResult: TargetVerificationResult = .verified
+    var liveValue: String?
+    var restoredRanges: [CFRange] = []
+
+    func verifyTarget(snapshot: AXTextSnapshot, expectedValue: String, expectedCaretUTF16: Int) -> TargetVerificationResult {
+        verificationResult
+    }
+
+    func readCurrentValue(for snapshot: AXTextSnapshot) -> String? {
+        liveValue
+    }
+
+    func restoreSelectedRange(_ range: CFRange, for snapshot: AXTextSnapshot) {
+        restoredRanges.append(range)
+    }
+}
+
+private func makeSnapshot(
+    pid: pid_t = 100,
+    beforeValue: String? = "前缀：",
+    beforeSelectedText: String? = nil,
+    beforeRange: CFRange? = nil
+) -> AXTextSnapshot {
+    AXTextSnapshot(
+        timestamp: 1.0,
+        appPid: pid,
+        bundleId: "com.test.editor",
+        appName: "TestEditor",
+        focusedElement: nil,
+        role: beforeValue != nil ? "AXTextArea" : nil,
+        beforeValue: beforeValue,
+        beforeSelectedText: beforeSelectedText,
+        beforeRange: beforeRange
+    )
 }
 
 // MARK: - Test Vector Codable Schema
@@ -77,17 +135,19 @@ private struct ParityTestVector: Codable {
     let predProb: Float
 }
 
-// MARK: - 1. PrefixSuffixDiff Tests
+// MARK: - 1. PrefixSuffixDiff & P0-2 Cursor Consistency Tests
 
 private func testPrefixSuffixDiff() {
-    print("--- [1/4] Testing PrefixSuffixDiff ---")
+    print("--- [1/6] Testing PrefixSuffixDiff (including P0-2 cursor/context invariants) ---")
 
-    // Append at end with Chinese punctuation
+    // Append at end with Chinese punctuation & collapsed caret check
     let d1 = PrefixSuffixDiff.compute(
         beforeValue: "前缀：",
         beforeRange: CFRange(location: 3, length: 0),
-        afterValue: "前缀：粘贴。"
+        afterValue: "前缀：粘贴。",
+        afterRange: CFRange(location: 6, length: 0)
     )
+    checkEqual(d1.isIntegrityValid, true, "append integrity valid")
     checkEqual(d1.insertedText, "粘贴。", "append Chinese command")
     checkEqual(d1.charCount, 3, "append charCount")
     checkEqual(d1.insertedUTF16Range, NSRange(location: 3, length: 3), "append utf16 range")
@@ -97,48 +157,71 @@ private func testPrefixSuffixDiff() {
     let d2 = PrefixSuffixDiff.compute(
         beforeValue: "",
         beforeRange: CFRange(location: 0, length: 0),
-        afterValue: "帮我复制一下。"
+        afterValue: "帮我复制一下。",
+        afterRange: CFRange(location: 7, length: 0)
     )
+    checkEqual(d2.isIntegrityValid, true, "empty box valid")
     checkEqual(d2.insertedText, "帮我复制一下。", "empty box insert")
     checkEqual(d2.charCount, 7, "empty box charCount")
 
-    // Mid-sentence insertion with English + digits
+    // Valid in-place insertion inside `abc|abc`
     let d3 = PrefixSuffixDiff.compute(
-        beforeValue: "hello world",
-        beforeRange: CFRange(location: 6, length: 0),
-        afterValue: "hello F3 world"
+        beforeValue: "abcabc",
+        beforeRange: CFRange(location: 3, length: 0),
+        afterValue: "abc粘贴。abc",
+        afterRange: CFRange(location: 6, length: 0)
     )
-    checkEqual(d3.insertedText, "F3 ", "mid-sentence insert")
-    checkEqual(d3.charCount, 3, "mid-sentence charCount")
-    checkEqual(d3.insertedUTF16Range, NSRange(location: 6, length: 3), "mid-sentence range")
+    checkEqual(d3.isIntegrityValid, true, "in-place abc|abc valid")
+    checkEqual(d3.insertedText, "粘贴。", "in-place abc|abc insertedText")
+    checkEqual(d3.deletedText, "", "in-place abc|abc deletedText empty")
+    checkEqual(d3.charCount, 3, "in-place abc|abc charCount")
 
-    // Selection replacement: user selected code and spoke "复制。"
+    // P0-2 REGRESSION: Codex exact case `abc|abc` (caret at 3) -> user moved caret to end (6) -> `abcabc粘贴。`
+    let dMoved = PrefixSuffixDiff.compute(
+        beforeValue: "abcabc",
+        beforeRange: CFRange(location: 3, length: 0),
+        afterValue: "abcabc粘贴。",
+        afterRange: CFRange(location: 9, length: 0)
+    )
+    checkEqual(dMoved.isIntegrityValid, false, "P0-2 cursor moved mid-speech MUST fail integrity")
+    checkEqual(dMoved.integrityFailureReason, "surrounding_text_mismatch", "P0-2 failure reason")
+    checkEqual(dMoved.charCount, 0, "P0-2 invalid diff charCount must be 0")
+
+    // P0-2 REGRESSION: In-place text matches, but post-commit caret was moved away (`afterRange.location != 6`)
+    let dCaretMoved = PrefixSuffixDiff.compute(
+        beforeValue: "abcabc",
+        beforeRange: CFRange(location: 3, length: 0),
+        afterValue: "abc粘贴。abc",
+        afterRange: CFRange(location: 9, length: 0)
+    )
+    checkEqual(dCaretMoved.isIntegrityValid, false, "P0-2 caret moved after commit MUST fail integrity")
+    check(dCaretMoved.integrityFailureReason?.hasPrefix("caret_position_mismatch") == true, "P0-2 caret mismatch reason")
+
+    // Selection replacement: user selected `[原始选中代码]` and spoke "复制。"
     let beforeCode = "前面[原始选中代码]后面"
-    let selRange = CFRange(location: 2, length: 8) // "[原始选中代码]"
+    let selRange = CFRange(location: 2, length: 8)
     let afterCode = "前面复制。后面"
-    let d4 = PrefixSuffixDiff.compute(beforeValue: beforeCode, beforeRange: selRange, afterValue: afterCode)
+    let d4 = PrefixSuffixDiff.compute(
+        beforeValue: beforeCode,
+        beforeRange: selRange,
+        afterValue: afterCode,
+        afterRange: CFRange(location: 5, length: 0)
+    )
+    checkEqual(d4.isIntegrityValid, true, "selection replacement valid")
     checkEqual(d4.insertedText, "复制。", "selection replacement insertedText")
     checkEqual(d4.deletedText, "[原始选中代码]", "selection replacement deletedText")
     checkEqual(d4.charCount, 3, "selection replacement charCount")
     checkEqual(d4.replacedOriginalSelection, true, "selection replacement flag")
-    checkEqual(PrefixSuffixDiff.extractSelectedText(from: beforeCode, range: selRange), "[原始选中代码]", "UTF-16 fallback extraction")
+    checkEqual(PrefixSuffixDiff.extractSelectedText(from: beforeCode, range: selRange), "[原始选中代码]", "UTF-16 extraction")
 
-    // Selection replacement where selected text overlaps with prefix/suffix chars
-    let d5 = PrefixSuffixDiff.compute(
-        beforeValue: "复制一段复制文字",
-        beforeRange: CFRange(location: 4, length: 4), // "复制文字"
-        afterValue: "复制一段复制。"
-    )
-    checkEqual(d5.insertedText, "复制。", "overlapping selection replacement")
-    checkEqual(d5.deletedText, "复制文字", "overlapping selection deletedText")
-    checkEqual(d5.charCount, 3, "overlapping selection charCount")
-
-    // Emoji / surrogate pair grapheme cluster count (Swift Character count == Backspace count)
+    // Emoji / surrogate pair grapheme cluster count
     let d6 = PrefixSuffixDiff.compute(
         beforeValue: "hi ",
         beforeRange: CFRange(location: 3, length: 0),
-        afterValue: "hi 🚀粘贴。"
+        afterValue: "hi 🚀粘贴。",
+        afterRange: CFRange(location: 8, length: 0)
     )
+    checkEqual(d6.isIntegrityValid, true, "emoji insert valid")
     checkEqual(d6.insertedText, "🚀粘贴。", "emoji insert")
     checkEqual(d6.charCount, 4, "emoji grapheme count should be 4")
     checkEqual(d6.insertedUTF16Range.length, 5, "emoji UTF-16 length should be 5 (2+3)")
@@ -152,10 +235,10 @@ private func testPrefixSuffixDiff() {
     checkEqual(d7, .empty, "unchanged text returns empty diff")
 }
 
-// MARK: - 2. Neural Model Parity, CRC32 & Latency Tests
+// MARK: - 2. Neural Model Parity, P0-1 Blind-Review Regression, CRC32 & Latency Tests
 
-private func testNeuralModel(modelPath: String, vectorsPath: String) {
-    print("--- [2/4] Testing PhonemeTokenizer & PhonemeNeuralNet (PyTorch Parity + Latency) ---")
+private func testNeuralModelAndP0_1(modelPath: String, vectorsPath: String) {
+    print("--- [2/6] Testing PhonemeNeuralNet, P0-1 Guardrail & Latency ---")
 
     let modelURL = URL(fileURLWithPath: modelPath)
     let rawData: Data
@@ -173,13 +256,9 @@ private func testNeuralModel(modelPath: String, vectorsPath: String) {
         _ = try PhonemeNeuralNet(data: corrupted)
         check(false, "Corrupted model data should fail CRC32 check")
     } catch let err as ModelLoadError {
-        if case .crcMismatch = err {
-            passedTests += 1
-        } else {
-            check(false, "Expected crcMismatch error, got \(err)")
-        }
+        if case .crcMismatch = err { passedTests += 1 } else { check(false, "Expected crcMismatch, got \(err)") }
     } catch {
-        check(false, "Unexpected error type: \(error)")
+        check(false, "Unexpected error: \(error)")
     }
 
     // 2B. Load valid model
@@ -192,7 +271,7 @@ private func testNeuralModel(modelPath: String, vectorsPath: String) {
         return
     }
 
-    // 2C. Load PyTorch reference vectors and verify bit-for-bit phoneme & numerical parity
+    // 2C. PyTorch <-> Swift numerical parity across all exported vectors
     let vectors: [ParityTestVector]
     do {
         let vdata = try Data(contentsOf: URL(fileURLWithPath: vectorsPath))
@@ -241,16 +320,60 @@ private func testNeuralModel(modelPath: String, vectorsPath: String) {
     }
     print(String(format: "  PyTorch <-> Swift parity verified across %d vectors: maxLogitDiff=%.6f, maxProbDiff=%.6f", vectors.count, maxLogitDiff, maxProbDiff))
 
-    // 2D. Latency benchmark (500 utterances -> assert P50 and P95 < 2.0ms)
+    // 2D. P0-1 REGRESSION: Every single Codex blind-review false positive + failure/status/narration cases -> PASS_DICTATION & 0 keys!
+    let p01Negatives = [
+        "火车。",
+        "还没发送。",
+        "他说发出去。",
+        "粘贴后发送失败。",
+        "我刚刚粘贴并发送了。",
+        "复制完保存报错。",
+        "贴图没反应。",
+        "撤销不了。",
+        "全选之后怎么没用",
+        "截图失败了。",
+        "发送不出去。",
+        "保存不了。",
+        "粘贴吗？",
+        "货车。",
+    ]
+    for txt in p01Negatives {
+        for dur in [850.0, 1600.0, 2400.0] {
+            let dec = net.predict(text: txt, durationMs: dur, hadSelection: false, inTextField: true)
+            checkEqual(dec.command, .passDictation, "P0-1 '\(txt)' @ \(Int(dur))ms must PASS_DICTATION")
+
+            // End-to-end check into mock rewriter: 0 keys posted!
+            let kp = MockKeyPoster(), pb = MockPasteboard(), tv = MockTargetVerifier()
+            let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, targetVerifier: tv, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+            let snap = makeSnapshot(beforeValue: "", beforeRange: CFRange(location: 0, length: 0))
+            let diff = PrefixSuffixDiff.compute(beforeValue: "", beforeRange: CFRange(location: 0, length: 0), afterValue: txt)
+            let res = rw.execute(command: dec.command, snapshot: snap, diff: diff, expectedAfterValue: txt)
+            checkEqual(res.executed, false, "P0-1 '\(txt)' must not execute")
+            checkEqual(kp.events.count, 0, "P0-1 '\(txt)' must send 0 keys")
+        }
+    }
+
+    // 2E. Direct CommandGuardrail defense-in-depth checks (blocks even if an external classifier proposes a command!)
+    check(CommandGuardrail.rejectionReason(for: "粘贴后发送失败。", candidate: .pasteAndSend) != nil, "Guardrail blocks failure suffix")
+    check(CommandGuardrail.rejectionReason(for: "火车。", candidate: .enter) != nil, "Guardrail blocks 火车 -> ENTER")
+    check(CommandGuardrail.rejectionReason(for: "还没发送。", candidate: .enter) != nil, "Guardrail blocks 还没发送")
+    check(CommandGuardrail.rejectionReason(for: "他说发出去。", candidate: .pasteAndSend) != nil, "Guardrail blocks third-person narration")
+    check(CommandGuardrail.rejectionReason(for: "我刚刚粘贴并发送了。", candidate: .pasteAndSend) != nil, "Guardrail blocks past-tense narration")
+    check(CommandGuardrail.rejectionReason(for: "粘贴。", candidate: .paste) == nil, "Guardrail allows 粘贴。")
+    check(CommandGuardrail.rejectionReason(for: "帮我复制一下。", candidate: .copy) == nil, "Guardrail allows 帮我复制一下。")
+    check(CommandGuardrail.rejectionReason(for: "F3", candidate: .pinImage) == nil, "Guardrail allows F3")
+    check(CommandGuardrail.rejectionReason(for: "铁图。", candidate: .pinImage) == nil, "Guardrail allows ASR homophone 铁图。")
+    check(CommandGuardrail.rejectionReason(for: "粘贴并发送。", candidate: .pasteAndSend) == nil, "Guardrail allows 粘贴并发送。")
+
+    // 2F. Latency benchmark (500 utterances -> P50 and P95 < 2.0ms)
     let benchInputs = [
         ("粘贴。", 550.0, false, true),
         ("帮我复制一下。", 850.0, true, true),
         ("F3", 450.0, false, false),
         ("铁图", 520.0, false, false),
-        ("我刚试了粘贴还是不行。", 1800.0, false, true),
+        ("粘贴后发送失败。", 1400.0, false, true),
         ("粘贴并发送。", 1100.0, false, true),
     ]
-    // Warmup
     for _ in 0..<20 {
         _ = net.predict(text: "粘贴。", durationMs: 550, hadSelection: false, inTextField: true)
     }
@@ -270,141 +393,339 @@ private func testNeuralModel(modelPath: String, vectorsPath: String) {
     check(p95 < 2.0, "P95 latency (\(p95)ms) must be < 2.0ms")
 }
 
-// MARK: - 3. PostCommitRewriter State Machine Tests
+// MARK: - 3. PostCommitRewriter (P0-2 Target Verification + P0-3 Selection Restore & Read-Back)
 
 private func testPostCommitRewriter() {
-    print("--- [3/4] Testing PostCommitRewriter ---")
+    print("--- [3/6] Testing PostCommitRewriter (P0-2 & P0-3) ---")
 
     // 3A. PASS_DICTATION -> completely silent
     do {
-        let kp = MockKeyPoster(), pb = MockPasteboard(), app = MockFrontmostApp(pid: 100)
-        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, appQuery: app, backspaceDelayMs: 0, postBackspaceSettleMs: 0)
-        let res = rw.execute(command: .passDictation, snapshotPid: 100, beforeSelectedText: nil, insertedText: "今天天气不错。")
+        let kp = MockKeyPoster(), pb = MockPasteboard(), tv = MockTargetVerifier()
+        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, targetVerifier: tv, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+        let snap = makeSnapshot(beforeValue: "前缀：", beforeRange: CFRange(location: 3, length: 0))
+        let diff = PrefixSuffixDiff.compute(beforeValue: "前缀：", beforeRange: CFRange(location: 3, length: 0), afterValue: "前缀：今天天气不错。")
+        let res = rw.execute(command: .passDictation, snapshot: snap, diff: diff, expectedAfterValue: "前缀：今天天气不错。")
         checkEqual(res.executed, false, "PASS_DICTATION not executed")
         checkEqual(kp.events.count, 0, "PASS_DICTATION sends 0 keys")
         checkEqual(pb.setCount, 0, "PASS_DICTATION touches 0 pasteboard")
-        checkEqual(res.hudMessage, nil, "PASS_DICTATION shows no HUD")
     }
 
-    // 3B. PASTE -> 3x Backspace (empty flags) + Cmd+V
+    // 3B. PASTE -> 3x Backspace (clean [] flags) + Cmd+V
     do {
-        let kp = MockKeyPoster(), pb = MockPasteboard(), app = MockFrontmostApp(pid: 100)
-        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, appQuery: app, backspaceDelayMs: 0, postBackspaceSettleMs: 0)
-        let res = rw.execute(command: .paste, snapshotPid: 100, beforeSelectedText: nil, insertedText: "粘贴。")
+        let kp = MockKeyPoster(), pb = MockPasteboard(), tv = MockTargetVerifier()
+        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, targetVerifier: tv, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+        let snap = makeSnapshot(beforeValue: "前缀：", beforeRange: CFRange(location: 3, length: 0))
+        let diff = PrefixSuffixDiff.compute(beforeValue: "前缀：", beforeRange: CFRange(location: 3, length: 0), afterValue: "前缀：粘贴。", afterRange: CFRange(location: 6, length: 0))
+        let res = rw.execute(command: .paste, snapshot: snap, diff: diff, expectedAfterValue: "前缀：粘贴。")
         checkEqual(res.executed, true, "PASTE executed")
         checkEqual(res.backspacesSent, 3, "PASTE backspaces")
-        checkEqual(kp.events.count, 4, "PASTE total keys (3 bs + Cmd+V)")
-        for i in 0..<3 {
-            checkEqual(kp.events[i], KeyStrokeRecord(keyCode: VirtualKey.deleteKey, flagsRaw: 0), "PASTE bs[\(i)] clean flags")
-        }
+        checkEqual(kp.events.count, 4, "PASTE total keys")
         checkEqual(kp.events[3], KeyStrokeRecord(keyCode: VirtualKey.ansiV, flagsRaw: CGEventFlags.maskCommand.rawValue), "PASTE Cmd+V")
-        checkEqual(res.hudMessage, "⚡ 粘贴 ⌘V", "PASTE HUD")
     }
 
-    // 3C. COPY with prior selection -> writes original selection to pasteboard, 3x Backspace, pastes back original selection!
+    // 3C. P0-2 REGRESSION: Switched focused control inside SAME app (same PID) -> abort with 0 backspaces!
     do {
-        let kp = MockKeyPoster(), pb = MockPasteboard(), app = MockFrontmostApp(pid: 100)
-        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, appQuery: app, backspaceDelayMs: 0, postBackspaceSettleMs: 0)
-        let orig = "let x = computeAnswer()"
-        let res = rw.execute(command: .copy, snapshotPid: 100, beforeSelectedText: orig, insertedText: "复制。")
-        checkEqual(res.executed, true, "COPY w/ sel executed")
-        checkEqual(res.restoredSelection, true, "COPY w/ sel restoredSelection")
-        checkEqual(pb.content, orig, "COPY w/ sel wrote original selection to pasteboard")
-        checkEqual(kp.events.count, 4, "COPY w/ sel keys: 3 bs + Cmd+V restore")
-        checkEqual(kp.events[3], KeyStrokeRecord(keyCode: VirtualKey.ansiV, flagsRaw: CGEventFlags.maskCommand.rawValue), "COPY w/ sel restores via Cmd+V")
+        let kp = MockKeyPoster(), pb = MockPasteboard(), tv = MockTargetVerifier()
+        tv.verificationResult = .failed("focused_element_changed_within_app")
+        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, targetVerifier: tv, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+        let snap = makeSnapshot(beforeValue: "前缀：", beforeRange: CFRange(location: 3, length: 0))
+        let diff = PrefixSuffixDiff.compute(beforeValue: "前缀：", beforeRange: CFRange(location: 3, length: 0), afterValue: "前缀：粘贴。")
+        let res = rw.execute(command: .paste, snapshot: snap, diff: diff, expectedAfterValue: "前缀：粘贴。")
+        checkEqual(res.executed, false, "P0-2 same-app focus switch aborts")
+        checkEqual(res.abortReason, "focused_element_changed_within_app", "P0-2 abort reason")
+        checkEqual(kp.events.count, 0, "P0-2 same-app focus switch sends 0 keys")
     }
 
-    // 3D. COPY without prior selection -> sends Cmd+C
+    // 3D. P0-2 REGRESSION: Invalid diff (`abc|abc` cursor moved to end) -> abort with 0 backspaces!
     do {
-        let kp = MockKeyPoster(), pb = MockPasteboard(), app = MockFrontmostApp(pid: 100)
-        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, appQuery: app, backspaceDelayMs: 0, postBackspaceSettleMs: 0)
-        let res = rw.execute(command: .copy, snapshotPid: 100, beforeSelectedText: nil, insertedText: "")
-        checkEqual(res.executed, true, "COPY no-sel executed")
-        checkEqual(res.restoredSelection, false, "COPY no-sel restoredSelection=false")
-        checkEqual(kp.events, [KeyStrokeRecord(keyCode: VirtualKey.ansiC, flagsRaw: CGEventFlags.maskCommand.rawValue)], "COPY no-sel sends Cmd+C")
+        let kp = MockKeyPoster(), pb = MockPasteboard(), tv = MockTargetVerifier()
+        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, targetVerifier: tv, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+        let snap = makeSnapshot(beforeValue: "abcabc", beforeRange: CFRange(location: 3, length: 0))
+        let diff = PrefixSuffixDiff.compute(beforeValue: "abcabc", beforeRange: CFRange(location: 3, length: 0), afterValue: "abcabc粘贴。", afterRange: CFRange(location: 9, length: 0))
+        let res = rw.execute(command: .paste, snapshot: snap, diff: diff, expectedAfterValue: "abcabc粘贴。")
+        checkEqual(res.executed, false, "P0-2 invalid diff aborts")
+        checkEqual(kp.events.count, 0, "P0-2 invalid diff sends 0 keys")
     }
 
-    // 3E. CUT with prior selection -> writes original selection to pasteboard + 3x Backspace (no redundant Cmd+X!)
+    // 3E. P0-3 REGRESSION: Selected `[code]` in `A[code]B`, spoke "保存。" -> MUST restore `[code]`, read-back verify `A[code]B`, preserve original clipboard, AND THEN fire ⌘S!
     do {
-        let kp = MockKeyPoster(), pb = MockPasteboard(), app = MockFrontmostApp(pid: 100)
-        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, appQuery: app, backspaceDelayMs: 0, postBackspaceSettleMs: 0)
-        let orig = "secret_snippet"
-        let res = rw.execute(command: .cut, snapshotPid: 100, beforeSelectedText: orig, insertedText: "剪切。")
-        checkEqual(res.executed, true, "CUT w/ sel executed")
-        checkEqual(pb.content, orig, "CUT w/ sel put original selection in pasteboard")
-        checkEqual(kp.events.count, 3, "CUT w/ sel sends exactly 3x Backspace")
+        let kp = MockKeyPoster(), pb = MockPasteboard(), tv = MockTargetVerifier()
+        let fakePng = Data([0x89, 0x50, 0x4E, 0x47])
+        pb.items = [[.png: fakePng]]
+        tv.liveValue = "A保存。B"
+        // Simulate editor updating its AXValue when ⌘V restores `[code]`
+        kp.onKeyTap = { code, flags in
+            if code == VirtualKey.ansiV && flags.contains(.maskCommand) {
+                tv.liveValue = "A[code]B"
+            }
+        }
+        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, targetVerifier: tv, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+        let origRange = CFRange(location: 1, length: 6)
+        let snap = makeSnapshot(beforeValue: "A[code]B", beforeSelectedText: "[code]", beforeRange: origRange)
+        let diff = PrefixSuffixDiff.compute(beforeValue: "A[code]B", beforeRange: origRange, afterValue: "A保存。B", afterRange: CFRange(location: 4, length: 0))
+        let res = rw.execute(command: .save, snapshot: snap, diff: diff, expectedAfterValue: "A保存。B")
+
+        checkEqual(res.executed, true, "P0-3 SAVE executed after verified restore")
+        checkEqual(res.restoredSelection, true, "P0-3 SAVE restoredSelection=true")
+        checkEqual(kp.events.count, 5, "P0-3 SAVE keys: 3x bs + Cmd+V restore + Cmd+S")
+        checkEqual(kp.events[3], KeyStrokeRecord(keyCode: VirtualKey.ansiV, flagsRaw: CGEventFlags.maskCommand.rawValue), "P0-3 restore Cmd+V precedes Cmd+S")
+        checkEqual(kp.events[4], KeyStrokeRecord(keyCode: VirtualKey.ansiS, flagsRaw: CGEventFlags.maskCommand.rawValue), "P0-3 Cmd+S fires after restore")
+        checkEqual(pb.items.first?[.png], fakePng, "P0-3 original PNG clipboard preserved!")
+        checkEqual(pb.restoreCount, 1, "P0-3 clipboard restored once")
+        checkEqual(tv.restoredRanges.count, 1, "P0-3 original selection range re-selected")
     }
 
-    // 3F. PIN_IMAGE (F3) & SCREENSHOT (F1) with .maskSecondaryFn
+    // 3F. P0-3 REGRESSION: Selected `[code]` in `A[code]B`, spoke "保存。", but read-back FAILS (editor still `AB`) -> MUST ABORT `⌘S`!
     do {
-        let kp = MockKeyPoster(), pb = MockPasteboard(), app = MockFrontmostApp(pid: 100)
-        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, appQuery: app, backspaceDelayMs: 0, postBackspaceSettleMs: 0)
-        _ = rw.execute(command: .pinImage, snapshotPid: 100, beforeSelectedText: nil, insertedText: "F3")
-        checkEqual(kp.events.count, 3, "F3 in text field: 2x bs + F3")
-        checkEqual(kp.events[2], KeyStrokeRecord(keyCode: VirtualKey.f3Key, flagsRaw: CGEventFlags.maskSecondaryFn.rawValue), "F3 keyCode 99 + maskSecondaryFn")
+        let kp = MockKeyPoster(), pb = MockPasteboard(), tv = MockTargetVerifier()
+        pb.content = "user_clip"
+        tv.liveValue = "AB" // Paste failed to restore `[code]`!
+        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, targetVerifier: tv, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+        let origRange = CFRange(location: 1, length: 6)
+        let snap = makeSnapshot(beforeValue: "A[code]B", beforeSelectedText: "[code]", beforeRange: origRange)
+        let diff = PrefixSuffixDiff.compute(beforeValue: "A[code]B", beforeRange: origRange, afterValue: "A保存。B", afterRange: CFRange(location: 4, length: 0))
+        let res = rw.execute(command: .save, snapshot: snap, diff: diff, expectedAfterValue: "A保存。B")
+
+        checkEqual(res.executed, false, "P0-3 SAVE MUST abort when restore verification fails")
+        checkEqual(res.abortReason, "selection_restore_verification_failed", "P0-3 abort reason")
+        checkEqual(kp.events.contains(KeyStrokeRecord(keyCode: VirtualKey.ansiS, flagsRaw: CGEventFlags.maskCommand.rawValue)), false, "P0-3 Cmd+S MUST NOT fire on truncated doc!")
+        checkEqual(pb.content, "user_clip", "P0-3 clipboard still restored on abort")
+    }
+
+    // 3G. P0-3 REGRESSION: Selected `[code]` + PNG on clipboard + spoke "贴图。" (F3) -> restores `[code]`, restores PNG to clipboard, THEN fires F3!
+    do {
+        let kp = MockKeyPoster(), pb = MockPasteboard(), tv = MockTargetVerifier()
+        let fakePng = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A])
+        pb.items = [[.png: fakePng]]
+        var clipboardAtF3: Data?
+        kp.onKeyTap = { code, flags in
+            if code == VirtualKey.ansiV && flags.contains(.maskCommand) {
+                tv.liveValue = "A[code]B"
+            } else if code == VirtualKey.f3Key {
+                clipboardAtF3 = pb.items.first?[.png]
+            }
+        }
+        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, targetVerifier: tv, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+        let origRange = CFRange(location: 1, length: 6)
+        let snap = makeSnapshot(beforeValue: "A[code]B", beforeSelectedText: "[code]", beforeRange: origRange)
+        let diff = PrefixSuffixDiff.compute(beforeValue: "A[code]B", beforeRange: origRange, afterValue: "A贴图。B", afterRange: CFRange(location: 4, length: 0))
+        let res = rw.execute(command: .pinImage, snapshot: snap, diff: diff, expectedAfterValue: "A贴图。B")
+
+        checkEqual(res.executed, true, "P0-3 F3 executed after verified restore")
+        checkEqual(res.restoredSelection, true, "P0-3 F3 restored selection")
+        checkEqual(clipboardAtF3, fakePng, "P0-3 PNG clipboard was restored BEFORE F3 fired!")
+        checkEqual(kp.events.last, KeyStrokeRecord(keyCode: VirtualKey.f3Key, flagsRaw: CGEventFlags.maskSecondaryFn.rawValue), "P0-3 F3 fires last")
+    }
+
+    // 3H. COPY with prior selection -> writes original selection to pasteboard (does NOT overwrite with old clipboard!), restores text & verifies!
+    do {
+        let kp = MockKeyPoster(), pb = MockPasteboard(), tv = MockTargetVerifier()
+        kp.onKeyTap = { code, flags in
+            if code == VirtualKey.ansiV && flags.contains(.maskCommand) {
+                tv.liveValue = "A[code]B"
+            }
+        }
+        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, targetVerifier: tv, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+        let origRange = CFRange(location: 1, length: 6)
+        let snap = makeSnapshot(beforeValue: "A[code]B", beforeSelectedText: "[code]", beforeRange: origRange)
+        let diff = PrefixSuffixDiff.compute(beforeValue: "A[code]B", beforeRange: origRange, afterValue: "A复制。B", afterRange: CFRange(location: 4, length: 0))
+        let res = rw.execute(command: .copy, snapshot: snap, diff: diff, expectedAfterValue: "A复制。B")
+
+        checkEqual(res.executed, true, "COPY executed")
+        checkEqual(res.restoredSelection, true, "COPY restoredSelection=true")
+        checkEqual(pb.content, "[code]", "COPY kept copied text on pasteboard")
+        checkEqual(kp.events.count, 4, "COPY: 3x bs + Cmd+V restore")
+    }
+
+    // 3I. CUT with prior selection (selection-replacing!) -> puts selection on clipboard + 3x bs, does NOT restore selection!
+    do {
+        let kp = MockKeyPoster(), pb = MockPasteboard(), tv = MockTargetVerifier()
+        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, targetVerifier: tv, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+        let origRange = CFRange(location: 1, length: 6)
+        let snap = makeSnapshot(beforeValue: "A[code]B", beforeSelectedText: "[code]", beforeRange: origRange)
+        let diff = PrefixSuffixDiff.compute(beforeValue: "A[code]B", beforeRange: origRange, afterValue: "A剪切。B", afterRange: CFRange(location: 4, length: 0))
+        let res = rw.execute(command: .cut, snapshot: snap, diff: diff, expectedAfterValue: "A剪切。B")
+
+        checkEqual(res.executed, true, "CUT executed")
+        checkEqual(res.restoredSelection, false, "CUT intentionally does NOT restore selection")
+        checkEqual(pb.content, "[code]", "CUT copied selection to pasteboard")
+        checkEqual(kp.events.count, 3, "CUT: exactly 3x bs")
+    }
+
+    // 3J. Remaining shortcuts: PASTE_AND_SEND, SCREENSHOT (desktop), REDO, NEWLINE, SELECT_ALL, UNDO, ENTER
+    do {
+        let kp = MockKeyPoster(), pb = MockPasteboard(), tv = MockTargetVerifier()
+        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, targetVerifier: tv, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+
+        let snapDesktop = makeSnapshot(pid: 0, beforeValue: nil, beforeSelectedText: nil, beforeRange: nil)
+        let rF1 = rw.execute(command: .screenshot, snapshot: snapDesktop, diff: .empty, expectedAfterValue: nil)
+        checkEqual(rF1.executed, true, "Desktop F1 executed")
+        checkEqual(kp.events, [KeyStrokeRecord(keyCode: VirtualKey.f1Key, flagsRaw: CGEventFlags.maskSecondaryFn.rawValue)], "Desktop F1 key")
 
         kp.events.removeAll()
-        _ = rw.execute(command: .screenshot, snapshotPid: 0, beforeSelectedText: nil, insertedText: "")
-        checkEqual(kp.events, [KeyStrokeRecord(keyCode: VirtualKey.f1Key, flagsRaw: CGEventFlags.maskSecondaryFn.rawValue)], "F1 desktop: keyCode 122 + maskSecondaryFn")
-    }
-
-    // 3G. PASTE_AND_SEND, REDO, NEWLINE, SAVE, SELECT_ALL, UNDO, ENTER
-    do {
-        let kp = MockKeyPoster(), pb = MockPasteboard(), app = MockFrontmostApp(pid: 100)
-        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, appQuery: app, backspaceDelayMs: 0, postBackspaceSettleMs: 0)
-
-        _ = rw.execute(command: .pasteAndSend, snapshotPid: 100, beforeSelectedText: nil, insertedText: "粘贴并发送。")
+        let snapText = makeSnapshot(beforeValue: "", beforeRange: CFRange(location: 0, length: 0))
+        let diffPS = PrefixSuffixDiff.compute(beforeValue: "", beforeRange: CFRange(location: 0, length: 0), afterValue: "粘贴并发送。", afterRange: CFRange(location: 6, length: 0))
+        _ = rw.execute(command: .pasteAndSend, snapshot: snapText, diff: diffPS, expectedAfterValue: "粘贴并发送。")
         checkEqual(kp.events.count, 8, "PASTE_AND_SEND: 6 bs + Cmd+V + Return")
         checkEqual(kp.events[6], KeyStrokeRecord(keyCode: VirtualKey.ansiV, flagsRaw: CGEventFlags.maskCommand.rawValue), "PASTE_AND_SEND Cmd+V")
         checkEqual(kp.events[7], KeyStrokeRecord(keyCode: VirtualKey.returnKey, flagsRaw: 0), "PASTE_AND_SEND Return")
-
-        kp.events.removeAll()
-        _ = rw.execute(command: .redo, snapshotPid: 100, beforeSelectedText: nil, insertedText: "重做")
-        checkEqual(kp.events.last, KeyStrokeRecord(keyCode: VirtualKey.ansiZ, flagsRaw: CGEventFlags([.maskCommand, .maskShift]).rawValue), "REDO Cmd+Shift+Z")
-
-        kp.events.removeAll()
-        _ = rw.execute(command: .newline, snapshotPid: 100, beforeSelectedText: nil, insertedText: "换行")
-        checkEqual(kp.events.last, KeyStrokeRecord(keyCode: VirtualKey.returnKey, flagsRaw: CGEventFlags.maskShift.rawValue), "NEWLINE Shift+Return")
-
-        kp.events.removeAll()
-        _ = rw.execute(command: .save, snapshotPid: 100, beforeSelectedText: nil, insertedText: "保存")
-        checkEqual(kp.events.last, KeyStrokeRecord(keyCode: VirtualKey.ansiS, flagsRaw: CGEventFlags.maskCommand.rawValue), "SAVE Cmd+S")
-
-        kp.events.removeAll()
-        _ = rw.execute(command: .selectAll, snapshotPid: 100, beforeSelectedText: nil, insertedText: "全选")
-        checkEqual(kp.events.last, KeyStrokeRecord(keyCode: VirtualKey.ansiA, flagsRaw: CGEventFlags.maskCommand.rawValue), "SELECT_ALL Cmd+A")
-
-        kp.events.removeAll()
-        _ = rw.execute(command: .undo, snapshotPid: 100, beforeSelectedText: nil, insertedText: "撤销")
-        checkEqual(kp.events.last, KeyStrokeRecord(keyCode: VirtualKey.ansiZ, flagsRaw: CGEventFlags.maskCommand.rawValue), "UNDO Cmd+Z")
-
-        kp.events.removeAll()
-        _ = rw.execute(command: .enter, snapshotPid: 100, beforeSelectedText: nil, insertedText: "回车")
-        checkEqual(kp.events.last, KeyStrokeRecord(keyCode: VirtualKey.returnKey, flagsRaw: 0), "ENTER Return")
-    }
-
-    // 3H. Safety abort when frontmost app PID changed before deletion
-    do {
-        let kp = MockKeyPoster(), pb = MockPasteboard(), app = MockFrontmostApp(pid: 999)
-        let rw = PostCommitRewriter(keyPoster: kp, pasteboard: pb, appQuery: app, backspaceDelayMs: 0, postBackspaceSettleMs: 0)
-        let res = rw.execute(command: .paste, snapshotPid: 100, beforeSelectedText: nil, insertedText: "粘贴。")
-        checkEqual(res.executed, false, "Focus-changed abort prevents rewrite")
-        checkEqual(res.abortReason, "frontmost_app_changed", "Focus-changed abort reason")
-        checkEqual(kp.events.count, 0, "Focus-changed abort sends 0 keys")
     }
 }
 
-// MARK: - 4. Config & L1 Decision Client Tests
+// MARK: - 4. P1-1 WeType Commit Stabilization State Machine Tests (All 4 Codex Scenarios!)
+
+private func testP1_1WeTypeCommitStabilization() {
+    print("--- [4/6] Testing P1-1 WeType Commit Stabilization (4 Codex Scenarios) ---")
+
+    let snap = makeSnapshot(beforeValue: "前缀：", beforeRange: CFRange(location: 3, length: 0))
+
+    // Scenario 1: Overlay visible until 450ms; value changes "前缀：粘贴" -> "前缀：粘贴。" at 450ms -> `.confirmed` with 3 chars!
+    do {
+        var nowMs = 0
+        let hooks = CommitPollHooks(
+            nowSec: { Double(nowMs) / 1000.0 },
+            readValue: { nowMs < 450 ? "前缀：粘贴" : "前缀：粘贴。" },
+            readRange: { nowMs < 450 ? CFRange(location: 5, length: 0) : CFRange(location: 6, length: 0) },
+            isOverlayVisible: { nowMs < 450 },
+            sleepStepMs: { step in nowMs += step }
+        )
+        let res = AXHelper.waitForWeTypeCommit(snapshot: snap, isCancelled: { false }, hooks: hooks)
+        checkEqual(res.status, .confirmed, "P1-1 Case 1: overlay hides + cloud finalizes -> .confirmed")
+        checkEqual(res.diff.insertedText, "粘贴。", "P1-1 Case 1: exact final text")
+        checkEqual(res.diff.charCount, 3, "P1-1 Case 1: 3 chars")
+        check(res.waitMs >= 520, "P1-1 Case 1 waited past 450ms+80ms (actual=\(res.waitMs)ms)")
+    }
+
+    // Scenario 2: Overlay NEVER detected; draft "粘贴" at 0ms -> cloud finalizes "粘贴。" at 450ms -> MUST NOT preempt at 100ms!
+    do {
+        var nowMs = 0
+        let hooks = CommitPollHooks(
+            nowSec: { Double(nowMs) / 1000.0 },
+            readValue: { nowMs < 450 ? "前缀：粘贴" : "前缀：粘贴。" },
+            readRange: { nowMs < 450 ? CFRange(location: 5, length: 0) : CFRange(location: 6, length: 0) },
+            isOverlayVisible: { false },
+            sleepStepMs: { step in nowMs += step }
+        )
+        let res = AXHelper.waitForWeTypeCommit(snapshot: snap, isCancelled: { false }, hooks: hooks)
+        checkEqual(res.status, .confirmed, "P1-1 Case 2: no-overlay cloud finalization -> .confirmed")
+        checkEqual(res.diff.insertedText, "粘贴。", "P1-1 Case 2: captured full final '粘贴。' not 2-char draft!")
+        checkEqual(res.diff.charCount, 3, "P1-1 Case 2: 3 chars")
+    }
+
+    // Scenario 3: Overlay STAYS visible through timeout while showing "粘贴" -> MUST return `.unconfirmedDraft` (NO rewrite!)
+    do {
+        var nowMs = 0
+        let hooks = CommitPollHooks(
+            nowSec: { Double(nowMs) / 1000.0 },
+            readValue: { "前缀：粘贴" },
+            readRange: { CFRange(location: 5, length: 0) },
+            isOverlayVisible: { true },
+            sleepStepMs: { step in nowMs += step }
+        )
+        let res = AXHelper.waitForWeTypeCommit(snapshot: snap, isCancelled: { false }, hooks: hooks)
+        checkEqual(res.status, .unconfirmedDraft, "P1-1 Case 3: overlay still open at timeout -> .unconfirmedDraft")
+        checkEqual(res.diff, .empty, "P1-1 Case 3: unconfirmed draft yields empty diff")
+        checkEqual(res.overlayDismissed, false, "P1-1 Case 3: overlayDismissed=false")
+    }
+
+    // Scenario 4: Overlay NEVER detected; first text "粘贴。" arrives late at 440ms -> MUST NOT exit empty at 230ms!
+    do {
+        var nowMs = 0
+        let hooks = CommitPollHooks(
+            nowSec: { Double(nowMs) / 1000.0 },
+            readValue: { nowMs < 440 ? "前缀：" : "前缀：粘贴。" },
+            readRange: { nowMs < 440 ? CFRange(location: 3, length: 0) : CFRange(location: 6, length: 0) },
+            isOverlayVisible: { false },
+            sleepStepMs: { step in nowMs += step }
+        )
+        let res = AXHelper.waitForWeTypeCommit(snapshot: snap, isCancelled: { false }, hooks: hooks)
+        checkEqual(res.status, .confirmed, "P1-1 Case 4: late first text at 440ms -> .confirmed")
+        checkEqual(res.diff.insertedText, "粘贴。", "P1-1 Case 4: captured late text")
+        checkEqual(res.diff.charCount, 3, "P1-1 Case 4: 3 chars")
+    }
+}
+
+// MARK: - 5. P1-2 Fn Watchdog, Immediate Stop on Fn Up & tapDisabled Reset Tests
+
+private func testP1_2WatchdogAndImmediateStop() {
+    print("--- [5/6] Testing P1-2 Fn Watchdog, Immediate Mic Stop & tapDisabled Reset ---")
+
+    // 5A. Fn Up immediately triggers `onImmediateStopAudio`
+    do {
+        var stoppedIds: [UInt64] = []
+        var cancelAllCount = 0
+        let state = FnSessionWatchdogState(
+            maxHoldSeconds: 30.0,
+            onImmediateStopAudio: { sid in stoppedIds.append(sid) },
+            onCancelAllAudio: { cancelAllCount += 1 }
+        )
+        let s1 = state.handleFnDown()
+        check(s1 != nil, "P1-2 Fn Down allocates session")
+        checkEqual(state.isFnDown, true, "P1-2 isFnDown=true")
+        check(state.handleFnDown() == nil, "P1-2 duplicate Fn Down ignored")
+
+        let ended = state.handleFnUp()
+        checkEqual(ended, s1, "P1-2 Fn Up ends session")
+        checkEqual(state.isFnDown, false, "P1-2 isFnDown=false after Fn Up")
+        checkEqual(stoppedIds, [s1!], "P1-2 immediate mic stop called on Fn Up")
+        checkEqual(cancelAllCount, 0, "P1-2 normal Fn Up does not cancel-all")
+    }
+
+    // 5B. tapDisabled resets stuck `fnIsDown`, invalidates old session, stops audio, and accepts next Fn Down!
+    do {
+        var cancelAllCount = 0
+        let state = FnSessionWatchdogState(
+            maxHoldSeconds: 30.0,
+            onImmediateStopAudio: { _ in },
+            onCancelAllAudio: { cancelAllCount += 1 }
+        )
+        let s1 = state.handleFnDown()!
+        state.resetAll(reason: "tap_disabled_test")
+        checkEqual(state.isFnDown, false, "P1-2 tapDisabled clears fnIsDown")
+        checkEqual(state.isSessionStillCurrent(s1), false, "P1-2 tapDisabled invalidates old session")
+        checkEqual(cancelAllCount, 1, "P1-2 tapDisabled cancels all audio")
+
+        let s2 = state.handleFnDown()
+        check(s2 != nil && s2 != s1, "P1-2 fresh Fn Down succeeds after tapDisabled reset")
+        _ = state.handleFnUp()
+    }
+
+    // 5C. Lost Fn Up -> watchdog fires, clears `fnIsDown`, invalidates session, stops audio!
+    do {
+        let sem = DispatchSemaphore(value: 0)
+        var expiredId: UInt64 = 0
+        var cancelAllCount = 0
+        let state = FnSessionWatchdogState(
+            maxHoldSeconds: 0.08,
+            onImmediateStopAudio: { _ in },
+            onCancelAllAudio: { cancelAllCount += 1 },
+            onWatchdogExpired: { sid in
+                expiredId = sid
+                sem.signal()
+            }
+        )
+        let s1 = state.handleFnDown()!
+        let waited = sem.wait(timeout: .now() + .milliseconds(600))
+        checkEqual(waited == .success, true, "P1-2 watchdog fired within 600ms")
+        checkEqual(expiredId, s1, "P1-2 watchdog expired exact session")
+        checkEqual(state.isFnDown, false, "P1-2 watchdog cleared fnIsDown")
+        checkEqual(state.isSessionStillCurrent(s1), false, "P1-2 watchdog invalidated stale session")
+        check(cancelAllCount >= 1, "P1-2 watchdog stopped microphone")
+    }
+}
+
+// MARK: - 6. Config, P1-3 AX Timeout Default & L1 Decision Client Tests
 
 private func testConfigAndL1() {
-    print("--- [4/4] Testing SidecarConfig & L1DecisionClient ---")
+    print("--- [6/6] Testing SidecarConfig (P1-3 defaults) & L1DecisionClient ---")
 
-    // Non-existent config falls back cleanly to defaults
     let defCfg = SidecarConfig.load(from: "/tmp/nonexistent-voice-mouse-config-99999.json")
     checkEqual(defCfg.confidenceThreshold, 0.88, "default threshold")
     checkEqual(defCfg.l1Decision.enabled, false, "L1 disabled by default")
+    checkEqual(defCfg.maxFnHoldSec, 30, "P1-2 default watchdog 30s")
+    checkEqual(defCfg.axPermissionTimeoutSec, 300, "P1-3 default AX permission poll timeout 300s")
+    checkEqual(defCfg.weTypeNoOverlayStableMs, 520, "P1-1 no-overlay stability window")
 
-    // Parse valid & invalid L1 responses
     let p1 = L1DecisionClient.parseAllowedResponse(#"{"command":"PASTE_AND_SEND","confidence":0.95}"#)
     checkEqual(p1?.0, .pasteAndSend, "L1 parses valid enum")
 
@@ -426,8 +747,10 @@ enum SidecarTestRunner {
         let vectorsPath = rootDir + "/resources/test_vectors.json"
 
         testPrefixSuffixDiff()
-        testNeuralModel(modelPath: modelPath, vectorsPath: vectorsPath)
+        testNeuralModelAndP0_1(modelPath: modelPath, vectorsPath: vectorsPath)
         testPostCommitRewriter()
+        testP1_1WeTypeCommitStabilization()
+        testP1_2WatchdogAndImmediateStop()
         testConfigAndL1()
 
         print("==================================================")

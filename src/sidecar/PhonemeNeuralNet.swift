@@ -541,11 +541,17 @@ final class PhonemeNeuralNet: Sendable {
         let passProb = probs[0]
         let rawTopCmd = VoiceCommand(rawValue: bestIdx) ?? .passDictation
 
-        let triggered: VoiceCommand
+        var triggered: VoiceCommand
+        var guardRejection: String? = nil
         if rawTopCmd != .passDictation &&
            bestProb >= confidenceThreshold &&
            (bestProb - passProb) >= marginOverPassThreshold {
-            triggered = rawTopCmd
+            if let reason = CommandGuardrail.rejectionReason(for: trimmed, candidate: rawTopCmd) {
+                triggered = .passDictation
+                guardRejection = reason
+            } else {
+                triggered = rawTopCmd
+            }
         } else {
             triggered = .passDictation
         }
@@ -558,7 +564,8 @@ final class PhonemeNeuralNet: Sendable {
             passProb: passProb,
             probabilities: probs,
             source: .neural,
-            latencyMs: elapsedMs
+            latencyMs: elapsedMs,
+            guardrailRejection: guardRejection
         )
     }
 }

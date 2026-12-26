@@ -21,6 +21,10 @@ struct KeyStrokeRecord: Equatable, Sendable {
     var flags: CGEventFlags { CGEventFlags(rawValue: flagsRaw) }
 }
 
+struct PasteboardSnapshot: Equatable {
+    let items: [[NSPasteboard.PasteboardType: Data]]
+}
+
 protocol KeyEventPosting {
     func postKeyTap(keyCode: CGKeyCode, flags: CGEventFlags)
     func sleepMs(_ ms: Int)
@@ -29,10 +33,14 @@ protocol KeyEventPosting {
 protocol PasteboardControlling {
     func setString(_ text: String)
     func getString() -> String?
+    func saveSnapshot() -> PasteboardSnapshot
+    func restoreSnapshot(_ snapshot: PasteboardSnapshot)
 }
 
-protocol FrontmostAppQuerying {
-    func currentFrontmostPid() -> pid_t
+protocol TargetElementVerifying {
+    func verifyTarget(snapshot: AXTextSnapshot, expectedValue: String, expectedCaretUTF16: Int) -> TargetVerificationResult
+    func readCurrentValue(for snapshot: AXTextSnapshot) -> String?
+    func restoreSelectedRange(_ range: CFRange, for snapshot: AXTextSnapshot)
 }
 
 final class SystemKeyEventPoster: KeyEventPosting {
@@ -66,11 +74,57 @@ final class SystemPasteboardController: PasteboardControlling {
     func getString() -> String? {
         NSPasteboard.general.string(forType: .string)
     }
+
+    func saveSnapshot() -> PasteboardSnapshot {
+        let pb = NSPasteboard.general
+        var captured: [[NSPasteboard.PasteboardType: Data]] = []
+        if let items = pb.pasteboardItems {
+            for item in items {
+                var dict: [NSPasteboard.PasteboardType: Data] = [:]
+                for t in item.types {
+                    if let d = item.data(forType: t) {
+                        dict[t] = d
+                    }
+                }
+                if !dict.isEmpty {
+                    captured.append(dict)
+                }
+            }
+        }
+        return PasteboardSnapshot(items: captured)
+    }
+
+    func restoreSnapshot(_ snapshot: PasteboardSnapshot) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        guard !snapshot.items.isEmpty else { return }
+        var newItems: [NSPasteboardItem] = []
+        for dict in snapshot.items {
+            let item = NSPasteboardItem()
+            for (t, d) in dict {
+                item.setData(d, forType: t)
+            }
+            newItems.append(item)
+        }
+        pb.writeObjects(newItems)
+    }
 }
 
-final class SystemFrontmostAppProvider: FrontmostAppQuerying {
-    func currentFrontmostPid() -> pid_t {
-        AXHelper.currentFrontmostPid()
+final class SystemTargetElementVerifier: TargetElementVerifying {
+    func verifyTarget(snapshot: AXTextSnapshot, expectedValue: String, expectedCaretUTF16: Int) -> TargetVerificationResult {
+        AXHelper.verifyTarget(
+            snapshot: snapshot,
+            expectedValue: expectedValue,
+            expectedCaretUTF16: expectedCaretUTF16
+        )
+    }
+
+    func readCurrentValue(for snapshot: AXTextSnapshot) -> String? {
+        AXHelper.readCurrentValue(for: snapshot)
+    }
+
+    func restoreSelectedRange(_ range: CFRange, for snapshot: AXTextSnapshot) {
+        AXHelper.restoreSelectedRange(range, for: snapshot)
     }
 }
 
@@ -83,40 +137,46 @@ struct RewriteOutcome: Equatable, Sendable {
     let abortReason: String?
 }
 
-/// Post-Commit Rewriter:
+/// Post-Commit Rewriter with full P0-2 & P0-3 safety guarantees:
 /// 1. If `PASS_DICTATION`: completely silent, touches nothing.
-/// 2. If high-confidence command:
-///    - Re-verifies frontmost app PID still matches `t = 0ms` snapshot when erasing text.
-///    - Sends exact `insertedText.count` clean `⌫ Backspace` taps (with empty modifiers!) so
-///      WeType's committed command text is erased cleanly in both native Cocoa and Chromium/Electron.
-///    - Executes the target command (including lossless selection copy/restore for `COPY` and
-///      selection capture for `CUT`).
+/// 2. P0-2: Before sending ANY backspace, requires `diff.isIntegrityValid` AND re-verifies live
+///    frontmost PID, focused AX element identity (`CFEqual`), complete `AXValue`, and collapsed caret position.
+/// 3. P0-3: For ALL non-replacing commands (`COPY`, `SAVE`, `PIN_IMAGE`, `SCREENSHOT`, `SELECT_ALL`,
+///    `UNDO`, `REDO`, `ENTER`, `NEWLINE`) when `beforeSelectedText` was overwritten by WeType:
+///    - Erases WeType's command characters (`N × ⌫`),
+///    - Restores `beforeSelectedText` back into the editor (preserving user's clipboard for non-COPY commands),
+///    - Reads back `AXValue` to VERIFY `currentValue == snapshot.beforeValue`,
+///    - If read-back verification fails, ABORTS the follow-up shortcut (`⌘S`, `F3`, `F1`, etc.) so a
+///      corrupted/truncated document is NEVER saved or acted upon!
 final class PostCommitRewriter {
     private let keyPoster: KeyEventPosting
     private let pasteboard: PasteboardControlling
-    private let appQuery: FrontmostAppQuerying
+    private let targetVerifier: TargetElementVerifying
     private let backspaceDelayMs: Int
     private let postBackspaceSettleMs: Int
+    private let restorePollStepMs: Int
 
     init(
         keyPoster: KeyEventPosting = SystemKeyEventPoster(),
         pasteboard: PasteboardControlling = SystemPasteboardController(),
-        appQuery: FrontmostAppQuerying = SystemFrontmostAppProvider(),
+        targetVerifier: TargetElementVerifying = SystemTargetElementVerifier(),
         backspaceDelayMs: Int = 12,
-        postBackspaceSettleMs: Int = 35
+        postBackspaceSettleMs: Int = 35,
+        restorePollStepMs: Int = 20
     ) {
         self.keyPoster = keyPoster
         self.pasteboard = pasteboard
-        self.appQuery = appQuery
+        self.targetVerifier = targetVerifier
         self.backspaceDelayMs = backspaceDelayMs
         self.postBackspaceSettleMs = postBackspaceSettleMs
+        self.restorePollStepMs = restorePollStepMs
     }
 
     func execute(
         command: VoiceCommand,
-        snapshotPid: pid_t,
-        beforeSelectedText: String?,
-        insertedText: String
+        snapshot: AXTextSnapshot,
+        diff: TextDiffResult,
+        expectedAfterValue: String?
     ) -> RewriteOutcome {
         guard command != .passDictation else {
             return RewriteOutcome(
@@ -126,17 +186,39 @@ final class PostCommitRewriter {
             )
         }
 
-        let deleteCount = insertedText.count
+        let deleteCount = diff.charCount
 
-        // Safety gate: when erasing characters from an input field, verify the frontmost app has not changed!
-        if deleteCount > 0 && snapshotPid > 0 {
-            let currentPid = appQuery.currentFrontmostPid()
-            if currentPid != snapshotPid {
-                SidecarLogger.shared.warn("Aborting rewrite(\(command.canonicalName)): frontmost PID changed \(snapshotPid) -> \(currentPid)")
+        // P0-2 Gate 1: Refuse to rewrite if diff failed integrity check (e.g. cursor moved mid-speech!)
+        if !diff.isIntegrityValid {
+            let reason = diff.integrityFailureReason ?? "diff_integrity_invalid"
+            SidecarLogger.shared.warn("Aborting rewrite(\(command.canonicalName)): \(reason)")
+            return RewriteOutcome(
+                executed: false, command: command,
+                backspacesSent: 0, restoredSelection: false,
+                hudMessage: nil, abortReason: reason
+            )
+        }
+
+        // P0-2 Gate 2: Re-verify live frontmost PID, exact AX element, AXValue, and collapsed caret BEFORE backspacing!
+        if deleteCount > 0 {
+            guard let expectedVal = expectedAfterValue else {
                 return RewriteOutcome(
                     executed: false, command: command,
                     backspacesSent: 0, restoredSelection: false,
-                    hudMessage: nil, abortReason: "frontmost_app_changed"
+                    hudMessage: nil, abortReason: "missing_expected_after_value"
+                )
+            }
+            let verification = targetVerifier.verifyTarget(
+                snapshot: snapshot,
+                expectedValue: expectedVal,
+                expectedCaretUTF16: diff.expectedCaretUTF16
+            )
+            if case .failed(let reason) = verification {
+                SidecarLogger.shared.warn("Aborting rewrite(\(command.canonicalName)): target verification failed (\(reason))")
+                return RewriteOutcome(
+                    executed: false, command: command,
+                    backspacesSent: 0, restoredSelection: false,
+                    hudMessage: nil, abortReason: reason
                 )
             }
         }
@@ -152,10 +234,75 @@ final class PostCommitRewriter {
             keyPoster.sleepMs(postBackspaceSettleMs)
         }
 
-        // Step 2: Execute command-specific action.
+        // Step 2 (P0-3): Restore overwritten `beforeSelectedText` + read-back verify for ALL non-replacing commands!
         var restoredSelection = false
         var hudMsg = command.hudLabel
 
+        let origSelection = snapshot.beforeSelectedText
+        let hasOverwrittenSelection = (deleteCount > 0) && (origSelection?.isEmpty == false)
+
+        if hasOverwrittenSelection, let origSel = origSelection, !command.replacesOriginalSelection {
+            if command == .copy {
+                // COPY: put original selection on clipboard (desired result!) and paste it back into place.
+                pasteboard.setString(origSel)
+                keyPoster.sleepMs(15)
+                keyPoster.postKeyTap(keyCode: VirtualKey.ansiV, flags: [.maskCommand])
+
+                let verified = verifyRestoredValue(snapshot: snapshot)
+                if verified {
+                    if let origRange = snapshot.beforeRange {
+                        targetVerifier.restoreSelectedRange(origRange, for: snapshot)
+                    }
+                    restoredSelection = true
+                    hudMsg = "⚡ 复制 ⌘C · 已恢复选区"
+                } else {
+                    SidecarLogger.shared.warn("COPY wrote original selection to clipboard, but read-back verification of text restore failed.")
+                }
+                return RewriteOutcome(
+                    executed: true,
+                    command: .copy,
+                    backspacesSent: deleteCount,
+                    restoredSelection: restoredSelection,
+                    hudMessage: hudMsg,
+                    abortReason: nil
+                )
+            } else {
+                // Non-COPY, non-replacing command (SAVE, PIN_IMAGE, SCREENSHOT, SELECT_ALL, UNDO, REDO, ENTER, NEWLINE):
+                // Preserve user's clipboard (critical for F3 image pin!), paste back original selection,
+                // read-back verify FULL document restoration, restore user's clipboard, and ONLY THEN fire shortcut!
+                let savedClip = pasteboard.saveSnapshot()
+                pasteboard.setString(origSel)
+                keyPoster.sleepMs(15)
+                keyPoster.postKeyTap(keyCode: VirtualKey.ansiV, flags: [.maskCommand])
+
+                let verified = verifyRestoredValue(snapshot: snapshot)
+                // Always restore user's original clipboard before either proceeding or aborting!
+                pasteboard.restoreSnapshot(savedClip)
+
+                guard verified else {
+                    SidecarLogger.shared.error(
+                        "ABORTING \(command.canonicalName): failed to verify original selection restore; " +
+                        "refusing to fire shortcut on potentially truncated document!"
+                    )
+                    return RewriteOutcome(
+                        executed: false,
+                        command: command,
+                        backspacesSent: deleteCount,
+                        restoredSelection: false,
+                        hudMessage: nil,
+                        abortReason: "selection_restore_verification_failed"
+                    )
+                }
+
+                if let origRange = snapshot.beforeRange {
+                    targetVerifier.restoreSelectedRange(origRange, for: snapshot)
+                }
+                restoredSelection = true
+                hudMsg = "\(command.hudLabel) · 已复原选区"
+            }
+        }
+
+        // Step 3: Dispatch target command shortcut.
         switch command {
         case .passDictation:
             break
@@ -169,29 +316,17 @@ final class PostCommitRewriter {
             keyPoster.postKeyTap(keyCode: VirtualKey.returnKey, flags: [])
 
         case .copy:
-            if let origSelection = beforeSelectedText, !origSelection.isEmpty {
-                // User had selected text before Fn Down; WeType overwrote it with e.g. "复制。".
-                // 1) Write original selection directly to NSPasteboard (Copy completed!)
-                // 2) After erasing "复制。", paste original selection cleanly back into place!
-                pasteboard.setString(origSelection)
-                if deleteCount > 0 {
-                    keyPoster.sleepMs(15)
-                    keyPoster.postKeyTap(keyCode: VirtualKey.ansiV, flags: [.maskCommand])
-                    restoredSelection = true
-                    hudMsg = "⚡ 复制 ⌘C · 已恢复选区"
-                }
+            if let origSel = origSelection, !origSel.isEmpty {
+                // Non-overwritten selection (deleteCount == 0): write directly to pasteboard.
+                pasteboard.setString(origSel)
             } else {
-                // No captured pre-selection (e.g. non-AX surface or desktop): directly send ⌘C.
                 keyPoster.postKeyTap(keyCode: VirtualKey.ansiC, flags: [.maskCommand])
             }
 
         case .cut:
-            if let origSelection = beforeSelectedText, !origSelection.isEmpty {
-                // Write original selection to pasteboard. Since WeType replaced it and we just
-                // backspaced WeType's text away, the original selection is cleanly cut!
-                pasteboard.setString(origSelection)
+            if let origSel = origSelection, !origSel.isEmpty {
+                pasteboard.setString(origSel)
                 if deleteCount == 0 {
-                    // Selection wasn't overwritten by WeType (e.g. no text inserted): also send ⌘X
                     keyPoster.postKeyTap(keyCode: VirtualKey.ansiX, flags: [.maskCommand])
                 }
             } else {
@@ -231,5 +366,20 @@ final class PostCommitRewriter {
             hudMessage: hudMsg,
             abortReason: nil
         )
+    }
+
+    /// Polls `targetVerifier.readCurrentValue` (up to 6 × 20ms = 120ms) to confirm `beforeValue`
+    /// has been losslessly restored before firing any follow-up shortcut like `⌘S`.
+    private func verifyRestoredValue(snapshot: AXTextSnapshot) -> Bool {
+        guard let expectedOriginal = snapshot.beforeValue else { return false }
+        for attempt in 0..<6 {
+            if attempt > 0 {
+                keyPoster.sleepMs(restorePollStepMs)
+            }
+            if let current = targetVerifier.readCurrentValue(for: snapshot), current == expectedOriginal {
+                return true
+            }
+        }
+        return false
     }
 }

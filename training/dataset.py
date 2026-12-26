@@ -365,36 +365,157 @@ TRAIN_HARD_NEGATIVES: List[Tuple[str, str]] = [
     ("地图", "homophone"),
     ("这张地图很详细", "homophone"),
     ("打开高德地图", "homophone"),
+    ("意图", "homophone"),
+    ("旅途", "homophone"),
+    ("视图", "homophone"),
+    ("构图", "homophone"),
+    ("拼图", "homophone"),
+    ("修图", "homophone"),
+    ("原图", "homophone"),
+    ("美图", "homophone"),
+    ("动图", "homophone"),
+    ("货车", "homophone"),
+    ("汽车", "homophone"),
+    ("开车", "homophone"),
+    ("停车", "homophone"),
+    ("上车", "homophone"),
+    ("下车", "homophone"),
+    ("回程", "homophone"),
+    ("灰尘", "homophone"),
+    ("花车", "homophone"),
+    ("地铁", "homophone"),
+    ("铁路", "homophone"),
+    ("铁锅", "homophone"),
+    ("铁丝", "homophone"),
     ("复职", "homophone"),
     ("他昨天复职了", "homophone"),
+    ("服装", "homophone"),
+    ("复杂", "homophone"),
+    ("负责", "homophone"),
+    ("附近", "homophone"),
+    ("付费", "homophone"),
+    ("复习", "homophone"),
+    ("复活", "homophone"),
+    ("扶植", "homophone"),
+    ("烤鸭", "homophone"),
+    ("考试", "homophone"),
+    ("考虑", "homophone"),
     ("贴纸", "homophone"),
     ("这个贴纸好看", "homophone"),
     ("铁板烧", "homophone"),
     ("晚上吃铁板烧", "homophone"),
     ("别太黏人", "homophone"),
     ("粘土动画", "homophone"),
+    ("站台", "homophone"),
+    ("暂停", "homophone"),
+    ("餐厅", "homophone"),
+    ("客厅", "homophone"),
     ("回城", "homophone"),
     ("先回城补给", "homophone"),
     ("发烧", "homophone"),
     ("有点发烧", "homophone"),
+    ("发声", "homophone"),
+    ("发生", "homophone"),
+    ("放松", "homophone"),
+    ("赠送", "homophone"),
+    ("配送", "homophone"),
+    ("运送", "homophone"),
+    ("护送", "homophone"),
     ("保温杯", "homophone"),
     ("保质期", "homophone"),
+    ("报纸", "homophone"),
+    ("保重", "homophone"),
+    ("保证", "homophone"),
+    ("保持", "homophone"),
+    ("保护", "homophone"),
+    ("保险", "homophone"),
+    ("保安", "homophone"),
     ("换季了", "homophone"),
     ("换个方向", "homophone"),
     ("换个方案", "homophone"),
+    ("换鞋", "homophone"),
+    ("换班", "homophone"),
+    ("银行", "homophone"),
+    ("同行", "homophone"),
+    ("流行", "homophone"),
     ("全能选手", "homophone"),
     ("全面检查", "homophone"),
+    ("全新", "homophone"),
+    ("全局", "homophone"),
+    ("权限", "homophone"),
+    ("全员", "homophone"),
+    ("完全", "homophone"),
+    ("安全", "homophone"),
     ("彻底解决", "homophone"),
+    ("撤退", "homophone"),
+    ("撤离", "homophone"),
+    ("车祸", "homophone"),
     ("重新启动", "homophone"),
     ("重新编译", "homophone"),
     ("重要通知", "homophone"),
+    ("重复", "homophone"),
+    ("重点", "homophone"),
     ("切水果", "homophone"),
     ("切换分支", "homophone"),
     ("切换窗口", "homophone"),
+    ("简单", "homophone"),
+    ("检查", "homophone"),
+    ("减少", "homophone"),
+    ("剪刀", "homophone"),
+    ("切菜", "homophone"),
     ("节奏不对", "homophone"),
     ("结束会议", "homophone"),
     ("盯紧一点", "homophone"),
     ("定个闹钟", "homophone"),
+    # 12b. Past-tense, third-person narration, incomplete negation & failure status hard negatives
+    ("还没保存", "narration_neg"),
+    ("还没粘贴", "narration_neg"),
+    ("还没复制", "narration_neg"),
+    ("还没截图", "narration_neg"),
+    ("还没全选", "narration_neg"),
+    ("还没撤销", "narration_neg"),
+    ("还没有发送", "narration_neg"),
+    ("没有发出去", "narration_neg"),
+    ("没有保存成功", "narration_neg"),
+    ("她说发出去", "narration_neg"),
+    ("他说保存了", "narration_neg"),
+    ("他把图贴出来了", "narration_neg"),
+    ("他们把文件复制了", "narration_neg"),
+    ("我刚才复制过了", "narration_neg"),
+    ("我刚才粘贴过了", "narration_neg"),
+    ("我刚刚保存了", "narration_neg"),
+    ("我已经发送了", "narration_neg"),
+    ("已经粘贴进去了", "narration_neg"),
+    ("刚刚撤销了", "narration_neg"),
+    ("刚才全选了", "narration_neg"),
+    ("刚才截图了", "narration_neg"),
+    ("粘贴失败", "failure_status"),
+    ("粘贴失败了", "failure_status"),
+    ("复制失败", "failure_status"),
+    ("保存失败", "failure_status"),
+    ("保存失败了", "failure_status"),
+    ("发送失败", "failure_status"),
+    ("发送失败了", "failure_status"),
+    ("截图失败", "failure_status"),
+    ("截图失败了", "failure_status"),
+    ("贴图失败", "failure_status"),
+    ("撤销失败", "failure_status"),
+    ("重做失败", "failure_status"),
+    ("粘贴并发送失败", "failure_status"),
+    ("复制完保存报错", "failure_status"),
+    ("贴图没反应", "failure_status"),
+    ("撤销不了", "failure_status"),
+    ("保存不了", "failure_status"),
+    ("粘贴不了", "failure_status"),
+    ("发送不出去", "failure_status"),
+    ("全选之后怎么没用", "failure_status"),
+    ("换行没反应", "failure_status"),
+    ("回车没用", "failure_status"),
+    ("截图报错了", "failure_status"),
+    ("拷贝出错了", "failure_status"),
+    ("剪切没生效", "failure_status"),
+    ("粘贴后报错", "failure_status"),
+    ("贴图不显示", "failure_status"),
     # 13. Out-of-scope keys / commands (keep F6 & F8 strictly held out for blind test!)
     ("F2", "oos"),
     ("F4", "oos"),
@@ -587,7 +708,20 @@ TEST_HARD_NEGATIVES: List[Tuple[str, str]] = [
     ("现在发送吗？", "test_question"),
     ("需要截图吗？", "test_question"),
     ("要换一行吗？", "test_question"),
-    # Unseen quotes & homophones
+    # Unseen quotes, homophones & Codex blind-review regression hard negatives
+    ("火车", "test_blind_homophone"),
+    ("还没发送", "test_blind_negation"),
+    ("他说发出去", "test_blind_narration"),
+    ("粘贴后发送失败", "test_blind_failure"),
+    ("我刚刚粘贴并发送了", "test_blind_narration"),
+    ("复制完报错了", "test_blind_failure"),
+    ("保存失败了怎么办", "test_blind_failure"),
+    ("贴图根本没反应", "test_blind_failure"),
+    ("按回车没反应", "test_blind_failure"),
+    ("撤回不了", "test_blind_failure"),
+    ("剪切失败了", "test_blind_failure"),
+    ("他刚才把代码粘贴过去了", "test_blind_narration"),
+    ("我刚才已经发出去啦", "test_blind_narration"),
     ("把“粘贴”改成“导入”", "test_quote"),
     ("输入框里写个“保存”", "test_quote"),
     ("打开卫星地图看看", "test_homophone"),
@@ -620,11 +754,12 @@ _NEG_PREFIXES = [
     "我刚试了", "刚才", "为什么", "能不能", "是不是", "记得", "最好",
     "千万别", "不要", "先别", "不用", "怎么才能", "帮我看下", "你把那个",
     "如果", "我觉得", "好像", "这里不能", "他刚才", "我们把",
+    "还没", "还没有", "没有", "他说", "她说", "我刚刚", "我已经", "已经", "刚",
 ]
 _NEG_KEYWORDS = [
     "粘贴", "黏贴", "复制", "拷贝", "剪切", "全选", "撤销", "撤回",
     "重做", "贴图", "钉图", "F3", "截图", "截屏", "F1", "回车",
-    "发送", "换行", "保存", "粘贴并发送",
+    "发送", "发出去", "换行", "保存", "粘贴并发送", "粘贴后发送", "粘贴发出去",
 ]
 _NEG_SUFFIXES = [
     "还是不行", "之后报错了", "没有生效", "是什么意思", "怎么操作",
@@ -632,6 +767,9 @@ _NEG_SUFFIXES = [
     "到文档里看看", "的时候卡住了", "的快捷键是什么", "可以恢复吗",
     "以后格式乱了", "会覆盖原内容", "其实没必要", "放在下个版本",
     "的逻辑要改一下", "先等等再说", "算了吧", "不太合适",
+    "失败", "失败了", "报错", "报错了", "不行", "不了", "没用",
+    "没反应", "不对", "出错了", "不出去", "不进去", "怎么没用",
+    "成功了", "完成了", "过了", "之后没反应",
 ]
 
 _TRAIL_PUNCTS_CMD = ["", "", "", "。", "。", "。", "！", "."]
@@ -772,7 +910,7 @@ def build_datasets(seed: int = 42) -> Tuple[List[Sample], List[Sample], List[Sam
 
     # Oversample curated hard negatives with diverse contexts & punctuation
     for txt, tag in tr_negs:
-        reps = 14 if tag in ("negation", "retraction", "question", "homophone", "literal", "oos") else 10
+        reps = 15 if tag in ("negation", "retraction", "question", "homophone", "literal", "oos", "narration_neg", "failure_status") else 10
         for _ in range(reps):
             if txt.endswith(("？", "?", "。", "！")):
                 out_txt = txt
@@ -781,20 +919,21 @@ def build_datasets(seed: int = 42) -> Tuple[List[Sample], List[Sample], List[Sam
             dur, had_sel, in_tf = _sample_neg_context(out_txt, rng)
             train.append(Sample(out_txt, 0, dur, had_sel, in_tf, tag))
 
-    # Compositional hard negatives (~3,600 unique combinations)
+    # Compositional hard negatives (~5,200 unique combinations, strictly excluding TEST_HARD_NEGATIVES!)
+    test_neg_bases = {t.rstrip("。！？.!?") for t, _ in TEST_HARD_NEGATIVES}
     comp_seen = set()
-    for _ in range(3600):
+    for _ in range(5600):
         mode = rng.random()
         kw = rng.choice(_NEG_KEYWORDS)
-        if mode < 0.45:
+        if mode < 0.38:
             s = rng.choice(_NEG_PREFIXES) + kw + rng.choice(_NEG_SUFFIXES)
-        elif mode < 0.70:
+        elif mode < 0.65:
             s = kw + rng.choice(_NEG_SUFFIXES)
-        elif mode < 0.85:
-            s = rng.choice(["不要", "别", "先别", "不用", "不能", "不想", "没必要"]) + kw + rng.choice(["", "了", "啊", "吧"])
+        elif mode < 0.80:
+            s = rng.choice(["不要", "别", "先别", "不用", "不能", "不想", "没必要", "还没", "没有", "他说", "她说", "我刚刚", "我已经"]) + kw + rng.choice(["", "了", "啊", "吧", "过"])
         else:
             s = rng.choice(["要", "能", "可以", "需要", "怎么", "为什么"]) + kw + rng.choice(["吗？", "呢？", "？"])
-        if s in comp_seen:
+        if s in comp_seen or s.rstrip("。！？.!?") in test_neg_bases:
             continue
         comp_seen.add(s)
         if not s.endswith(("？", "?")):

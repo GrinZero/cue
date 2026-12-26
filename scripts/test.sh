@@ -16,7 +16,10 @@ LIB_SOURCES=(
     "$ROOT_DIR/src/sidecar/PhonemeNeuralNet.swift"
     "$ROOT_DIR/src/sidecar/L1DecisionClient.swift"
     "$ROOT_DIR/src/sidecar/AXHelper.swift"
+    "$ROOT_DIR/src/sidecar/RightPathASR.swift"
     "$ROOT_DIR/src/sidecar/PostCommitRewriter.swift"
+    "$ROOT_DIR/src/sidecar/HudOverlay.swift"
+    "$ROOT_DIR/src/sidecar/SidecarCoordinator.swift"
 )
 
 echo "[test] Compiling SidecarTests with -O..."
@@ -24,6 +27,8 @@ swiftc -O -parse-as-library \
     -framework Cocoa \
     -framework ApplicationServices \
     -framework CoreGraphics \
+    -framework AVFoundation \
+    -framework Speech \
     "${LIB_SOURCES[@]}" \
     "$ROOT_DIR/tests/SidecarTests.swift" \
     -o "$TEST_BIN"

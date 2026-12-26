@@ -4,11 +4,11 @@ import Foundation
 
 /// Right-path parallel local audio capture + on-device streaming speech recognizer.
 ///
-/// CoreAudio hardware HAL allows zero-conflict concurrent microphone capture alongside WeType.
-/// Used for:
-/// 1. Non-text-field contexts (e.g. Desktop / Preview / Finder where `beforeValue == nil`) so user
-///    can still press `Fn` and say `"F3"` / `"贴图"` / `"截图"`.
-/// 2. Cross-validation / fallback signal in text-field contexts.
+/// P1-2 Guarantees:
+/// - `stopAudioCaptureImmediately(sessionId:)` halts `AVAudioEngine` the instant `Fn Up` arrives
+///   (never waiting for WeType AX stabilization!).
+/// - `recognitionTask` completion/error callbacks also immediately stop the audio engine.
+/// - `cancelAllSessions()` provides idempotent teardown for `tapDisabled`, watchdog timeout, and exit.
 final class RightPathASR: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.yuanxinsuo.VoiceCommandSidecar.asr")
     private let audioEngine = AVAudioEngine()
@@ -29,6 +29,10 @@ final class RightPathASR: @unchecked Sendable {
         } else {
             self.speechRecognizer = SFSpeechRecognizer()
         }
+    }
+
+    var isCurrentlyCapturing: Bool {
+        queue.sync { isCapturing }
     }
 
     /// Requests Speech & Microphone permissions asynchronously on startup (non-blocking).
@@ -53,6 +57,16 @@ final class RightPathASR: @unchecked Sendable {
         }
     }
 
+    /// P1-2: Stops microphone capture IMMEDIATELY when `Fn Up` fires, without cancelling finalization
+    /// of buffered audio already submitted to `SFSpeechRecognizer`.
+    func stopAudioCaptureImmediately(sessionId: UInt64) {
+        queue.async { [weak self] in
+            guard let self = self, self.activeSessionId == sessionId else { return }
+            self.stopAudioCaptureLocked()
+        }
+    }
+
+    /// Reads the finalized transcript after audio capture has already been stopped on `Fn Up`.
     func finishAndCollect(sessionId: UInt64, maxWaitMs: Int = 550) -> String {
         var waiter: DispatchSemaphore?
         var immediate: String?
@@ -62,6 +76,7 @@ final class RightPathASR: @unchecked Sendable {
                 immediate = ""
                 return
             }
+            // Idempotent safety stop in case capture wasn't already halted
             self.stopAudioCaptureLocked()
             if self.isFinalResult || self.recognitionTask == nil {
                 immediate = self.latestTranscript
@@ -96,23 +111,32 @@ final class RightPathASR: @unchecked Sendable {
     func cancelSession(sessionId: UInt64) {
         queue.async { [weak self] in
             guard let self = self, self.activeSessionId == sessionId else { return }
-            self.stopAudioCaptureLocked()
-            self.recognitionTask?.cancel()
-            self.recognitionTask = nil
-            self.recognitionRequest = nil
-            self.signalWaitersLocked()
+            self.teardownLocked()
+        }
+    }
+
+    /// Idempotent emergency cleanup called on `tapDisabled`, hold watchdog timeout, or app shutdown.
+    func cancelAllSessions() {
+        queue.async { [weak self] in
+            self?.teardownLocked()
         }
     }
 
     // MARK: - Internal (must run on `queue`)
 
-    private func startSessionLocked(sessionId: UInt64) {
-        // Tear down any previous capture cleanly
+    private func teardownLocked() {
         stopAudioCaptureLocked()
         recognitionTask?.cancel()
         recognitionTask = nil
         recognitionRequest = nil
+        activeSessionId = 0
+        latestTranscript = ""
+        isFinalResult = true
         signalWaitersLocked()
+    }
+
+    private func startSessionLocked(sessionId: UInt64) {
+        teardownLocked()
 
         activeSessionId = sessionId
         latestTranscript = ""
@@ -148,11 +172,13 @@ final class RightPathASR: @unchecked Sendable {
                     self.latestTranscript = res.bestTranscription.formattedString
                     if res.isFinal {
                         self.isFinalResult = true
+                        self.stopAudioCaptureLocked()
                         self.signalWaitersLocked()
                     }
                 }
                 if error != nil {
                     self.isFinalResult = true
+                    self.stopAudioCaptureLocked()
                     self.signalWaitersLocked()
                 }
             }
