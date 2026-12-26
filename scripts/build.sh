@@ -30,6 +30,7 @@ mkdir -p "$MACOS_DIR" "$RES_DIR"
 SIDECAR_SOURCES=(
     "$ROOT_DIR/src/sidecar/Logger.swift"
     "$ROOT_DIR/src/sidecar/CommandTypes.swift"
+    "$ROOT_DIR/src/sidecar/MagnifierVoiceIntent.swift"
     "$ROOT_DIR/src/sidecar/Config.swift"
     "$ROOT_DIR/src/sidecar/TelemetryModels.swift"
     "$ROOT_DIR/src/sidecar/PrefixSuffixDiff.swift"

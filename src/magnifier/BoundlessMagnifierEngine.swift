@@ -1,0 +1,460 @@
+import Cocoa
+import CoreGraphics
+import IOSurface
+
+/// High-cohesion optical magnifier engine embedded directly into Super Fn.
+/// - Zero-copy ScreenCaptureKit capture + self-exclusion of BOTH lens and host floating capsule/deck windows.
+/// - 100% click-through & scroll-through lens (`ignoresMouseEvents = true`).
+/// - Adaptive energy-saving refresh (60Hz active -> 6Hz idle -> 3Hz deepIdle -> 0Hz paused).
+/// - Driven seamlessly by the Boundless UI, global Carbon hotkeys (no bare ESC!), voice intents, and HTTP API.
+public final class BoundlessMagnifierEngine: @unchecked Sendable {
+    public let configPath: String
+    public let lockPath: String
+    public let port: UInt16
+
+    private let captureEngine = ScreenCaptureEngine()
+    private let lensController = BoundlessLensWindowController()
+    private let hotkeyManager = MagnifierHotkeyManager()
+
+    private var config: MagnifierConfig
+    private var refreshController = AdaptiveRefreshController()
+    private var trackingTimer: DispatchSourceTimer?
+    private var saveWorkItem: DispatchWorkItem?
+
+    private var latestSurface: IOSurface?
+    private var latestSurfaceDisplayID: CGDirectDisplayID = 0
+    private var activeDisplay: DisplayDescriptor = DisplayDescriptor(
+        displayID: CGMainDisplayID(),
+        frame: CGRect(x: 0, y: 0, width: 1728, height: 1117)
+    )
+    private var lastCursor: CGPoint = .zero
+    private var lastLayout: MagnifierFrameLayout?
+    private var previewOverridePoint: CGPoint?
+    private var previewOverrideUntil: TimeInterval = 0
+    private var hasRefreshedExclusionAfterShow = false
+    private var permissionState: CapturePermissionState = ScreenCaptureEngine.isPermissionGranted() ? .granted : .deniedWaiting
+    private var excludedWindowCount: Int = 0
+    private var lastError: String?
+
+    /// Provides the frame of the Super Fn floating capsule/deck so the lens gracefully parks beside it while tuning.
+    public var hostPanelFrameProvider: (() -> CGRect?)?
+    /// Provides any additional Super Fn window IDs to exclude from ScreenCaptureKit so zero mirror artifacts occur.
+    public var additionalExcludedWindowIDsProvider: (() -> Set<CGWindowID>)?
+    /// Notifies Boundless UI whenever magnifier state changes (called on main queue).
+    public var onSnapshotChanged: ((MagnifierRuntimeSnapshot) -> Void)?
+    /// Optional hotkey trigger to toggle the Boundless Micro-Deck.
+    public var onToggleDeckRequested: (() -> Void)?
+
+    public init(config: MagnifierConfig, configPath: String, lockPath: String, port: UInt16) {
+        var sanitized = config
+        sanitized.sanitize()
+        self.config = sanitized
+        self.configPath = configPath
+        self.lockPath = lockPath
+        self.port = port
+
+        wireCallbacks()
+    }
+
+    public func start() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        hotkeyManager.registerAll()
+        startTrackingLoop()
+        tickTracking(forceRedraw: true)
+        emitSnapshotOnMain()
+    }
+
+    public func stop() {
+        trackingTimer?.cancel()
+        trackingTimer = nil
+        saveWorkItem?.cancel()
+        hotkeyManager.unregisterAll()
+        captureEngine.stop()
+        lensController.hide()
+    }
+
+    // MARK: - Thread-Safe Public API
+
+    public func buildSnapshot() -> MagnifierRuntimeSnapshot {
+        if Thread.isMainThread { return buildSnapshotOnMain() }
+        return DispatchQueue.main.sync { self.buildSnapshotOnMain() }
+    }
+
+    @discardableResult
+    public func applyPatchSync(_ patch: MagnifierConfigPatch, flashLens: Bool = true) -> MagnifierRuntimeSnapshot {
+        if Thread.isMainThread {
+            applyPatchOnMain(patch, flashLens: flashLens)
+            return buildSnapshotOnMain()
+        }
+        return DispatchQueue.main.sync {
+            self.applyPatchOnMain(patch, flashLens: flashLens)
+            return self.buildSnapshotOnMain()
+        }
+    }
+
+    @discardableResult
+    public func applyPresetSync(_ preset: LensSizePreset) -> MagnifierRuntimeSnapshot {
+        if Thread.isMainThread {
+            applyPresetOnMain(preset)
+            return buildSnapshotOnMain()
+        }
+        return DispatchQueue.main.sync {
+            self.applyPresetOnMain(preset)
+            return self.buildSnapshotOnMain()
+        }
+    }
+
+    @discardableResult
+    public func toggleEnabledSync() -> MagnifierRuntimeSnapshot {
+        if Thread.isMainThread {
+            toggleEnabledOnMain()
+            return buildSnapshotOnMain()
+        }
+        return DispatchQueue.main.sync {
+            self.toggleEnabledOnMain()
+            return self.buildSnapshotOnMain()
+        }
+    }
+
+    @discardableResult
+    public func stepZoomSync(delta: Double) -> MagnifierRuntimeSnapshot {
+        let runner: () -> MagnifierRuntimeSnapshot = {
+            var next = self.config
+            next.stepZoom(delta: delta)
+            self.applyPatchOnMain(MagnifierConfigPatch(zoomFactor: next.zoomFactor), flashLens: true)
+            return self.buildSnapshotOnMain()
+        }
+        if Thread.isMainThread { return runner() }
+        return DispatchQueue.main.sync(execute: runner)
+    }
+
+    @discardableResult
+    public func stepAreaSync(deltaWidth: Double, deltaHeight: Double) -> MagnifierRuntimeSnapshot {
+        let runner: () -> MagnifierRuntimeSnapshot = {
+            var next = self.config
+            next.stepSize(deltaWidth: deltaWidth, deltaHeight: deltaHeight)
+            self.applyPatchOnMain(
+                MagnifierConfigPatch(lensWidth: next.lensWidth, lensHeight: next.lensHeight),
+                flashLens: true
+            )
+            return self.buildSnapshotOnMain()
+        }
+        if Thread.isMainThread { return runner() }
+        return DispatchQueue.main.sync(execute: runner)
+    }
+
+    /// Executes a voice-triggered magnifier intent and returns concise confirmation copy.
+    public func handleVoiceIntent(_ intent: MagnifierVoiceIntent) -> String {
+        switch intent {
+        case .enable:
+            let snap = applyPatchSync(MagnifierConfigPatch(enabled: true), flashLens: true)
+            return String(format: "◎ 放大镜已开启 · %.1f×", snap.config.zoomFactor)
+        case .disable:
+            _ = applyPatchSync(MagnifierConfigPatch(enabled: false), flashLens: false)
+            return "◎ 放大镜已关闭"
+        case .toggle:
+            let snap = toggleEnabledSync()
+            return snap.config.enabled
+                ? String(format: "◎ 放大镜开启 · %.1f×", snap.config.zoomFactor)
+                : "◎ 放大镜已暂停"
+        case .zoomIn:
+            let current = buildSnapshot().config
+            if !current.enabled {
+                _ = applyPatchSync(MagnifierConfigPatch(enabled: true), flashLens: false)
+            }
+            let snap = stepZoomSync(delta: 0.4)
+            return String(format: "◎ 倍率提升至 %.1f×", snap.config.zoomFactor)
+        case .zoomOut:
+            let snap = stepZoomSync(delta: -0.4)
+            return String(format: "◎ 倍率降至 %.1f×", snap.config.zoomFactor)
+        case .enlargeArea:
+            let current = buildSnapshot().config
+            if !current.enabled {
+                _ = applyPatchSync(MagnifierConfigPatch(enabled: true), flashLens: false)
+            }
+            let snap = stepAreaSync(deltaWidth: 60, deltaHeight: 40)
+            let s = snap.config.effectiveLensSize
+            return "◎ 视野扩大至 \(Int(s.width))×\(Int(s.height))"
+        case .shrinkArea:
+            let snap = stepAreaSync(deltaWidth: -60, deltaHeight: -40)
+            let s = snap.config.effectiveLensSize
+            return "◎ 视野缩小至 \(Int(s.width))×\(Int(s.height))"
+        case .shapeCircle:
+            _ = applyPatchSync(MagnifierConfigPatch(enabled: true, shape: .circle), flashLens: true)
+            return "◎ 已切换圆形光学镜片"
+        case .shapeRoundedRect:
+            _ = applyPatchSync(MagnifierConfigPatch(enabled: true, shape: .roundedRect), flashLens: true)
+            return "◎ 已切换圆角光学视窗"
+        }
+    }
+
+    public func requestScreenPermission() {
+        ScreenCaptureEngine.requestPermissionAndOpenSettings()
+    }
+
+    public func refreshExclusionNow() {
+        captureEngine.refreshExclusionFilter()
+    }
+
+    /// Parks the lens at an explicit screen point briefly for crisp verification/demo without stealing real cursor.
+    public func previewAtPointOnMain(_ point: CGPoint, holdSeconds: TimeInterval = 3.0) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        let now = ProcessInfo.processInfo.systemUptime
+        previewOverridePoint = point
+        previewOverrideUntil = now + holdSeconds
+        refreshController.noteInteraction(now: now)
+        tickTracking(forceRedraw: true)
+    }
+
+    // MARK: - Internal Wiring
+
+    private func wireCallbacks() {
+        captureEngine.excludedWindowIDsProvider = { [weak self] in
+            guard let self = self else { return [] }
+            let collect: () -> Set<CGWindowID> = {
+                var ids = Set<CGWindowID>()
+                let lensID = self.lensController.windowID
+                if lensID > 0 { ids.insert(lensID) }
+                if let extra = self.additionalExcludedWindowIDsProvider?() {
+                    ids.formUnion(extra)
+                }
+                return ids
+            }
+            if Thread.isMainThread {
+                return collect()
+            }
+            return DispatchQueue.main.sync(execute: collect)
+        }
+
+        captureEngine.onFrame = { [weak self] surface, displayID, _ in
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                self.latestSurface = surface
+                self.latestSurfaceDisplayID = displayID
+                if self.config.enabled {
+                    self.lensController.updateSurface(surface)
+                    if let layout = self.lastLayout {
+                        self.lensController.applyLayout(layout, config: self.config)
+                    }
+                }
+            }
+        }
+
+        captureEngine.onStatusChanged = { [weak self] state, excluded, err in
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                self.permissionState = state
+                self.excludedWindowCount = excluded
+                self.lastError = err
+                if state == .deniedWaiting {
+                    self.lensController.hide()
+                }
+                self.emitSnapshotOnMain()
+            }
+        }
+
+        hotkeyManager.onAction = { [weak self] action in
+            self?.handleHotkey(action)
+        }
+    }
+
+    private func handleHotkey(_ action: MagnifierHotkeyAction) {
+        switch action {
+        case .toggleEnabled:
+            toggleEnabledOnMain()
+        case .zoomIn:
+            var next = config
+            next.stepZoom(delta: 0.3)
+            applyPatchOnMain(MagnifierConfigPatch(zoomFactor: next.zoomFactor), flashLens: true)
+        case .zoomOut:
+            var next = config
+            next.stepZoom(delta: -0.3)
+            applyPatchOnMain(MagnifierConfigPatch(zoomFactor: next.zoomFactor), flashLens: true)
+        case .enlargeArea:
+            var next = config
+            next.stepSize(deltaWidth: 40, deltaHeight: 26)
+            applyPatchOnMain(MagnifierConfigPatch(lensWidth: next.lensWidth, lensHeight: next.lensHeight), flashLens: true)
+        case .shrinkArea:
+            var next = config
+            next.stepSize(deltaWidth: -40, deltaHeight: -26)
+            applyPatchOnMain(MagnifierConfigPatch(lensWidth: next.lensWidth, lensHeight: next.lensHeight), flashLens: true)
+        case .toggleControlPanel:
+            onToggleDeckRequested?()
+        }
+    }
+
+    private func applyPatchOnMain(_ patch: MagnifierConfigPatch, flashLens: Bool) {
+        let wasEnabled = config.enabled
+        patch.apply(to: &config)
+        scheduleConfigSave()
+
+        let now = ProcessInfo.processInfo.systemUptime
+        if config.enabled {
+            refreshController.noteInteraction(now: now)
+        }
+        if !config.enabled {
+            lensController.hide()
+            captureEngine.configure(
+                enabled: false,
+                displayID: activeDisplay.displayID,
+                backingScale: activeDisplay.backingScaleFactor,
+                targetFPS: 0
+            )
+        } else if !wasEnabled {
+            hasRefreshedExclusionAfterShow = false
+        }
+
+        tickTracking(forceRedraw: true)
+        if flashLens && config.enabled && permissionState != .deniedWaiting {
+            lensController.flashCalibrationFeedback(config: config)
+        }
+        emitSnapshotOnMain()
+    }
+
+    private func applyPresetOnMain(_ preset: LensSizePreset) {
+        config.applyPreset(preset)
+        scheduleConfigSave()
+        refreshController.noteInteraction(now: ProcessInfo.processInfo.systemUptime)
+        tickTracking(forceRedraw: true)
+        if config.enabled && permissionState != .deniedWaiting {
+            lensController.flashCalibrationFeedback(config: config)
+        }
+        emitSnapshotOnMain()
+    }
+
+    private func toggleEnabledOnMain() {
+        applyPatchOnMain(MagnifierConfigPatch(enabled: !config.enabled), flashLens: true)
+    }
+
+    // MARK: - 60Hz Zero-Jitter Tracking Loop
+
+    private func startTrackingLoop() {
+        trackingTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(16), leeway: .milliseconds(2))
+        timer.setEventHandler { [weak self] in
+            self?.tickTracking(forceRedraw: false)
+        }
+        trackingTimer = timer
+        timer.resume()
+    }
+
+    private func tickTracking(forceRedraw: Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let cursor: CGPoint
+        if let overridePt = previewOverridePoint, now < previewOverrideUntil {
+            cursor = overridePt
+        } else {
+            previewOverridePoint = nil
+            cursor = NSEvent.mouseLocation
+        }
+        let displays = Self.currentDisplays()
+        guard !displays.isEmpty else { return }
+
+        let (tierChanged, tier) = refreshController.tick(cursor: cursor, enabled: config.enabled, now: now)
+
+        guard config.enabled else {
+            if tierChanged || forceRedraw {
+                lensController.hide()
+                captureEngine.configure(
+                    enabled: false,
+                    displayID: activeDisplay.displayID,
+                    backingScale: activeDisplay.backingScaleFactor,
+                    targetFPS: 0
+                )
+                emitSnapshotOnMain()
+            }
+            return
+        }
+
+        let moved = hypot(cursor.x - lastCursor.x, cursor.y - lastCursor.y) > 0.25
+        guard moved || forceRedraw || tierChanged else { return }
+        lastCursor = cursor
+
+        guard let layout = MagnifierGeometry.computeLayout(
+            cursor: cursor,
+            config: config,
+            displays: displays,
+            controlPanelFrame: hostPanelFrameProvider?()
+        ) else {
+            return
+        }
+
+        let displayChanged = (layout.display.displayID != activeDisplay.displayID)
+        activeDisplay = layout.display
+        lastLayout = layout
+
+        if displayChanged || tierChanged || forceRedraw {
+            captureEngine.configure(
+                enabled: true,
+                displayID: layout.display.displayID,
+                backingScale: layout.display.backingScaleFactor,
+                targetFPS: tier.targetFPS
+            )
+            emitSnapshotOnMain()
+        }
+
+        if permissionState != .deniedWaiting {
+            if let surface = latestSurface, latestSurfaceDisplayID == layout.display.displayID {
+                lensController.updateSurface(surface)
+            }
+            lensController.applyLayout(layout, config: config)
+
+            if !hasRefreshedExclusionAfterShow && lensController.windowID > 0 {
+                hasRefreshedExclusionAfterShow = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                    self?.captureEngine.refreshExclusionFilter()
+                }
+            }
+        }
+    }
+
+    private func emitSnapshotOnMain() {
+        onSnapshotChanged?(buildSnapshotOnMain())
+    }
+
+    private func scheduleConfigSave() {
+        saveWorkItem?.cancel()
+        let snapshotCfg = config
+        let path = configPath
+        let work = DispatchWorkItem {
+            snapshotCfg.save(to: path)
+        }
+        saveWorkItem = work
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    private func buildSnapshotOnMain() -> MagnifierRuntimeSnapshot {
+        let cap = captureEngine.currentSnapshot()
+        return MagnifierRuntimeSnapshot(
+            pid: getpid(),
+            port: Int(port),
+            lockPath: lockPath,
+            permissionState: cap.state,
+            permissionGranted: cap.granted,
+            refreshTier: refreshController.tier.rawValue,
+            targetFPS: refreshController.tier.targetFPS,
+            activeDisplayID: activeDisplay.displayID,
+            activeDisplayWidth: Double(activeDisplay.frame.width),
+            activeDisplayHeight: Double(activeDisplay.frame.height),
+            lensVisible: lensController.isVisible,
+            excludedWindowCount: max(excludedWindowCount, cap.excludedCount),
+            lastError: lastError ?? cap.lastError,
+            config: config
+        )
+    }
+
+    private static func currentDisplays() -> [DisplayDescriptor] {
+        NSScreen.screens.compactMap { screen in
+            guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                return nil
+            }
+            return DisplayDescriptor(
+                displayID: CGDirectDisplayID(num.uint32Value),
+                frame: screen.frame,
+                visibleFrame: screen.visibleFrame,
+                backingScaleFactor: screen.backingScaleFactor
+            )
+        }
+    }
+}

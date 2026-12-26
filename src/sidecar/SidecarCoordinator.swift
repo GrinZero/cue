@@ -196,11 +196,15 @@ final class SidecarCoordinator: @unchecked Sendable {
     private var sessionsHistory: [SessionRecord] = []
     private var grayZoneEntries: [GrayZoneEntry] = []
 
-    // Real-time event hooks for WorkbenchServer WebSocket broadcast
+    // Real-time event hooks for WorkbenchServer WebSocket broadcast & Boundless UI
     var onKeyStateChanged: ((KeyTelemetryState) -> Void)?
     var onSessionRecorded: ((SessionRecord) -> Void)?
     var onGrayZoneRecorded: ((GrayZoneEntry) -> Void)?
     var onConfigChanged: ((SidecarConfig) -> Void)?
+    /// Optional in-app magnifier intent handler (returns human-readable result message).
+    var onMagnifierIntent: ((MagnifierVoiceIntent) -> String)?
+    /// Notifies Boundless UI about live Fn listening state & transient intent pulse.
+    var onVoiceActivityChanged: ((Bool, String?) -> Void)?
 
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
@@ -799,6 +803,7 @@ final class SidecarCoordinator: @unchecked Sendable {
     private func onSessionDown(sessionId: UInt64, triggerSource: String) {
         let now = ProcessInfo.processInfo.systemUptime
         let cfg = currentConfig()
+        onVoiceActivityChanged?(true, nil)
         workQueue.async { [weak self] in
             guard let self = self, self.fnState.isSessionStillCurrent(sessionId) else { return }
             let snapshot = AXHelper.captureSnapshot()
@@ -823,6 +828,7 @@ final class SidecarCoordinator: @unchecked Sendable {
 
     private func onSessionUp(sessionId: UInt64) {
         let upTime = ProcessInfo.processInfo.systemUptime
+        onVoiceActivityChanged?(false, nil)
 
         workQueue.async { [weak self] in
             guard let self = self else { return }
@@ -960,6 +966,75 @@ final class SidecarCoordinator: @unchecked Sendable {
                 return
             }
 
+            // 3.5 Check built-in Boundless Magnifier voice intents (when handler is wired)
+            if let magHandler = self.onMagnifierIntent,
+               let magMatch = MagnifierVoiceIntentMatcher.match(utterance) {
+                var actionKind = "pass"
+                var actionResult = "放大镜语音意图"
+                if session.snapshot.inTextField && stabilized.status != .confirmed {
+                    actionKind = "aborted"
+                    actionResult = "定稿未确认 (\(commitStatusStr))，安全放行"
+                } else if session.snapshot.inTextField && !stabilized.diff.isIntegrityValid {
+                    actionKind = "aborted"
+                    actionResult = "AX 差分校验异常，安全放行"
+                } else if cfg.executionMode == .preview {
+                    actionKind = "preview"
+                    actionResult = "[预览命中] 光学放大镜 · \(magMatch.intent.displayName)"
+                    self.onVoiceActivityChanged?(false, "◎ 预览 · \(magMatch.intent.displayName)")
+                } else if self.fnState.isSessionStillCurrent(sessionId) {
+                    let erase = session.snapshot.inTextField
+                        ? self.rewriter.eraseCommittedUtteranceOnly(
+                            snapshot: session.snapshot,
+                            diff: stabilized.diff,
+                            expectedAfterValue: stabilized.afterValue
+                        )
+                        : (ok: true, backspacesSent: 0, abortReason: nil)
+                    if erase.ok {
+                        let feedback = magHandler(magMatch.intent)
+                        actionKind = "executed"
+                        actionResult = feedback
+                        self.onVoiceActivityChanged?(false, feedback)
+                    } else {
+                        actionKind = "aborted"
+                        actionResult = "安全中止改写: \(erase.abortReason ?? "unknown")"
+                    }
+                }
+
+                let magRecord = SessionRecord(
+                    id: sessionId,
+                    timestampMs: Int64(Date().timeIntervalSince1970 * 1000),
+                    triggerSource: session.triggerSource,
+                    holdDurationMs: Int(durationMs),
+                    appName: session.snapshot.appName.isEmpty ? "桌面" : session.snapshot.appName,
+                    bundleId: session.snapshot.bundleId,
+                    inTextField: session.snapshot.inTextField,
+                    beforeLength: beforeLen,
+                    beforeSelectionCount: beforeSelCount,
+                    insertedText: insertedText,
+                    insertedCharCount: insertedText.count,
+                    commitWaitMs: stabilized.waitMs,
+                    commitStatus: commitStatusStr,
+                    utteranceSource: utteranceSource,
+                    phonemes: self.model.tokenizer.textToPhonemeSymbols(utterance),
+                    top3: [],
+                    probabilities: [],
+                    neuralLatencyMs: 0.1,
+                    guardrailRejection: nil,
+                    rawTopCommand: magMatch.intent.canonicalName,
+                    rawTopProb: magMatch.confidence,
+                    passProb: 1.0 - magMatch.confidence,
+                    finalCommand: magMatch.intent.canonicalName,
+                    finalLabel: magMatch.intent.displayName,
+                    finalShortcut: magMatch.intent.shortcutBadge,
+                    decisionSource: "magnifier_intent",
+                    executionMode: cfg.executionMode.rawValue,
+                    actionKind: actionKind,
+                    actionResult: actionResult
+                )
+                self.recordSession(magRecord)
+                return
+            }
+
             // 4. Run pure-Swift Phoneme Conv-GRU Neural Classifier + per-command rules + P0-1 Guardrail
             let phonemes = self.model.tokenizer.textToPhonemeSymbols(utterance)
             let rawDecision = self.model.predict(
@@ -1070,6 +1145,7 @@ final class SidecarCoordinator: @unchecked Sendable {
                     if cfg.enableHudPill {
                         self.hud.show(message: "🔍 预览命中 \(decision.command.displayName) \(decision.command.shortcutDisplay)", duration: 0.9)
                     }
+                    self.onVoiceActivityChanged?(false, "预览 · \(decision.command.displayName) \(decision.command.shortcutDisplay)")
                 } else if self.fnState.isSessionStillCurrent(sessionId) {
                     let outcome = self.rewriter.execute(
                         command: decision.command,
@@ -1083,6 +1159,7 @@ final class SidecarCoordinator: @unchecked Sendable {
                         if cfg.enableHudPill, let msg = outcome.hudMessage, !msg.isEmpty {
                             self.hud.show(message: msg, duration: 0.7)
                         }
+                        self.onVoiceActivityChanged?(false, "⚡ \(decision.command.displayName) \(decision.command.shortcutDisplay)")
                     } else {
                         actionKind = "aborted"
                         actionResult = "安全中止改写: \(outcome.abortReason ?? "unknown")"
