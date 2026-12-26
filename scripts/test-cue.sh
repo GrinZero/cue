@@ -30,8 +30,13 @@ SOURCES=(
     "$ROOT_DIR/src/magnifier/AdaptiveRefreshController.swift"
     "$ROOT_DIR/src/magnifier/ScreenCaptureEngine.swift"
     "$ROOT_DIR/src/magnifier/MagnifierHotkeyManager.swift"
+    "$ROOT_DIR/src/magnifier/BoundlessLensWindow.swift"
+    "$ROOT_DIR/src/magnifier/BoundlessMagnifierEngine.swift"
     "$ROOT_DIR/src/boundless/CueRuntimeMigration.swift"
     "$ROOT_DIR/src/boundless/BoundlessTheme.swift"
+    "$ROOT_DIR/src/native/OrbController.swift"
+    "$ROOT_DIR/src/native/CueRuntime.swift"
+    "$ROOT_DIR/src/native/CueBridge.swift"
     "$ROOT_DIR/tests/CueTests.swift"
 )
 
@@ -39,6 +44,7 @@ echo "[test-cue] Compiling CueTests with -O..."
 swiftc -O -parse-as-library \
     -framework Cocoa \
     -framework SwiftUI \
+    -framework Combine \
     -framework QuartzCore \
     -framework ApplicationServices \
     -framework CoreGraphics \
@@ -49,7 +55,6 @@ swiftc -O -parse-as-library \
     -framework AVFoundation \
     -framework Speech \
     -framework IOKit \
-    -framework Network \
     -framework Carbon \
     "${SOURCES[@]}" \
     -o "$TEST_BIN"

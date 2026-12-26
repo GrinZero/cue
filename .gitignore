@@ -27,9 +27,11 @@ __pycache__/
 venv/
 .pytest_cache/
 
-# Legacy tool artifacts
+# Legacy tool & Rust build artifacts
 .nsh/
 node_modules/
+target/
+**/target/
 
 # Runtime logs, locks, local configs, secrets & screenshots
 *.log
@@ -47,3 +49,5 @@ config.local.json
 *.mov
 *.mp4
 !docs/assets/*
+!ui/assets/icons/
+!ui/assets/icons/*
