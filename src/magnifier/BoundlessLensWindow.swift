@@ -9,6 +9,11 @@ import QuartzCore
 private final class BoundlessLensPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+    /// Never let AppKit silently clamp the floating lens below the menu bar or away from screen borders,
+    /// which would break 1:1 zero-parallax alignment between the window frame and `imageLayer.contentsRect`.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 }
 
 /// Boundless Optical Loupe window — an ultra-thin, floating multicoated glass lens.
@@ -238,6 +243,7 @@ public final class BoundlessLensWindowController {
         }
 
         CATransaction.commit()
+        CATransaction.flush()
 
         if !isShown {
             panel.orderFrontRegardless()
@@ -286,7 +292,7 @@ public final class BoundlessLensWindowController {
             text = "已钉住 · \(config.formattedSize) · \(config.formattedZoom)"
             badgeContainer.layer?.borderColor = Self.focalAmber.withAlphaComponent(0.75).cgColor
             fresnelRingLayer.strokeColor = Self.focalAmber.withAlphaComponent(0.65).cgColor
-        } else if config.isAtMinimumArea {
+        } else if config.isAtWheelCloseThreshold {
             text = "\(config.formattedSize) · 再回滚收起"
             badgeContainer.layer?.borderColor = Self.focalAmber.withAlphaComponent(0.62).cgColor
             fresnelRingLayer.strokeColor = Self.focalAmber.withAlphaComponent(0.75).cgColor

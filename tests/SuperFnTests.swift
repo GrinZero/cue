@@ -67,6 +67,26 @@ private func testMagnifierVoiceIntents() {
     checkEqual(MagnifierVoiceIntentMatcher.match("圆角视窗")?.intent, .shapeRoundedRect, "rect zh")
     checkEqual(MagnifierVoiceIntentMatcher.match("放大镜")?.intent, .toggle, "toggle zh")
 
+    // Context-aware concise voice dismiss phrases: active ONLY when magnifier is currently open!
+    checkEqual(MagnifierVoiceIntentMatcher.match("取消", magnifierEnabled: true)?.intent, .disable, "取消 closes open magnifier")
+    checkEqual(MagnifierVoiceIntentMatcher.match("取消。", magnifierEnabled: true)?.intent, .disable, "取消。 closes open magnifier")
+    checkEqual(MagnifierVoiceIntentMatcher.match("关掉", magnifierEnabled: true)?.intent, .disable, "关掉 closes open magnifier")
+    checkEqual(MagnifierVoiceIntentMatcher.match("关掉吧", magnifierEnabled: true)?.intent, .disable, "关掉吧 closes open magnifier")
+    checkEqual(MagnifierVoiceIntentMatcher.match("收起", magnifierEnabled: true)?.intent, .disable, "收起 closes open magnifier")
+    checkEqual(MagnifierVoiceIntentMatcher.match("收起来", magnifierEnabled: true)?.intent, .disable, "收起来 closes open magnifier")
+    checkEqual(MagnifierVoiceIntentMatcher.match("关闭放大镜", magnifierEnabled: true)?.intent, .disable, "关闭放大镜 closes open magnifier")
+
+    // When magnifier is closed, concise words MUST pass through untouched so ordinary dictation isn't hijacked
+    checkEqual(MagnifierVoiceIntentMatcher.match("取消", magnifierEnabled: false), nil, "取消 ignored when magnifier closed")
+    checkEqual(MagnifierVoiceIntentMatcher.match("关掉", magnifierEnabled: false), nil, "关掉 ignored when magnifier closed")
+    checkEqual(MagnifierVoiceIntentMatcher.match("收起", magnifierEnabled: false), nil, "收起 ignored when magnifier closed")
+
+    // Guardrails still reject questions / narrations / multi-clause even while magnifier is open
+    checkEqual(MagnifierVoiceIntentMatcher.match("我现在要怎么取消啊？", magnifierEnabled: true), nil, "question about cancel rejected")
+    checkEqual(MagnifierVoiceIntentMatcher.match("怎么取消", magnifierEnabled: true), nil, "short question about cancel rejected")
+    checkEqual(MagnifierVoiceIntentMatcher.match("我刚才取消了订单", magnifierEnabled: true), nil, "narration with 取消 rejected")
+    checkEqual(MagnifierVoiceIntentMatcher.match("取消，等一下再看", magnifierEnabled: true), nil, "multi-clause with 取消 rejected")
+
     // Fail-closed negatives: questions, negations, long narrations, multi-clause sentences
     checkEqual(MagnifierVoiceIntentMatcher.match("放大镜怎么打开？"), nil, "question rejected")
     checkEqual(MagnifierVoiceIntentMatcher.match("你的放大镜怎么用"), nil, "question with 你 rejected")
@@ -121,6 +141,29 @@ private func testMagnifierGeometryAndSelfExclusion() {
 
     let display = DisplayDescriptor(displayID: 1, frame: CGRect(x: 0, y: 0, width: 1728, height: 1117), backingScaleFactor: 2.0)
 
+    // Quartz (top-left Y-down) <-> AppKit (bottom-left Y-up) coordinate space conversions (primary & secondary display)
+    let primaryH: CGFloat = 1117
+    checkEqual(
+        MagnifierGeometry.appKitPoint(fromQuartz: CGPoint(x: 400, y: 0), primaryDisplayHeight: primaryH),
+        CGPoint(x: 400, y: 1117),
+        "Quartz top edge maps to AppKit maxY"
+    )
+    checkEqual(
+        MagnifierGeometry.appKitPoint(fromQuartz: CGPoint(x: 400, y: 1117), primaryDisplayHeight: primaryH),
+        CGPoint(x: 400, y: 0),
+        "Quartz bottom edge maps to AppKit minY"
+    )
+    checkEqual(
+        MagnifierGeometry.appKitPoint(fromQuartz: CGPoint(x: 500, y: -300), primaryDisplayHeight: primaryH),
+        CGPoint(x: 500, y: 1417),
+        "Quartz secondary display above primary maps cleanly to AppKit"
+    )
+    let roundTrip = MagnifierGeometry.quartzPoint(
+        fromAppKit: MagnifierGeometry.appKitPoint(fromQuartz: CGPoint(x: 812.5, y: 944.25), primaryDisplayHeight: primaryH),
+        primaryDisplayHeight: primaryH
+    )
+    check(abs(roundTrip.x - 812.5) < 1e-4 && abs(roundTrip.y - 944.25) < 1e-4, "Quartz <-> AppKit round-trip exact")
+
     // Center layout
     let centerLayout = MagnifierGeometry.computeLayout(cursor: CGPoint(x: 864, y: 558), config: cfg, displays: [display])
     check(centerLayout != nil, "center layout computed")
@@ -130,16 +173,61 @@ private func testMagnifierGeometryAndSelfExclusion() {
         checkEqual(l.shouldShowCrosshair, false, "auto crosshair hidden at center")
         check(l.contentsRect.minX >= 0 && l.contentsRect.maxX <= 1.0, "contentsRect X in [0,1]")
         check(l.contentsRect.minY >= 0 && l.contentsRect.maxY <= 1.0, "contentsRect Y in [0,1]")
+        let proj = MagnifierGeometry.projectedScreenPoint(for: CGPoint(x: 864, y: 558), sourceRect: l.sourceRect, lensFrame: l.lensFrame)
+        check(hypot(proj.x - 864, proj.y - 558) < 0.01, "center zero-parallax exact")
     }
 
-    // Screen corner clamping triggers auto crosshair
-    let cornerLayout = MagnifierGeometry.computeLayout(cursor: CGPoint(x: 8, y: 8), config: cfg, displays: [display])
-    check(cornerLayout != nil, "corner layout computed")
-    if let l = cornerLayout {
-        check(l.lensFrame.minX >= display.frame.minX + MagnifierGeometry.edgeInset - 0.1, "clamped minX")
-        check(l.lensFrame.minY >= display.frame.minY + MagnifierGeometry.edgeInset - 0.1, "clamped minY")
-        checkEqual(l.isLensOffsetFromCursor, true, "corner cursor is offset")
-        checkEqual(l.shouldShowCrosshair, true, "auto crosshair shown when clamped")
+    // Zero-parallax fixed-point projection across ALL 4 corners, bottom input bar, top menu bar, and large 1408x900 pane!
+    let boundaryPoints: [(String, CGPoint)] = [
+        ("bottom-left corner (0,0)", CGPoint(x: 0, y: 0)),
+        ("near bottom-left (8,8)", CGPoint(x: 8, y: 8)),
+        ("bottom input bar (864,42)", CGPoint(x: 864, y: 42)),
+        ("bottom-right corner (1728,0)", CGPoint(x: 1728, y: 0)),
+        ("top-left corner (0,1117)", CGPoint(x: 0, y: 1117)),
+        ("top menu bar (864,1105)", CGPoint(x: 864, y: 1105)),
+        ("top-right corner (1728,1117)", CGPoint(x: 1728, y: 1117)),
+        ("left edge mid (12,558)", CGPoint(x: 12, y: 558)),
+        ("right edge mid (1716,558)", CGPoint(x: 1716, y: 558)),
+    ]
+    var largeCfg = cfg
+    largeCfg.lensWidth = 1408
+    largeCfg.lensHeight = 900
+
+    for (label, pt) in boundaryPoints {
+        for (sizeTag, testCfg) in [("820x520", cfg), ("1408x900", largeCfg)] {
+            let layout = MagnifierGeometry.computeLayout(cursor: pt, config: testCfg, displays: [display])
+            check(layout != nil, "\(sizeTag) \(label) layout computed")
+            if let l = layout {
+                check(l.lensFrame.minX >= display.frame.minX - 0.01 && l.lensFrame.maxX <= display.frame.maxX + 0.01, "\(sizeTag) \(label) lens X inside display")
+                check(l.lensFrame.minY >= display.frame.minY - 0.01 && l.lensFrame.maxY <= display.frame.maxY + 0.01, "\(sizeTag) \(label) lens Y inside display")
+                check(l.sourceRect.minX >= display.frame.minX - 0.01 && l.sourceRect.maxX <= display.frame.maxX + 0.01, "\(sizeTag) \(label) source X inside display")
+                check(l.sourceRect.minY >= display.frame.minY - 0.01 && l.sourceRect.maxY <= display.frame.maxY + 0.01, "\(sizeTag) \(label) source Y inside display")
+                check(l.contentsRect.minX >= 0 && l.contentsRect.maxX <= 1.0 + 1e-6, "\(sizeTag) \(label) contentsRect X in [0,1]")
+                check(l.contentsRect.minY >= 0 && l.contentsRect.maxY <= 1.0 + 1e-6, "\(sizeTag) \(label) contentsRect Y in [0,1]")
+
+                // Zero-parallax fixed point: hardware cursor tip aligns 1:1 with underlying screen pixel!
+                let proj = MagnifierGeometry.projectedScreenPoint(for: pt, sourceRect: l.sourceRect, lensFrame: l.lensFrame)
+                let err = hypot(proj.x - pt.x, proj.y - pt.y)
+                check(err < 0.01, "\(sizeTag) \(label) zero-parallax error < 0.01pt (got \(err))")
+
+                // Cursor normalized coordinates in lens frame MUST match normalized coordinates in sourceRect!
+                let lensU = (pt.x - l.lensFrame.minX) / l.lensFrame.width
+                let lensV = (pt.y - l.lensFrame.minY) / l.lensFrame.height
+                check(abs(lensU - l.cursorNormalizedInLens.x) < 1e-4, "\(sizeTag) \(label) U normalized matches")
+                check(abs(lensV - l.cursorNormalizedInLens.y) < 1e-4, "\(sizeTag) \(label) V normalized matches")
+                checkEqual(l.shouldShowCrosshair, false, "\(sizeTag) \(label) zero-parallax centered hides duplicate auto crosshair")
+            }
+        }
+    }
+
+    // Smart-offset mode deliberately displaces the lens from the cursor, so auto crosshair MUST still show!
+    var offsetCfg = cfg
+    offsetCfg.placement = .smartOffset
+    let offsetLayout = MagnifierGeometry.computeLayout(cursor: CGPoint(x: 500, y: 500), config: offsetCfg, displays: [display])
+    check(offsetLayout != nil, "smartOffset layout computed")
+    if let l = offsetLayout {
+        checkEqual(l.isLensOffsetFromCursor, true, "smartOffset marks offset")
+        checkEqual(l.shouldShowCrosshair, true, "smartOffset shows auto crosshair")
     }
 
     // Pinned reading pane locks in place even when cursor moves far away or hovers the host deck
@@ -436,6 +524,97 @@ private func testFnWheelGestureStateMachine() {
     state.resetAll()
 }
 
+private func testQuickCancelGesturesAndWheelRestore() {
+    print("--- [7/7] Testing Instant Cancel Gestures (Fn+RightClick, Conditional ESC, Wheel Shrink & 820x520 Restore) ---")
+    let state = FnWheelGestureState()
+
+    // 1. Fn + right-click when magnifier is CLOSED -> passes right-click through untouched!
+    state.setFnKeyDown(true)
+    let rcClosedDown = state.handleRightMouseButton(isDown: true, hasSecondaryFnFlag: true, isMagnifierEnabled: false)
+    checkEqual(rcClosedDown.consumeEvent, false, "Fn+rightClick passes through when magnifier closed")
+    checkEqual(rcClosedDown.shouldCancelMagnifier, false, "no cancel when magnifier closed")
+    let rcClosedUp = state.handleRightMouseButton(isDown: false, hasSecondaryFnFlag: true, isMagnifierEnabled: false)
+    checkEqual(rcClosedUp.consumeEvent, false, "Fn+rightClick up passes through when magnifier closed")
+    state.setFnKeyDown(false)
+
+    // 2. Plain right-click (without Fn / btn 4) when magnifier is OPEN -> passes right-click through untouched!
+    let plainRcDown = state.handleRightMouseButton(isDown: true, hasSecondaryFnFlag: false, isMagnifierEnabled: true)
+    checkEqual(plainRcDown.consumeEvent, false, "plain right-click passes through even when magnifier open")
+
+    // 3. Mouse btn 4 + right-click when magnifier is OPEN -> swallows BOTH down & up, cancels magnifier, suppresses synthetic Tap Enter!
+    state.setUpButtonDown(true, now: 20.0, upHoldFnMs: 190)
+    let btn4RcDown = state.handleRightMouseButton(isDown: true, hasSecondaryFnFlag: false, isMagnifierEnabled: true)
+    checkEqual(btn4RcDown.consumeEvent, true, "btn 4 + rightMouseDown swallowed")
+    checkEqual(btn4RcDown.shouldCancelMagnifier, true, "btn 4 + rightMouseDown cancels magnifier")
+    checkEqual(btn4RcDown.triggeredFirstGestureInHold, true, "marks hold gesture used")
+    checkEqual(state.wasWheelUsedInCurrentHold, true, "prevents voice session / Tap Enter on btn 4 release")
+    // User releases btn 4 slightly before releasing right mouse button -> rightMouseUp MUST STILL be swallowed!
+    state.setUpButtonDown(false, now: 20.09, upHoldFnMs: 190)
+    let btn4RcUp = state.handleRightMouseButton(isDown: false, hasSecondaryFnFlag: false, isMagnifierEnabled: false)
+    checkEqual(btn4RcUp.consumeEvent, true, "paired rightMouseUp swallowed even after btn 4 release")
+    checkEqual(btn4RcUp.shouldCancelMagnifier, false, "rightMouseUp does not double-cancel")
+    // Synthetic Tap Enter emitted by mouse daemon right after quick btn 4 release is suppressed
+    checkEqual(state.shouldSuppressReturnKey(isKeyDown: true, now: 20.11), true, "suppresses Tap Enter after quick btn 4 + right-click")
+    checkEqual(state.shouldSuppressReturnKey(isKeyDown: false, now: 20.12), true, "suppresses paired Return keyUp")
+
+    // 4. Conditional ESC (keyCode 53):
+    // When magnifier is CLOSED -> 100% passthrough!
+    let escClosedDown = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, isMagnifierEnabled: false)
+    checkEqual(escClosedDown.consumeEvent, false, "ESC keyDown passes through when magnifier closed")
+    checkEqual(escClosedDown.shouldCancelMagnifier, false, "ESC does not fire cancel when closed")
+    let escClosedUp = state.handleEscapeKey(isKeyDown: false, isAutoRepeat: false, isMagnifierEnabled: false)
+    checkEqual(escClosedUp.consumeEvent, false, "ESC keyUp passes through when magnifier closed")
+
+    // When magnifier is OPEN -> consumes keyDown, autorepeat, and matching keyUp!
+    let escOpenDown = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, isMagnifierEnabled: true)
+    checkEqual(escOpenDown.consumeEvent, true, "ESC keyDown swallowed when magnifier open")
+    checkEqual(escOpenDown.shouldCancelMagnifier, true, "ESC keyDown cancels open magnifier")
+    let escRepeat = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: true, isMagnifierEnabled: false)
+    checkEqual(escRepeat.consumeEvent, true, "ESC autorepeat swallowed until keyUp")
+    checkEqual(escRepeat.shouldCancelMagnifier, false, "ESC autorepeat does not double-cancel")
+    let escOpenUp = state.handleEscapeKey(isKeyDown: false, isAutoRepeat: false, isMagnifierEnabled: false)
+    checkEqual(escOpenUp.consumeEvent, true, "paired ESC keyUp swallowed cleanly")
+
+    // Immediately after ESC keyUp, next ESC passes straight through to underlying app (e.g. Orca / Vim)!
+    let escNextDown = state.handleEscapeKey(isKeyDown: true, isAutoRepeat: false, isMagnifierEnabled: false)
+    checkEqual(escNextDown.consumeEvent, false, "subsequent ESC passes through untouched")
+    let escNextUp = state.handleEscapeKey(isKeyDown: false, isAutoRepeat: false, isMagnifierEnabled: false)
+    checkEqual(escNextUp.consumeEvent, false, "subsequent ESC keyUp passes through untouched")
+
+    // 5. Fn + scroll wheel shrink-to-close is snappy AND restores standard 820x520 (never stuck tiny!)
+    var cfg = MagnifierConfig()
+    cfg.enabled = true
+    cfg.lensWidth = 820
+    cfg.lensHeight = 520
+    var ticksToClose = 0
+    var outcome: MagnifierConfig.FnWheelStepOutcome = .noChange
+    while cfg.enabled && ticksToClose < 8 {
+        ticksToClose += 1
+        outcome = cfg.applyFnWheelSteps(-1)
+    }
+    checkEqual(cfg.enabled, false, "Fn+wheel scroll back closes magnifier")
+    checkEqual(outcome, .closedAndRestoredStandardSize, "reports closedAndRestoredStandardSize")
+    check(ticksToClose <= 4, "820x520 closes briskly within <= 4 wheel notches (took \(ticksToClose))")
+    checkEqual(cfg.lensWidth, 820, "width restored to standard 820 after wheel close")
+    checkEqual(cfg.lensHeight, 520, "height restored to standard 520 after wheel close")
+
+    // Next Fn + wheel up (+1) re-opens directly at spacious 820x520!
+    let reopenOutcome = cfg.applyFnWheelSteps(1)
+    checkEqual(reopenOutcome, .opened, "next Fn+wheel up opens magnifier")
+    checkEqual(cfg.enabled, true, "magnifier enabled on reopen")
+    checkEqual(cfg.lensWidth, 820, "reopens at standard 820 width")
+    checkEqual(cfg.lensHeight, 520, "reopens at standard 520 height")
+
+    // Even if config had been persisted tiny (220x140) while closed, Fn+wheel up restores standard 820x520!
+    cfg.enabled = false
+    cfg.lensWidth = 220
+    cfg.lensHeight = 140
+    _ = cfg.applyFnWheelSteps(1)
+    checkEqual(cfg.enabled, true, "reopens from tiny closed state")
+    checkEqual(cfg.lensWidth, 820, "restores standard 820 width from tiny closed state")
+    checkEqual(cfg.lensHeight, 520, "restores standard 520 height from tiny closed state")
+}
+
 @main
 enum SuperFnTestRunner {
     static func main() {
@@ -446,6 +625,7 @@ enum SuperFnTestRunner {
         testRealNeuralModelAndIsolation(rootDir: rootDir)
         testConfigSchemaMigration()
         testFnWheelGestureStateMachine()
+        testQuickCancelGesturesAndWheelRestore()
 
         print("\n=== SuperFnTests Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 { exit(1) }

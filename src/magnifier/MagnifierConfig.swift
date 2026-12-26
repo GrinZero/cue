@@ -104,6 +104,10 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
     public static let maxHeight: Double = 900
     public static let defaultWidth: Double = 820
     public static let defaultHeight: Double = 520
+    public static let wheelCloseThresholdWidth: Double = 380
+    public static let wheelCloseThresholdHeight: Double = 240
+    public static let wheelEnlargeWidthStep: Double = 96
+    public static let wheelShrinkWidthStep: Double = 150
 
     public static let minZoom: Double = 1.10
     public static let maxZoom: Double = 2.20
@@ -203,6 +207,66 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
 
     public var isAtMinimumArea: Bool {
         lensWidth <= Self.minWidth + 2.0 || lensHeight <= Self.minHeight + 2.0
+    }
+
+    /// Threshold at which continuing to scroll backward with `Fn + wheel` smoothly closes the lens
+    /// and restores the standard reading pane size (`820×520`) for the next open.
+    public var isAtWheelCloseThreshold: Bool {
+        lensWidth <= Self.wheelCloseThresholdWidth + 2.0 || lensHeight <= Self.wheelCloseThresholdHeight + 2.0
+    }
+
+    /// Pure, unit-testable state transition for `Fn / btn 4 + scroll wheel` steps.
+    /// - Positive steps open (restoring standard `820×520` if previously left compact) or expand proportionally.
+    /// - Negative steps shrink briskly (`wheelShrinkWidthStep`) and auto-close at `isAtWheelCloseThreshold`,
+    ///   restoring `defaultWidth × defaultHeight` (`820×520`) so the lens never gets stuck at minimum size!
+    public enum FnWheelStepOutcome: Equatable, Sendable {
+        case noChange
+        case opened
+        case resized
+        case closedAndRestoredStandardSize
+    }
+
+    @discardableResult
+    public mutating func applyFnWheelSteps(_ steps: Int) -> FnWheelStepOutcome {
+        guard steps != 0 else { return .noChange }
+        if steps > 0 {
+            if !enabled {
+                if isAtWheelCloseThreshold {
+                    lensWidth = Self.defaultWidth
+                    lensHeight = Self.defaultHeight
+                }
+                enabled = true
+                pinned = false
+                if steps > 1 {
+                    stepAreaProportional(steps: steps - 1, widthStep: Self.wheelEnlargeWidthStep)
+                }
+                sanitize()
+                return .opened
+            } else {
+                stepAreaProportional(steps: steps, widthStep: Self.wheelEnlargeWidthStep)
+                return .resized
+            }
+        } else {
+            guard enabled else { return .noChange }
+            if isAtWheelCloseThreshold {
+                enabled = false
+                pinned = false
+                lensWidth = Self.defaultWidth
+                lensHeight = Self.defaultHeight
+                sanitize()
+                return .closedAndRestoredStandardSize
+            }
+            stepAreaProportional(steps: steps, widthStep: Self.wheelShrinkWidthStep)
+            if isAtMinimumArea {
+                enabled = false
+                pinned = false
+                lensWidth = Self.defaultWidth
+                lensHeight = Self.defaultHeight
+                sanitize()
+                return .closedAndRestoredStandardSize
+            }
+            return .resized
+        }
     }
 
     /// Smoothly steps reading pane size proportionally (preserving current aspect ratio) for wheel gestures.

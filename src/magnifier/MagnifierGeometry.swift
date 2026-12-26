@@ -68,14 +68,68 @@ public struct MagnifierFrameLayout: Equatable, Sendable {
 }
 
 /// Pure, zero-side-effect spatial geometry engine for cursor tracking, edge clamping,
-/// control-panel avoidance, and normalized `IOSurface` UV projection.
+/// control-panel avoidance, zero-parallax fixed-point projection, and normalized `IOSurface` UV mapping.
 public enum MagnifierGeometry {
-    /// Safety inset from screen borders so the lens bezel and drop shadow never clip off-screen.
+    /// Safety inset from screen borders for floating offset / parked modes so bezels never clip.
     public static let edgeInset: CGFloat = 10.0
     /// Distance between cursor and lens border in `smartOffset` mode.
     public static let smartOffsetGap: CGFloat = 24.0
     /// Gap between the control panel and the parked live-preview lens when hovering the control panel.
     public static let controlPanelParkGap: CGFloat = 16.0
+
+    /// Converts a Quartz global display point (origin top-left of primary display, Y down, e.g. `CGEvent.location`)
+    /// into AppKit global screen coordinates (origin bottom-left of primary display, Y up, e.g. `NSEvent.mouseLocation`).
+    public static func appKitPoint(fromQuartz quartzPoint: CGPoint, primaryDisplayHeight: CGFloat) -> CGPoint {
+        CGPoint(x: quartzPoint.x, y: primaryDisplayHeight - quartzPoint.y)
+    }
+
+    /// Converts an AppKit global screen point (Y up) back to Quartz global display coordinates (Y down).
+    public static func quartzPoint(fromAppKit appKitPoint: CGPoint, primaryDisplayHeight: CGFloat) -> CGPoint {
+        CGPoint(x: appKitPoint.x, y: primaryDisplayHeight - appKitPoint.y)
+    }
+
+    /// Computes the exact zero-parallax fixed-point sampling rectangle `S` such that the magnified pixel
+    /// for `anchor` renders at the EXACT same screen coordinate `anchor` inside `lensFrame`:
+    ///     `S_origin = anchor - (anchor - L_origin) / zoom`
+    /// Whenever `lensFrame` and `anchor` lie inside `displayFrame` and `zoom >= 1`, `S` is mathematically
+    /// guaranteed to lie completely inside `displayFrame` (convex combination of `anchor` and `L` bounds),
+    /// eliminating both screen-edge parallax drift and out-of-bounds stretching/voids.
+    public static func zeroParallaxSourceRect(
+        anchor: CGPoint,
+        lensFrame: CGRect,
+        zoom: CGFloat,
+        displayFrame: CGRect
+    ) -> CGRect {
+        let safeZoom = max(1.0, zoom)
+        let srcW = min(displayFrame.width, max(16.0, lensFrame.width / safeZoom))
+        let srcH = min(displayFrame.height, max(16.0, lensFrame.height / safeZoom))
+        let rawOrigin = CGPoint(
+            x: anchor.x - (anchor.x - lensFrame.minX) / safeZoom,
+            y: anchor.y - (anchor.y - lensFrame.minY) / safeZoom
+        )
+        let clampedOrigin = clampOrigin(
+            rawOrigin,
+            size: CGSize(width: srcW, height: srcH),
+            inside: displayFrame,
+            inset: 0.0
+        )
+        return CGRect(origin: clampedOrigin, size: CGSize(width: srcW, height: srcH))
+    }
+
+    /// Projects an underlying display coordinate `screenPoint` into the screen coordinate where it appears
+    /// inside `lensFrame` when displaying `sourceRect`. Zero parallax means `projectedScreenPoint(for: C) == C`.
+    public static func projectedScreenPoint(
+        for screenPoint: CGPoint,
+        sourceRect: CGRect,
+        lensFrame: CGRect
+    ) -> CGPoint {
+        let u = (screenPoint.x - sourceRect.minX) / max(1.0, sourceRect.width)
+        let v = (screenPoint.y - sourceRect.minY) / max(1.0, sourceRect.height)
+        return CGPoint(
+            x: lensFrame.minX + u * lensFrame.width,
+            y: lensFrame.minY + v * lensFrame.height
+        )
+    }
 
     /// Selects the display containing `cursor`, or the closest display if cursor sits on a boundary.
     public static func selectDisplay(for cursor: CGPoint, from displays: [DisplayDescriptor]) -> DisplayDescriptor? {
@@ -105,18 +159,6 @@ public enum MagnifierGeometry {
         }
 
         let df = display.frame
-        let rawLensSize = config.effectiveLensSize
-        let maxAllowedWidth = max(80.0, df.width - edgeInset * 2.0)
-        let maxAllowedHeight = max(80.0, df.height - edgeInset * 2.0)
-        let lensSize = CGSize(
-            width: min(rawLensSize.width, maxAllowedWidth),
-            height: min(rawLensSize.height, maxAllowedHeight)
-        )
-
-        let zoom = CGFloat(max(MagnifierConfig.minZoom, config.zoomFactor))
-        let srcW = min(df.width, max(16.0, lensSize.width / zoom))
-        let srcH = min(df.height, max(16.0, lensSize.height / zoom))
-
         let clampedCursor = CGPoint(
             x: min(df.maxX, max(df.minX, cursor.x)),
             y: min(df.maxY, max(df.minY, cursor.y))
@@ -134,17 +176,32 @@ public enum MagnifierGeometry {
             hoveringPanel = false
         }
 
+        let usesFlushEdge = isPinned || (!hoveringPanel && config.placement == .centered)
+        let borderInset: CGFloat = usesFlushEdge ? 0.0 : edgeInset
+
+        let rawLensSize = config.effectiveLensSize
+        let maxAllowedWidth = max(80.0, df.width - borderInset * 2.0)
+        let maxAllowedHeight = max(80.0, df.height - borderInset * 2.0)
+        let lensSize = CGSize(
+            width: min(rawLensSize.width, maxAllowedWidth),
+            height: min(rawLensSize.height, maxAllowedHeight)
+        )
+
+        let zoom = CGFloat(max(MagnifierConfig.minZoom, config.zoomFactor))
+        let srcW = min(df.width, max(16.0, lensSize.width / zoom))
+        let srcH = min(df.height, max(16.0, lensSize.height / zoom))
+
         let focusPoint: CGPoint
         let lensOrigin: CGPoint
 
         if isPinned {
-            // Stay anchored symmetrically around the pinned region center while clamping safely inside display bounds.
+            // Stay anchored symmetrically around the pinned region center while clamping flush inside display bounds.
             focusPoint = clampedAnchor
             let idealOrigin = CGPoint(
                 x: clampedAnchor.x - lensSize.width * 0.5,
                 y: clampedAnchor.y - lensSize.height * 0.5
             )
-            lensOrigin = clampOrigin(idealOrigin, size: lensSize, inside: df, inset: edgeInset)
+            lensOrigin = clampOrigin(idealOrigin, size: lensSize, inside: df, inset: 0.0)
         } else if hoveringPanel, let panelFrame = controlPanelFrame {
             // Park lens cleanly above (or below/beside if near top) the control panel,
             // and sample the real screen content centered at that parked spot so area changes are immediately felt.
@@ -159,7 +216,9 @@ public enum MagnifierGeometry {
                     x: clampedCursor.x - lensSize.width * 0.5,
                     y: clampedCursor.y - lensSize.height * 0.5
                 )
-                lensOrigin = clampOrigin(idealOrigin, size: lensSize, inside: df, inset: edgeInset)
+                // Flush edge clamping ensures the lens covers all 4 screen borders & corners
+                // so the physical cursor ALWAYS stays inside the lens with zero parallax!
+                lensOrigin = clampOrigin(idealOrigin, size: lensSize, inside: df, inset: 0.0)
 
             case .smartOffset:
                 lensOrigin = smartOffsetOrigin(
@@ -174,15 +233,32 @@ public enum MagnifierGeometry {
 
         let lensFrame = CGRect(origin: lensOrigin, size: lensSize)
 
-        // Source rect is centered on `focusPoint` and strictly clamped inside `display.frame`
-        // so magnified pixels never stretch or show black voids at screen borders.
-        let srcOrigin = clampOrigin(
-            CGPoint(x: focusPoint.x - srcW * 0.5, y: focusPoint.y - srcH * 0.5),
-            size: CGSize(width: srcW, height: srcH),
-            inside: df,
-            inset: 0.0
-        )
-        let sourceRect = CGRect(origin: srcOrigin, size: CGSize(width: srcW, height: srcH))
+        let sourceRect: CGRect
+        if isPinned {
+            sourceRect = zeroParallaxSourceRect(
+                anchor: clampedAnchor,
+                lensFrame: lensFrame,
+                zoom: zoom,
+                displayFrame: df
+            )
+        } else if !hoveringPanel && config.placement == .centered {
+            // Zero-parallax fixed-point projection: hardware cursor tip aligns 1:1 with underlying pixel everywhere!
+            sourceRect = zeroParallaxSourceRect(
+                anchor: clampedCursor,
+                lensFrame: lensFrame,
+                zoom: zoom,
+                displayFrame: df
+            )
+        } else {
+            // Offset or control-panel parked modes center the sample window on `focusPoint`.
+            let srcOrigin = clampOrigin(
+                CGPoint(x: focusPoint.x - srcW * 0.5, y: focusPoint.y - srcH * 0.5),
+                size: CGSize(width: srcW, height: srcH),
+                inside: df,
+                inset: 0.0
+            )
+            sourceRect = CGRect(origin: srcOrigin, size: CGSize(width: srcW, height: srcH))
+        }
 
         // Normalized [0, 1] contentsRect for unflipped macOS CALayer backed by top-down IOSurface.
         // Empirically verified on macOS: y=0 maps to display bottom (df.minY), y=1 maps to display top (df.maxY).
@@ -207,6 +283,10 @@ public enum MagnifierGeometry {
         let dy = abs(lensFrame.midY - clampedCursor.y)
         let isOffset = isPinned || hoveringPanel || config.placement == .smartOffset || dx > 2.5 || dy > 2.5
 
+        // Measure actual pixel parallax between the physical cursor and its magnified image inside the lens.
+        let projectedCursor = projectedScreenPoint(for: clampedCursor, sourceRect: sourceRect, lensFrame: lensFrame)
+        let parallaxError = hypot(projectedCursor.x - clampedCursor.x, projectedCursor.y - clampedCursor.y)
+
         let showCrosshair: Bool
         if isPinned {
             showCrosshair = false
@@ -217,7 +297,9 @@ public enum MagnifierGeometry {
             case .always:
                 showCrosshair = !hoveringPanel
             case .auto:
-                showCrosshair = !hoveringPanel && isOffset
+                // Only draw an artificial reticle when the magnified target is actually displaced from
+                // the real hardware cursor (e.g., `smartOffset` mode); zero-parallax centered mode needs no duplicate cursor!
+                showCrosshair = !hoveringPanel && (config.placement == .smartOffset || parallaxError > 1.5)
             }
         }
 

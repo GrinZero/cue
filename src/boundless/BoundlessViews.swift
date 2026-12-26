@@ -972,8 +972,8 @@ struct OpticsDeckView: View {
 
                 Label(
                     viewModel.magnifier.config.enabled
-                        ? (viewModel.magnifier.config.pinned ? "已钉原地 · 鼠标可自由点击 · \(viewModel.magnifier.targetFPS)Hz" : "按住 Fn/上侧键 + 滚轮调大小/收起 · \(viewModel.magnifier.targetFPS)Hz")
-                        : "按住 Fn / 上侧键 + 滚轮上推，零点击即开视窗",
+                        ? (viewModel.magnifier.config.pinned ? "已钉原地 · ESC / Fn+右键秒关 · \(viewModel.magnifier.targetFPS)Hz" : "ESC / Fn+右键秒关 · Fn+滚轮调大小/收起 · \(viewModel.magnifier.targetFPS)Hz")
+                        : "按住 Fn / 上侧键 + 滚轮上推即开，ESC / Fn+右键秒关",
                     systemImage: viewModel.magnifier.config.enabled ? "checkmark.shield" : "computermouse"
                 )
                 .font(.system(size: 10, weight: .medium))

@@ -35,6 +35,19 @@ struct FnWheelScrollDecision: Equatable, Sendable {
     let triggeredFirstWheelInHold: Bool
 }
 
+/// Output of evaluating `.rightMouseDown` / `.rightMouseUp` for `Fn / btn 4 + right-click` instant magnifier dismiss.
+struct FnRightClickCancelDecision: Equatable, Sendable {
+    let consumeEvent: Bool
+    let shouldCancelMagnifier: Bool
+    let triggeredFirstGestureInHold: Bool
+}
+
+/// Output of evaluating `ESC` (`keyCode 53`) when the magnifier is open vs closed.
+struct EscapeCancelDecision: Equatable, Sendable {
+    let consumeEvent: Bool
+    let shouldCancelMagnifier: Bool
+}
+
 /// Pure, unit-testable state machine for zero-click `Fn` (physical `keyCode 63 / .maskSecondaryFn` OR mouse `btn 4`)
 /// + scroll wheel control of the reading magnifier, with Natural/Traditional scroll normalization,
 /// trackpad momentum filtering, and synthetic `Tap Enter` suppression after quick `btn 4 + wheel`.
@@ -51,6 +64,8 @@ final class FnWheelGestureState: @unchecked Sendable {
     private var continuousAccumulator: Double = 0.0
     private var suppressTapEnterUntil: TimeInterval = 0.0
     private var pendingSuppressedReturnKeyUp = false
+    private var pendingSuppressedRightMouseUp = false
+    private var pendingSuppressedEscapeKeyUp = false
     private var upDownAt: TimeInterval?
 
     var isHoldActive: Bool {
@@ -233,6 +248,93 @@ final class FnWheelGestureState: @unchecked Sendable {
         pendingSuppressedReturnKeyUp = false
     }
 
+    /// Handles `Fn / mouse btn 4 + right-click` instant magnifier dismiss.
+    /// Swallows BOTH `.rightMouseDown` and matching `.rightMouseUp` when active so no context menu pops up,
+    /// and marks the hold gesture used so releasing `Fn / btn 4` neither starts voice dictation nor leaks Tap Enter.
+    func handleRightMouseButton(
+        isDown: Bool,
+        hasSecondaryFnFlag: Bool,
+        isMagnifierEnabled: Bool
+    ) -> FnRightClickCancelDecision {
+        lock.lock()
+        defer { lock.unlock() }
+
+        if fnImplicitFromFlag && !hasSecondaryFnFlag {
+            fnKeyDown = false
+            fnImplicitFromFlag = false
+            if !upButtonDown {
+                wheelUsedDuringHold = false
+                continuousAccumulator = 0.0
+            }
+        }
+
+        if isDown {
+            let holdActive = (fnKeyDown || upButtonDown || hasSecondaryFnFlag) && !chordActive
+            guard isMagnifierEnabled && holdActive else {
+                return FnRightClickCancelDecision(
+                    consumeEvent: false,
+                    shouldCancelMagnifier: false,
+                    triggeredFirstGestureInHold: false
+                )
+            }
+            if hasSecondaryFnFlag && !fnKeyDown {
+                fnKeyDown = true
+                fnImplicitFromFlag = true
+            }
+            let isFirst = !wheelUsedDuringHold
+            wheelUsedDuringHold = true
+            pendingSuppressedRightMouseUp = true
+            return FnRightClickCancelDecision(
+                consumeEvent: true,
+                shouldCancelMagnifier: true,
+                triggeredFirstGestureInHold: isFirst
+            )
+        } else {
+            if pendingSuppressedRightMouseUp {
+                pendingSuppressedRightMouseUp = false
+                return FnRightClickCancelDecision(
+                    consumeEvent: true,
+                    shouldCancelMagnifier: false,
+                    triggeredFirstGestureInHold: false
+                )
+            }
+            return FnRightClickCancelDecision(
+                consumeEvent: false,
+                shouldCancelMagnifier: false,
+                triggeredFirstGestureInHold: false
+            )
+        }
+    }
+
+    /// Handles `ESC` (`keyCode 53`) strictly when the magnifier is enabled (`isMagnifierEnabled == true`).
+    /// Consumes `keyDown`, any key-repeat while still held, and matching `keyUp` so the underlying app never sees it.
+    /// When the magnifier is closed (`isMagnifierEnabled == false`), `ESC` passes through 100% untouched.
+    func handleEscapeKey(
+        isKeyDown: Bool,
+        isAutoRepeat: Bool,
+        isMagnifierEnabled: Bool
+    ) -> EscapeCancelDecision {
+        lock.lock()
+        defer { lock.unlock() }
+
+        if isKeyDown {
+            if isAutoRepeat && pendingSuppressedEscapeKeyUp {
+                return EscapeCancelDecision(consumeEvent: true, shouldCancelMagnifier: false)
+            }
+            guard isMagnifierEnabled else {
+                return EscapeCancelDecision(consumeEvent: false, shouldCancelMagnifier: false)
+            }
+            pendingSuppressedEscapeKeyUp = true
+            return EscapeCancelDecision(consumeEvent: true, shouldCancelMagnifier: true)
+        } else {
+            if pendingSuppressedEscapeKeyUp {
+                pendingSuppressedEscapeKeyUp = false
+                return EscapeCancelDecision(consumeEvent: true, shouldCancelMagnifier: false)
+            }
+            return EscapeCancelDecision(consumeEvent: false, shouldCancelMagnifier: false)
+        }
+    }
+
     func resetAll() {
         lock.lock()
         defer { lock.unlock() }
@@ -244,6 +346,8 @@ final class FnWheelGestureState: @unchecked Sendable {
         continuousAccumulator = 0.0
         suppressTapEnterUntil = 0.0
         pendingSuppressedReturnKeyUp = false
+        pendingSuppressedRightMouseUp = false
+        pendingSuppressedEscapeKeyUp = false
         upDownAt = nil
     }
 }
@@ -440,6 +544,12 @@ final class SidecarCoordinator: @unchecked Sendable {
     var onMagnifierIntent: ((MagnifierVoiceIntent) -> String)?
     /// Optional zero-click `Fn` (or mouse `btn 4`) + scroll wheel handler (`steps > 0` open/enlarge, `steps < 0` shrink/close).
     var onFnScrollWheel: ((Int) -> Void)?
+    /// Lock-free / fast check whether the optical magnifier is currently open (used by `CGEventTap` for conditional ESC & Fn+right-click cancel).
+    var isMagnifierEnabledProvider: (() -> Bool)?
+    /// Immediate magnifier dismiss callback invoked from `CGEventTap` (`"esc"` or `"fn_right_click"`).
+    var onQuickCancelMagnifier: ((String) -> Void)?
+    /// High-frequency Quartz pointer location callback (`CGEvent.location`, top-left origin) while magnifier is open.
+    var onCursorQuartzLocation: ((CGPoint) -> Void)?
     /// Notifies Boundless UI about live Fn listening state & transient intent pulse.
     var onVoiceActivityChanged: ((Bool, String?) -> Void)?
 
@@ -694,18 +804,28 @@ final class SidecarCoordinator: @unchecked Sendable {
         // Listens to BOTH mouse side buttons (`otherMouseDown` / `otherMouseUp`, btn 3 & 4)
         // AND keyboard/synthetic `Fn` (`flagsChanged` / `keyDown` / `keyUp`, keyCode == 63).
         // Middle button (`buttonNumber == 2`) is passed through immediately on line 1 with zero work!
-        let mask: CGEventMask =
-            (1 << CGEventType.flagsChanged.rawValue) |
-            (1 << CGEventType.keyDown.rawValue) |
-            (1 << CGEventType.keyUp.rawValue) |
-            (1 << CGEventType.otherMouseDown.rawValue) |
-            (1 << CGEventType.otherMouseUp.rawValue) |
-            (1 << CGEventType.scrollWheel.rawValue)
+        let eventTypes: [CGEventType] = [
+            .flagsChanged,
+            .keyDown,
+            .keyUp,
+            .mouseMoved,
+            .leftMouseDragged,
+            .rightMouseDragged,
+            .otherMouseDragged,
+            .rightMouseDown,
+            .rightMouseUp,
+            .otherMouseDown,
+            .otherMouseUp,
+            .scrollWheel,
+        ]
+        let mask: CGEventMask = eventTypes.reduce(0) { acc, eventType in
+            acc | (CGEventMask(1) << CGEventMask(eventType.rawValue))
+        }
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
 
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
             // IRON RULE: Middle mouse button (buttonNumber == 2) MUST pass through immediately untouched!
-            if type == .otherMouseDown || type == .otherMouseUp {
+            if type == .otherMouseDown || type == .otherMouseUp || type == .otherMouseDragged {
                 if event.getIntegerValueField(.mouseEventButtonNumber) == 2 {
                     return Unmanaged.passUnretained(event)
                 }
@@ -798,7 +918,8 @@ final class SidecarCoordinator: @unchecked Sendable {
 
     // MARK: - Event Tap Callback (Dual-Signal: Mouse btn 3/4 + Fn 63 + Fn-Wheel Magnifier)
 
-    /// Returns `true` when the event should be consumed (ONLY for Fn/btn4 + scrollWheel and suppressed Tap Enter).
+    /// Returns `true` when the event should be consumed (ONLY for Fn/btn4 + scrollWheel, Fn/btn4 + right-click dismiss,
+    /// conditional ESC dismiss while magnifier is open, and suppressed Tap Enter).
     private func handleTapEvent(type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             SidecarLogger.shared.warn("CGEventTap disabled (\(type.rawValue)); resetting state and re-enabling...")
@@ -811,8 +932,46 @@ final class SidecarCoordinator: @unchecked Sendable {
             return false
         }
 
-        // 0. Zero-click Fn / mouse btn 4 + scroll wheel magnifier control (swallows wheel event only while held)
+        // 0A. High-frequency zero-lag pointer sync (always passthrough; zero work when magnifier is off!)
+        if type == .mouseMoved || type == .leftMouseDragged || type == .rightMouseDragged || type == .otherMouseDragged {
+            if isMagnifierEnabledProvider?() == true {
+                onCursorQuartzLocation?(event.location)
+            }
+            return false
+        }
+
+        // 0B. Single-hand instant cancel: hold Fn / mouse btn 4 + right-click while magnifier is open
+        // Swallows BOTH rightMouseDown and matching rightMouseUp so no context menu pops up!
+        if type == .rightMouseDown || type == .rightMouseUp {
+            let isDown = (type == .rightMouseDown)
+            let hasFnFlag = event.flags.contains(.maskSecondaryFn)
+            let magEnabled = isMagnifierEnabledProvider?() ?? false
+            let decision = wheelGestureState.handleRightMouseButton(
+                isDown: isDown,
+                hasSecondaryFnFlag: hasFnFlag,
+                isMagnifierEnabled: magEnabled
+            )
+            if decision.triggeredFirstGestureInHold {
+                markActiveSessionsWheelGestureUsed()
+                cancelUpHoldTimer()
+                rightPathASR.cancelAllSessions()
+                DispatchQueue.main.async { [weak self] in
+                    self?.onVoiceActivityChanged?(false, nil)
+                }
+            }
+            if decision.shouldCancelMagnifier {
+                SidecarLogger.shared.info("Quick-cancelled magnifier via Fn/btn 4 + right-click")
+                onQuickCancelMagnifier?("fn_right_click")
+            }
+            return decision.consumeEvent
+        }
+
+        // 0C. Zero-click Fn / mouse btn 4 + scroll wheel magnifier control (swallows wheel event only while held)
         if type == .scrollWheel {
+            let magEnabled = isMagnifierEnabledProvider?() ?? false
+            if magEnabled {
+                onCursorQuartzLocation?(event.location)
+            }
             guard let wheelHandler = onFnScrollWheel else { return false }
             let hasFnFlag = event.flags.contains(.maskSecondaryFn)
             guard wheelGestureState.isHoldActive || hasFnFlag else { return false }
@@ -833,6 +992,8 @@ final class SidecarCoordinator: @unchecked Sendable {
                 hasSecondaryFnFlag: hasFnFlag
             )
             guard decision.consumeEvent else { return false }
+
+            onCursorQuartzLocation?(event.location)
 
             if decision.triggeredFirstWheelInHold {
                 markActiveSessionsWheelGestureUsed()
@@ -866,13 +1027,32 @@ final class SidecarCoordinator: @unchecked Sendable {
             return false
         }
 
-        // 2. Suppress synthetic Tap Enter (keyCode 36) emitted by mouse daemon immediately after quick btn 4 + wheel
+        // 2. Conditional ESC (keyCode 53) instant dismiss ONLY when magnifier is open (100% passthrough when closed!)
+        //    and suppress synthetic Tap Enter (keyCode 36) emitted immediately after quick btn 4 + wheel/right-click.
         if type == .keyDown || type == .keyUp {
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-            if keyCode == 36 {
+            if keyCode == 53 {
+                let hasSystemModifiers = !event.flags.intersection([.maskCommand, .maskControl, .maskAlternate]).isEmpty
+                if !hasSystemModifiers {
+                    let isAutoRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+                    let magEnabled = isMagnifierEnabledProvider?() ?? false
+                    let escDecision = wheelGestureState.handleEscapeKey(
+                        isKeyDown: type == .keyDown,
+                        isAutoRepeat: isAutoRepeat,
+                        isMagnifierEnabled: magEnabled
+                    )
+                    if escDecision.shouldCancelMagnifier {
+                        SidecarLogger.shared.info("Quick-cancelled magnifier via ESC (swallowed)")
+                        onQuickCancelMagnifier?("esc")
+                    }
+                    if escDecision.consumeEvent {
+                        return true
+                    }
+                }
+            } else if keyCode == 36 {
                 let now = ProcessInfo.processInfo.systemUptime
                 if wheelGestureState.shouldSuppressReturnKey(isKeyDown: type == .keyDown, now: now) {
-                    SidecarLogger.shared.info("Suppressed synthetic Tap Enter after btn 4 + wheel gesture")
+                    SidecarLogger.shared.info("Suppressed synthetic Tap Enter after btn 4 magnifier gesture")
                     return true
                 }
             } else if keyCode != 63 && type == .keyDown {
@@ -1344,8 +1524,9 @@ final class SidecarCoordinator: @unchecked Sendable {
             }
 
             // 3.5 Check built-in Boundless Magnifier voice intents (when handler is wired)
+            let magnifierCurrentlyEnabled = self.isMagnifierEnabledProvider?() ?? false
             if let magHandler = self.onMagnifierIntent,
-               let magMatch = MagnifierVoiceIntentMatcher.match(utterance) {
+               let magMatch = MagnifierVoiceIntentMatcher.match(utterance, magnifierEnabled: magnifierCurrentlyEnabled) {
                 var actionKind = "pass"
                 var actionResult = "放大镜语音意图"
                 if session.snapshot.inTextField && stabilized.status != .confirmed {

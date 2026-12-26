@@ -64,7 +64,7 @@ public enum MagnifierVoiceIntent: String, Codable, Equatable, CaseIterable, Send
     public var sampleTriggers: [String] {
         switch self {
         case .enable: return ["打开放大镜", "开启放大镜", "看不清放大一下"]
-        case .disable: return ["关闭放大镜", "关掉放大镜", "收起放大镜"]
+        case .disable: return ["关闭放大镜", "关掉放大镜", "收起放大镜", "取消", "关掉", "收起"]
         case .toggle: return ["放大镜", "切换放大镜"]
         case .enlargeArea: return ["放大一点", "区域大一点", "这块大一点", "再大一圈"]
         case .shrinkArea: return ["小一点", "区域小一点", "缩小一点"]
@@ -164,8 +164,16 @@ public enum MagnifierVoiceIntentMatcher {
         ], 0.93),
     ]
 
+    /// Short, context-dependent dismiss utterances that ONLY trigger `.disable` when the magnifier is currently open
+    /// (`magnifierEnabled == true`), so ordinary dictation when the lens is closed is never hijacked.
+    private static let activeOnlyDisablePhrases: Set<String> = [
+        "取消", "关掉", "关了", "关闭", "收起", "收起来", "关上", "隐藏", "退出",
+        "不要了", "不用了", "关掉它", "dismiss", "cancel", "close",
+    ]
+
     /// Matches a short, unambiguous magnifier voice command. Returns `nil` for ordinary speech.
-    public static func match(_ rawText: String) -> MagnifierIntentMatch? {
+    /// When `magnifierEnabled` is `true`, concise dismiss phrases like "取消" / "关掉" / "收起" also match `.disable`.
+    public static func match(_ rawText: String, magnifierEnabled: Bool = false) -> MagnifierIntentMatch? {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
@@ -190,6 +198,9 @@ public enum MagnifierVoiceIntentMatcher {
         }
         if lower == "别钉了" || lower == "不钉了" {
             return MagnifierIntentMatch(intent: .unpin, confidence: 0.96, matchedPhrase: core)
+        }
+        if magnifierEnabled && activeOnlyDisablePhrases.contains(lower) {
+            return MagnifierIntentMatch(intent: .disable, confidence: 0.96, matchedPhrase: core)
         }
 
         // Check negation, failure status, and internal punctuation on stripped core.

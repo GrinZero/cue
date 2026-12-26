@@ -279,6 +279,18 @@ final class BoundlessViewModel: ObservableObject {
             self.magnifier = self.magnifierEngine.handleFnWheelStepsSync(steps)
         }
 
+        coordinator.isMagnifierEnabledProvider = { [weak self] in
+            self?.magnifierEngine.isEnabledThreadSafe ?? false
+        }
+
+        coordinator.onQuickCancelMagnifier = { [weak self] reason in
+            self?.magnifierEngine.quickCancelFromEventTap(reason: reason)
+        }
+
+        coordinator.onCursorQuartzLocation = { [weak self] quartzPoint in
+            self?.magnifierEngine.updateCursorFromQuartzEvent(quartzPoint)
+        }
+
         magnifierEngine.onWheelFeedback = { [weak self] msg in
             DispatchQueue.main.async {
                 self?.triggerPulse(msg, amber: false, duration: 1.6)
@@ -485,7 +497,7 @@ final class BoundlessViewModel: ObservableObject {
             return
         }
 
-        if let magMatch = MagnifierVoiceIntentMatcher.match(trimmed) {
+        if let magMatch = MagnifierVoiceIntentMatcher.match(trimmed, magnifierEnabled: magnifier.config.enabled) {
             playgroundResult = UnifiedPlaygroundEvaluation(
                 inputText: trimmed,
                 isMagnifierIntent: true,

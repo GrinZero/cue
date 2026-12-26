@@ -16,11 +16,19 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     private let lensController = BoundlessLensWindowController()
     private let hotkeyManager = MagnifierHotkeyManager()
 
+    private let stateLock = NSLock()
+    private var enabledThreadSafeFlag: Bool = false
+    private var pendingQuartzCursor: CGPoint?
+    private var pendingCursorDispatchScheduled: Bool = false
+
     private var config: MagnifierConfig
     private var refreshController = AdaptiveRefreshController()
     private var trackingTimer: DispatchSourceTimer?
+    private var screenParamsObserver: NSObjectProtocol?
     private var saveWorkItem: DispatchWorkItem?
 
+    private var cachedDisplays: [DisplayDescriptor] = []
+    private var cachedPrimaryDisplayHeight: CGFloat = CGDisplayBounds(CGMainDisplayID()).height
     private var latestSurface: IOSurface?
     private var latestSurfaceDisplayID: CGDirectDisplayID = 0
     private var activeDisplay: DisplayDescriptor = DisplayDescriptor(
@@ -51,6 +59,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         var sanitized = config
         sanitized.sanitize()
         self.config = sanitized
+        self.enabledThreadSafeFlag = sanitized.enabled
         self.configPath = configPath
         self.lockPath = lockPath
         self.port = port
@@ -58,8 +67,26 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         wireCallbacks()
     }
 
+    /// Lock-protected, main-thread-deadlock-free enabled state for fast checks inside `CGEventTap`.
+    public var isEnabledThreadSafe: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return enabledThreadSafeFlag
+    }
+
     public func start() {
         dispatchPrecondition(condition: .onQueue(.main))
+        refreshCachedDisplaysOnMain()
+        if screenParamsObserver == nil {
+            screenParamsObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.refreshCachedDisplaysOnMain()
+                self?.tickTracking(forceRedraw: true)
+            }
+        }
         hotkeyManager.registerAll()
         startTrackingLoop()
         tickTracking(forceRedraw: true)
@@ -69,10 +96,64 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     public func stop() {
         trackingTimer?.cancel()
         trackingTimer = nil
+        if let obs = screenParamsObserver {
+            NotificationCenter.default.removeObserver(obs)
+            screenParamsObserver = nil
+        }
         saveWorkItem?.cancel()
+        setEnabledThreadSafeFlag(false)
         hotkeyManager.unregisterAll()
         captureEngine.stop()
         lensController.hide()
+    }
+
+    /// High-frequency pointer tracking hook called from `CGEventTap` (`mouseMoved`, `*MouseDragged`, `scrollWheel`).
+    /// Coalesces rapid hardware events without ever blocking the event tap, converting Quartz top-left coordinates
+    /// into AppKit bottom-left screen coordinates and updating window + GPU `contentsRect` immediately.
+    public func updateCursorFromQuartzEvent(_ quartzPoint: CGPoint) {
+        stateLock.lock()
+        guard enabledThreadSafeFlag else {
+            stateLock.unlock()
+            return
+        }
+        pendingQuartzCursor = quartzPoint
+        let shouldDispatch = !pendingCursorDispatchScheduled
+        if shouldDispatch {
+            pendingCursorDispatchScheduled = true
+        }
+        stateLock.unlock()
+
+        if shouldDispatch {
+            DispatchQueue.main.async { [weak self] in
+                self?.flushPendingQuartzCursorOnMain()
+            }
+        }
+    }
+
+    /// Immediate thread-safe dismiss triggered from `CGEventTap` (`ESC` or `Fn/btn 4 + right-click`).
+    /// Clears `isEnabledThreadSafe` synchronously so a follow-up `ESC` passes straight through to underlying apps,
+    /// while preserving the user's configured `820×520` reading pane size.
+    public func quickCancelFromEventTap(reason: String) {
+        stateLock.lock()
+        let wasEnabled = enabledThreadSafeFlag
+        enabledThreadSafeFlag = false
+        pendingQuartzCursor = nil
+        stateLock.unlock()
+        guard wasEnabled else { return }
+
+        DispatchQueue.main.async { [weak self] in
+            self?.quickCancelOnMain(reason: reason)
+        }
+    }
+
+    @discardableResult
+    public func quickCancelSync(reason: String) -> MagnifierRuntimeSnapshot {
+        let runner: () -> MagnifierRuntimeSnapshot = {
+            self.quickCancelOnMain(reason: reason)
+            return self.buildSnapshotOnMain()
+        }
+        if Thread.isMainThread { return runner() }
+        return DispatchQueue.main.sync(execute: runner)
     }
 
     // MARK: - Thread-Safe Public API
@@ -146,56 +227,49 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     }
 
     /// Handles zero-click `Fn` (or mouse `btn 4`) + scroll wheel steps:
-    /// - `steps > 0`: opens immediately at cursor if closed; otherwise smoothly enlarges reading pane.
-    /// - `steps < 0`: shrinks reading pane; once at minimum threshold, continuing to scroll back closes it smoothly.
+    /// - `steps > 0`: opens immediately at cursor if closed (restoring `820×520` if previously compact); otherwise enlarges.
+    /// - `steps < 0`: shrinks briskly; once at close threshold, smoothly closes AND restores `820×520` so it never sticks tiny.
     @discardableResult
     public func handleFnWheelStepsSync(_ steps: Int) -> MagnifierRuntimeSnapshot {
         let runner: () -> MagnifierRuntimeSnapshot = {
             guard steps != 0 else { return self.buildSnapshotOnMain() }
-            if steps > 0 {
-                if !self.config.enabled {
-                    var next = self.config
-                    next.enabled = true
-                    next.pinned = false
-                    if steps > 1 {
-                        next.stepAreaProportional(steps: steps - 1)
-                    }
-                    self.applyPatchOnMain(
-                        MagnifierConfigPatch(
-                            enabled: true,
-                            lensWidth: next.lensWidth,
-                            lensHeight: next.lensHeight,
-                            pinned: false
-                        ),
-                        flashLens: true
-                    )
-                    let snap = self.buildSnapshotOnMain()
-                    self.onWheelFeedback?("◎ 视窗已开启 · \(snap.config.formattedSize)")
-                    return snap
-                } else {
-                    var next = self.config
-                    next.stepAreaProportional(steps: steps)
-                    self.applyPatchOnMain(
-                        MagnifierConfigPatch(lensWidth: next.lensWidth, lensHeight: next.lensHeight),
-                        flashLens: true
-                    )
-                    return self.buildSnapshotOnMain()
-                }
-            } else {
-                guard self.config.enabled else { return self.buildSnapshotOnMain() }
-                if self.config.isAtMinimumArea {
-                    self.applyPatchOnMain(MagnifierConfigPatch(enabled: false, pinned: false), flashLens: false)
-                    let snap = self.buildSnapshotOnMain()
-                    self.onWheelFeedback?("◎ 视窗已收起")
-                    return snap
-                }
-                var next = self.config
-                next.stepAreaProportional(steps: steps)
+            var next = self.config
+            let outcome = next.applyFnWheelSteps(steps)
+            switch outcome {
+            case .noChange:
+                return self.buildSnapshotOnMain()
+            case .opened:
+                self.applyPatchOnMain(
+                    MagnifierConfigPatch(
+                        enabled: true,
+                        lensWidth: next.lensWidth,
+                        lensHeight: next.lensHeight,
+                        pinned: false
+                    ),
+                    flashLens: true
+                )
+                let snap = self.buildSnapshotOnMain()
+                self.onWheelFeedback?("◎ 视窗已开启 · \(snap.config.formattedSize)")
+                return snap
+            case .resized:
                 self.applyPatchOnMain(
                     MagnifierConfigPatch(lensWidth: next.lensWidth, lensHeight: next.lensHeight),
                     flashLens: true
                 )
                 return self.buildSnapshotOnMain()
+            case .closedAndRestoredStandardSize:
+                self.applyPatchOnMain(
+                    MagnifierConfigPatch(
+                        enabled: false,
+                        lensWidth: next.lensWidth,
+                        lensHeight: next.lensHeight,
+                        pinned: false
+                    ),
+                    flashLens: false
+                )
+                let snap = self.buildSnapshotOnMain()
+                self.onWheelFeedback?("◎ 视窗已收起")
+                return snap
             }
         }
         if Thread.isMainThread { return runner() }
@@ -352,6 +426,8 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
                 self.latestSurfaceDisplayID = displayID
                 if self.config.enabled {
                     self.lensController.updateSurface(surface)
+                    // Sync with freshest cursor without re-triggering stream reconfigure or snapshot spam.
+                    self.tickTracking(forceRedraw: false)
                     if let layout = self.lastLayout {
                         self.lensController.applyLayout(layout, config: self.config)
                     }
@@ -404,9 +480,36 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         }
     }
 
+    private func setEnabledThreadSafeFlag(_ enabled: Bool) {
+        stateLock.lock()
+        enabledThreadSafeFlag = enabled
+        if !enabled {
+            pendingQuartzCursor = nil
+        }
+        stateLock.unlock()
+    }
+
+    private func quickCancelOnMain(reason: String) {
+        guard config.enabled else {
+            setEnabledThreadSafeFlag(false)
+            return
+        }
+        let restoreStandard = config.isAtWheelCloseThreshold
+        let patch = MagnifierConfigPatch(
+            enabled: false,
+            lensWidth: restoreStandard ? MagnifierConfig.defaultWidth : nil,
+            lensHeight: restoreStandard ? MagnifierConfig.defaultHeight : nil,
+            pinned: false
+        )
+        applyPatchOnMain(patch, flashLens: false)
+        onWheelFeedback?("◎ 视窗已关闭")
+        _ = reason
+    }
+
     private func applyPatchOnMain(_ patch: MagnifierConfigPatch, flashLens: Bool) {
         let wasEnabled = config.enabled
         patch.apply(to: &config)
+        setEnabledThreadSafeFlag(config.enabled)
         scheduleConfigSave()
 
         let now = ProcessInfo.processInfo.systemUptime
@@ -460,21 +563,58 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         timer.resume()
     }
 
-    private func tickTracking(forceRedraw: Bool) {
+    private func flushPendingQuartzCursorOnMain() {
+        stateLock.lock()
+        let quartzPt = pendingQuartzCursor
+        pendingQuartzCursor = nil
+        pendingCursorDispatchScheduled = false
+        stateLock.unlock()
+
+        guard config.enabled, let qpt = quartzPt else { return }
+        if cachedDisplays.isEmpty {
+            refreshCachedDisplaysOnMain()
+        }
+        let appKitPt = MagnifierGeometry.appKitPoint(
+            fromQuartz: qpt,
+            primaryDisplayHeight: cachedPrimaryDisplayHeight
+        )
+        tickTracking(forceRedraw: false, cursorOverride: appKitPt)
+    }
+
+    private func refreshCachedDisplaysOnMain() {
+        let displays = Self.currentDisplays()
+        if !displays.isEmpty {
+            cachedDisplays = displays
+        }
+        let mainID = CGMainDisplayID()
+        if let primary = cachedDisplays.first(where: { $0.displayID == mainID }) ?? cachedDisplays.first {
+            cachedPrimaryDisplayHeight = primary.frame.height
+        } else {
+            let bounds = CGDisplayBounds(mainID)
+            if bounds.height > 1 {
+                cachedPrimaryDisplayHeight = bounds.height
+            }
+        }
+    }
+
+    private func tickTracking(forceRedraw: Bool, cursorOverride: CGPoint? = nil) {
         let now = ProcessInfo.processInfo.systemUptime
         let effectiveCursor: CGPoint
         if let overridePt = previewOverridePoint, now < previewOverrideUntil {
             effectiveCursor = overridePt
         } else {
             previewOverridePoint = nil
-            effectiveCursor = NSEvent.mouseLocation
+            effectiveCursor = cursorOverride ?? NSEvent.mouseLocation
         }
         let cursor = config.pinned ? (config.pinnedCenter ?? effectiveCursor) : effectiveCursor
-        let displays = Self.currentDisplays()
+        if cachedDisplays.isEmpty || forceRedraw {
+            refreshCachedDisplaysOnMain()
+        }
+        let displays = cachedDisplays
         guard !displays.isEmpty else { return }
 
         let (tierChanged, tier) = refreshController.tick(
-            cursor: config.pinned ? (config.pinnedCenter ?? effectiveCursor) : effectiveCursor,
+            cursor: cursor,
             enabled: config.enabled,
             now: now
         )
@@ -493,7 +633,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
             return
         }
 
-        let moved = hypot(cursor.x - lastCursor.x, cursor.y - lastCursor.y) > 0.25
+        let moved = hypot(cursor.x - lastCursor.x, cursor.y - lastCursor.y) > 0.1
         guard moved || forceRedraw || tierChanged else { return }
         lastCursor = cursor
 

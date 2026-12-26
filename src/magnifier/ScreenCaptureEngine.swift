@@ -288,7 +288,8 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
         cfg.queueDepth = 4
         cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, targetFPS)))
 
-        Task.detached(priority: .utility) {
+        let priority: TaskPriority = (targetFPS >= 30) ? .userInitiated : .utility
+        Task.detached(priority: priority) {
             try? await liveStream.updateConfiguration(cfg)
         }
     }
