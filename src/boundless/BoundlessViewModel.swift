@@ -285,7 +285,10 @@ final class BoundlessViewModel: ObservableObject {
 
         coordinator.onFnScrollWheel = { [weak self] steps in
             guard let self = self else { return }
-            self.magnifier = self.magnifierEngine.handleFnWheelStepsSync(steps)
+            let snap = self.magnifierEngine.handleFnWheelStepsSync(steps)
+            if self.magnifier != snap {
+                self.magnifier = snap
+            }
         }
 
         coordinator.isMagnifierEnabledProvider = { [weak self] in
@@ -316,7 +319,8 @@ final class BoundlessViewModel: ObservableObject {
 
         magnifierEngine.onSnapshotChanged = { [weak self] snap in
             DispatchQueue.main.async {
-                self?.magnifier = snap
+                guard let self = self, self.magnifier != snap else { return }
+                self.magnifier = snap
             }
         }
 
@@ -326,6 +330,8 @@ final class BoundlessViewModel: ObservableObject {
             }
         }
     }
+
+    private var isRefreshingHealth: Bool = false
 
     private func startHealthRefreshTimer() {
         healthTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
@@ -337,8 +343,22 @@ final class BoundlessViewModel: ObservableObject {
     }
 
     public func refreshHealth() {
-        health = coordinator.buildHealthSnapshot(port: port)
+        guard !isRefreshingHealth else { return }
+        isRefreshingHealth = true
+        let coord = coordinator
+        let p = port
         reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // Run IORegistry + libproc process enumeration strictly off the main thread so magnifier frames never stutter!
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let nextHealth = coord.buildHealthSnapshot(port: p)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isRefreshingHealth = false
+                if self.health != nextHealth {
+                    self.health = nextHealth
+                }
+            }
+        }
     }
 
     // MARK: - Orb Display Mode & Peek

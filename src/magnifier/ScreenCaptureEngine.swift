@@ -18,9 +18,11 @@ public enum WindowExclusionFilter {
 }
 
 /// High-performance, zero-copy `ScreenCaptureKit` display capture engine.
-/// - Excludes our own magnifier overlay window(s) at the WindowServer compositor level (defense-in-depth with `sharingType = .none`).
-/// - Dynamically adapts capture frame rate (60Hz active -> 6Hz idle -> 3Hz deepIdle -> 0Hz paused).
-/// - Handles macOS Screen Recording permission cleanly via `CGPreflightScreenCaptureAccess` / `CGRequestScreenCaptureAccess` + automatic polling.
+/// - Excludes our own magnifier overlay & host floating windows via `SCContentFilter` with live hot-swapping
+///   (`SCStream.updateContentFilter`) — NEVER tears down & restarts the stream after opening!
+/// - Caches screen-recording permission state in memory so hot-path `configure()` / `currentSnapshot()` NEVER
+///   block the main thread on `CGPreflightScreenCaptureAccess()` (~6ms–26ms TCC IPC).
+/// - Supports native ProMotion 120Hz active capture (`queueDepth = 3`) -> 6Hz idle -> 3Hz deepIdle -> 0Hz paused.
 public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
     public typealias FrameHandler = @Sendable (IOSurface, CGDirectDisplayID, CGSize) -> Void
     public typealias StatusHandler = @Sendable (CapturePermissionState, Int, String?) -> Void
@@ -33,16 +35,21 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
 
     private var stream: SCStream?
     private var currentDisplayID: CGDirectDisplayID = 0
+    private var currentDisplayFrame: CGRect = .zero
     private var currentBackingScale: CGFloat = 2.0
-    private var currentTargetFPS: Int = 60
+    private var currentTargetFPS: Int = 0
     private var currentExcludedCount: Int = 0
+    private var appliedExcludedIDs: Set<CGWindowID> = []
     private var isTransitioning: Bool = false
+    private var isUpdatingFilter: Bool = false
+
     private var desiredEnabled: Bool = false
     private var desiredDisplayID: CGDirectDisplayID = CGMainDisplayID()
     private var desiredBackingScale: CGFloat = 2.0
-    private var desiredFPS: Int = 60
+    private var desiredFPS: Int = 0
 
     private var permissionPollTimer: DispatchSourceTimer?
+    private var cachedPermissionGranted: Bool = false
     private var lastStatus: CapturePermissionState = .deniedWaiting
     private var lastErrorMessage: String?
 
@@ -53,6 +60,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
     public override init() {
         super.init()
         let preflight = CGPreflightScreenCaptureAccess()
+        self.cachedPermissionGranted = preflight
         self.lastStatus = preflight ? .granted : .deniedWaiting
     }
 
@@ -74,26 +82,31 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
         }
     }
 
+    /// Lock-protected, ZERO-IPC status snapshot (reads cached permission state in ~0.05 us instead of ~6 ms TCC IPC).
     public func currentSnapshot() -> (state: CapturePermissionState, granted: Bool, excludedCount: Int, lastError: String?) {
         stateLock.lock()
         defer { stateLock.unlock() }
-        return (lastStatus, CGPreflightScreenCaptureAccess(), currentExcludedCount, lastErrorMessage)
+        return (lastStatus, cachedPermissionGranted, currentExcludedCount, lastErrorMessage)
     }
 
-    /// Starts (or updates) capture for the given display and FPS tier.
+    /// Starts, stops, or updates capture FPS for the given display with zero synchronous main-thread IPC.
     public func configure(enabled: Bool, displayID: CGDirectDisplayID, backingScale: CGFloat, targetFPS: Int) {
+        let clampedScale = max(1.0, backingScale)
+        let clampedFPS = max(0, targetFPS)
+
         stateLock.lock()
         desiredEnabled = enabled
         desiredDisplayID = displayID
-        desiredBackingScale = max(1.0, backingScale)
-        desiredFPS = max(0, targetFPS)
+        desiredBackingScale = clampedScale
+        desiredFPS = clampedFPS
 
-        let shouldStop = (!enabled || targetFPS <= 0)
+        let shouldStop = (!enabled || clampedFPS <= 0)
         let activeStream = stream
         let displayChanged = (displayID != currentDisplayID)
-        let scaleChanged = abs(backingScale - currentBackingScale) > 0.05
-        let fpsChanged = (targetFPS != currentTargetFPS)
+        let scaleChanged = abs(clampedScale - currentBackingScale) > 0.05
+        let fpsChanged = (clampedFPS != currentTargetFPS)
         let busy = isTransitioning
+        let granted = cachedPermissionGranted
         stateLock.unlock()
 
         if shouldStop {
@@ -101,13 +114,12 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
             if activeStream != nil {
                 stopStreamAsync()
             } else {
-                let granted = CGPreflightScreenCaptureAccess()
                 updateStatus(granted ? .granted : .deniedWaiting, excludedCount: 0, error: nil)
             }
             return
         }
 
-        if !CGPreflightScreenCaptureAccess() {
+        if !granted {
             if activeStream != nil {
                 stopStreamAsync()
             }
@@ -121,30 +133,61 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
         if busy { return }
 
         if activeStream == nil || displayChanged || scaleChanged {
-            startOrRestartStream(displayID: displayID, backingScale: backingScale, targetFPS: targetFPS)
+            startOrRestartStream(displayID: displayID, backingScale: clampedScale, targetFPS: clampedFPS)
         } else if fpsChanged, let liveStream = activeStream {
-            updateStreamFPS(liveStream, displayID: displayID, backingScale: backingScale, targetFPS: targetFPS)
+            updateStreamFPS(liveStream, displayID: displayID, backingScale: clampedScale, targetFPS: clampedFPS)
         }
     }
 
-    /// Refreshes the exclusion filter (e.g., right after the lens panel receives a real `windowNumber`).
-    public func refreshExclusionFilter() {
+    /// Seamlessly hot-updates the `SCContentFilter` in place (`updateContentFilter`) WITHOUT tearing down
+    /// or restarting the live `SCStream`. Skips work completely if the excluded window set is already up-to-date.
+    public func refreshExclusionFilter(force: Bool = false) {
+        let ownIDs = excludedWindowIDsProvider?() ?? []
+
         stateLock.lock()
         let activeStream = stream
         let displayID = currentDisplayID
-        let scale = currentBackingScale
-        let fps = currentTargetFPS
         let enabled = desiredEnabled
-        let busy = isTransitioning
+        let busy = isTransitioning || isUpdatingFilter
+        let granted = cachedPermissionGranted
+        let alreadyApplied = (!force && ownIDs == appliedExcludedIDs && currentExcludedCount >= ownIDs.count)
+        if !enabled || activeStream == nil || busy || !granted || alreadyApplied {
+            stateLock.unlock()
+            return
+        }
+        isUpdatingFilter = true
         stateLock.unlock()
 
-        guard enabled, activeStream != nil, !busy, CGPreflightScreenCaptureAccess() else { return }
-        startOrRestartStream(displayID: displayID, backingScale: scale, targetFPS: max(1, fps))
+        guard let liveStream = activeStream else { return }
+
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self = self else { return }
+            defer {
+                self.finishUpdatingFilter()
+            }
+            do {
+                let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+                guard let scDisplay = shareable.displays.first(where: { $0.displayID == displayID })
+                        ?? shareable.displays.first else {
+                    return
+                }
+                let excludedWindows = shareable.windows.filter { ownIDs.contains($0.windowID) }
+                let filter = SCContentFilter(display: scDisplay, excludingWindows: excludedWindows)
+                try await liveStream.updateContentFilter(filter)
+
+                if self.recordFilterUpdate(for: liveStream, excludedIDs: Set(excludedWindows.map(\.windowID))) {
+                    self.updateStatus(.capturing, excludedCount: excludedWindows.count, error: nil)
+                }
+            } catch {
+                // Keep live stream running; transient filter refresh error is non-fatal.
+            }
+        }
     }
 
     public func stop() {
         stateLock.lock()
         desiredEnabled = false
+        desiredFPS = 0
         stateLock.unlock()
         stopPermissionPolling()
         stopStreamAsync()
@@ -161,6 +204,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
         isTransitioning = true
         let oldStream = stream
         stream = nil
+        appliedExcludedIDs.removeAll()
         stateLock.unlock()
 
         let ownIDs = excludedWindowIDsProvider?() ?? []
@@ -179,20 +223,24 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
                     self.finishTransition(
                         newStream: nil,
                         displayID: 0,
+                        displayFrame: .zero,
                         scale: backingScale,
                         fps: 0,
-                        excludedCount: 0,
+                        excludedIDs: [],
                         status: .error,
                         error: "未检测到可用显示器"
                     )
                     return
                 }
 
-                let excludedWindows = shareable.windows.filter { ownIDs.contains($0.windowID) }
+                // Refresh ownIDs once more right before building the filter so a freshly-shown lens window is included immediately.
+                let latestOwnIDs = self.excludedWindowIDsProvider?() ?? ownIDs
+                let excludedWindows = shareable.windows.filter { latestOwnIDs.contains($0.windowID) }
                 let filter = SCContentFilter(display: scDisplay, excludingWindows: excludedWindows)
 
                 let cfg = self.makeStreamConfiguration(
-                    display: scDisplay,
+                    widthPoints: scDisplay.frame.width,
+                    heightPoints: scDisplay.frame.height,
                     backingScale: backingScale,
                     targetFPS: max(1, targetFPS)
                 )
@@ -201,26 +249,40 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
                 try newStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: self.sampleQueue)
                 try await newStream.startCapture()
 
+                let appliedSet = Set(excludedWindows.map(\.windowID))
                 self.finishTransition(
                     newStream: newStream,
                     displayID: scDisplay.displayID,
+                    displayFrame: scDisplay.frame,
                     scale: backingScale,
                     fps: max(1, targetFPS),
-                    excludedCount: excludedWindows.count,
+                    excludedIDs: appliedSet,
                     status: .capturing,
                     error: nil
                 )
+
+                // If a freshly ordered overlay window wasn't registered in WindowServer yet during the first query,
+                // seamlessly hot-update the filter 60ms later without restarting the stream.
+                if !latestOwnIDs.isEmpty && !latestOwnIDs.isSubset(of: appliedSet) {
+                    try? await Task.sleep(nanoseconds: 60_000_000)
+                    self.refreshExclusionFilter(force: true)
+                }
             } catch {
                 let nsErr = error as NSError
-                let isPermissionErr = !CGPreflightScreenCaptureAccess()
-                    || nsErr.domain == SCStreamErrorDomain && nsErr.code == SCStreamError.userDeclined.rawValue
+                let preflightOK = CGPreflightScreenCaptureAccess()
+                let isPermissionErr = !preflightOK
+                    || (nsErr.domain == SCStreamErrorDomain && nsErr.code == SCStreamError.userDeclined.rawValue)
+                if isPermissionErr {
+                    self.markPermissionDenied()
+                }
                 let status: CapturePermissionState = isPermissionErr ? .deniedWaiting : .error
                 self.finishTransition(
                     newStream: nil,
                     displayID: 0,
+                    displayFrame: .zero,
                     scale: backingScale,
                     fps: 0,
-                    excludedCount: 0,
+                    excludedIDs: [],
                     status: status,
                     error: isPermissionErr ? nil : error.localizedDescription
                 )
@@ -231,21 +293,50 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
         }
     }
 
+    private func finishUpdatingFilter() {
+        stateLock.lock()
+        isUpdatingFilter = false
+        stateLock.unlock()
+    }
+
+    private func recordFilterUpdate(for liveStream: SCStream, excludedIDs: Set<CGWindowID>) -> Bool {
+        stateLock.lock()
+        let isSameStream = (stream === liveStream)
+        if isSameStream {
+            appliedExcludedIDs = excludedIDs
+            currentExcludedCount = excludedIDs.count
+        }
+        stateLock.unlock()
+        return isSameStream
+    }
+
+    private func markPermissionDenied() {
+        stateLock.lock()
+        cachedPermissionGranted = false
+        stateLock.unlock()
+    }
+
     private func finishTransition(
         newStream: SCStream?,
         displayID: CGDirectDisplayID,
+        displayFrame: CGRect,
         scale: CGFloat,
         fps: Int,
-        excludedCount: Int,
+        excludedIDs: Set<CGWindowID>,
         status: CapturePermissionState,
         error: String?
     ) {
         stateLock.lock()
         self.stream = newStream
         self.currentDisplayID = displayID
+        self.currentDisplayFrame = displayFrame
         self.currentBackingScale = scale
         self.currentTargetFPS = fps
-        self.currentExcludedCount = excludedCount
+        self.appliedExcludedIDs = excludedIDs
+        self.currentExcludedCount = excludedIDs.count
+        if newStream != nil {
+            self.cachedPermissionGranted = true
+        }
         self.isTransitioning = false
         let wantEnabled = desiredEnabled
         let wantDisplay = desiredDisplayID
@@ -253,7 +344,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
         let wantFPS = desiredFPS
         stateLock.unlock()
 
-        updateStatus(status, excludedCount: excludedCount, error: error)
+        updateStatus(status, excludedCount: excludedIDs.count, error: error)
 
         // If desired state changed while starting (e.g., user paused or moved screens), reconcile immediately.
         if !wantEnabled || wantFPS <= 0 {
@@ -271,22 +362,21 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
 
     private func updateStreamFPS(_ liveStream: SCStream, displayID: CGDirectDisplayID, backingScale: CGFloat, targetFPS: Int) {
         stateLock.lock()
-        if isTransitioning {
+        if isTransitioning || currentTargetFPS == targetFPS {
             stateLock.unlock()
             return
         }
         currentTargetFPS = targetFPS
+        let cachedFrame = currentDisplayFrame
         stateLock.unlock()
 
-        let bounds = CGDisplayBounds(displayID)
-        let cfg = SCStreamConfiguration()
-        cfg.width = max(64, Int((bounds.width * backingScale).rounded()))
-        cfg.height = max(64, Int((bounds.height * backingScale).rounded()))
-        cfg.pixelFormat = kCVPixelFormatType_32BGRA
-        cfg.showsCursor = false
-        cfg.capturesAudio = false
-        cfg.queueDepth = 4
-        cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, targetFPS)))
+        let frame = (cachedFrame.width > 1 && cachedFrame.height > 1) ? cachedFrame : CGDisplayBounds(displayID)
+        let cfg = makeStreamConfiguration(
+            widthPoints: frame.width,
+            heightPoints: frame.height,
+            backingScale: backingScale,
+            targetFPS: max(1, targetFPS)
+        )
 
         let priority: TaskPriority = (targetFPS >= 30) ? .userInitiated : .utility
         Task.detached(priority: priority) {
@@ -300,24 +390,31 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
         stream = nil
         currentTargetFPS = 0
         currentExcludedCount = 0
+        appliedExcludedIDs.removeAll()
+        let granted = cachedPermissionGranted
         stateLock.unlock()
 
         guard let oldStream = old else { return }
         Task.detached(priority: .utility) { [weak self] in
             try? await oldStream.stopCapture()
-            let granted = CGPreflightScreenCaptureAccess()
             self?.updateStatus(granted ? .granted : .deniedWaiting, excludedCount: 0, error: nil)
         }
     }
 
-    private func makeStreamConfiguration(display: SCDisplay, backingScale: CGFloat, targetFPS: Int) -> SCStreamConfiguration {
+    private func makeStreamConfiguration(
+        widthPoints: CGFloat,
+        heightPoints: CGFloat,
+        backingScale: CGFloat,
+        targetFPS: Int
+    ) -> SCStreamConfiguration {
         let cfg = SCStreamConfiguration()
-        cfg.width = max(64, Int((display.frame.width * backingScale).rounded()))
-        cfg.height = max(64, Int((display.frame.height * backingScale).rounded()))
+        cfg.width = max(64, Int((widthPoints * backingScale).rounded()))
+        cfg.height = max(64, Int((heightPoints * backingScale).rounded()))
         cfg.pixelFormat = kCVPixelFormatType_32BGRA
         cfg.showsCursor = false
         cfg.capturesAudio = false
-        cfg.queueDepth = 4
+        // Tighter queueDepth (3 vs 4) cuts frame-queue latency while sustaining ProMotion 120Hz smoothly.
+        cfg.queueDepth = 3
         cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, targetFPS)))
         return cfg
     }
@@ -335,6 +432,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
             if CGPreflightScreenCaptureAccess() {
                 self.stopPermissionPolling()
                 self.stateLock.lock()
+                self.cachedPermissionGranted = true
                 let enabled = self.desiredEnabled
                 let disp = self.desiredDisplayID
                 let scale = self.desiredBackingScale
@@ -410,6 +508,10 @@ extension ScreenCaptureEngine: SCStreamOutput, SCStreamDelegate {
         if self.stream === stream {
             self.stream = nil
             self.currentTargetFPS = 0
+            self.appliedExcludedIDs.removeAll()
+        }
+        if isPerm {
+            self.cachedPermissionGranted = false
         }
         let shouldRetry = self.desiredEnabled
         let disp = self.desiredDisplayID

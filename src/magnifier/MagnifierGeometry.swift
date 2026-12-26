@@ -8,17 +8,20 @@ public struct DisplayDescriptor: Equatable, Sendable {
     public let frame: CGRect
     public let visibleFrame: CGRect
     public let backingScaleFactor: CGFloat
+    public let maxRefreshRateHz: Int
 
     public init(
         displayID: CGDirectDisplayID,
         frame: CGRect,
         visibleFrame: CGRect? = nil,
-        backingScaleFactor: CGFloat = 2.0
+        backingScaleFactor: CGFloat = 2.0,
+        maxRefreshRateHz: Int = 60
     ) {
         self.displayID = displayID
         self.frame = frame
         self.visibleFrame = visibleFrame ?? frame
         self.backingScaleFactor = max(1.0, backingScaleFactor)
+        self.maxRefreshRateHz = max(30, min(240, maxRefreshRateHz))
     }
 }
 

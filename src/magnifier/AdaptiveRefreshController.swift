@@ -2,33 +2,57 @@ import Foundation
 import CoreGraphics
 
 /// Energy-aware refresh tier driven by real cursor motion.
+/// Dynamically scales `.active` to native ProMotion 120Hz (capped at 120Hz) while preserving
+/// ultra-low-power idle/deepIdle tiers and strict 0Hz paused (zero capture overhead).
 public enum RefreshTier: String, Codable, Equatable, Sendable {
-    /// Cursor is actively moving or user is adjusting controls: silky 60 Hz follow & capture.
+    /// Cursor is actively moving or user is adjusting controls: silky native display refresh (up to 120Hz ProMotion).
     case active
-    /// Cursor has settled for >0.65s: throttled to 6 Hz (keeps blinking carets/videos alive at ~10% power).
+    /// Cursor has settled for >0.65s: throttled to 6 Hz (keeps blinking carets/videos alive at minimal power).
     case idle
     /// Cursor has been stationary for >4.5s: throttled to 3 Hz ultra-low power.
     case deepIdle
-    /// Magnifier is paused or awaiting permission: 0 Hz (capture stream stopped).
+    /// Magnifier is paused or awaiting permission: 0 Hz (capture stream stopped, display link stopped).
     case paused
 
+    /// Default 60Hz-compatible FPS accessor (for legacy callers without display refresh metadata).
     public var targetFPS: Int {
+        targetFPS(forMaxDisplayHz: 60)
+    }
+
+    /// Computes optimal capture & presentation FPS for the active physical display refresh rate.
+    /// - On ProMotion 120Hz displays, `.active` runs at full 120Hz.
+    /// - On standard 60Hz displays, `.active` runs at 60Hz.
+    /// - On higher-refresh external monitors (>120Hz), caps at 120Hz for crisp smoothness without excess GPU bandwidth.
+    public func targetFPS(forMaxDisplayHz maxDisplayHz: Int) -> Int {
         switch self {
-        case .active: return 60
-        case .idle: return 6
-        case .deepIdle: return 3
-        case .paused: return 0
+        case .active:
+            return max(60, min(120, maxDisplayHz))
+        case .idle:
+            return 6
+        case .deepIdle:
+            return 3
+        case .paused:
+            return 0
         }
     }
 
     public var frameIntervalSeconds: Double {
-        guard targetFPS > 0 else { return 0 }
-        return 1.0 / Double(targetFPS)
+        frameIntervalSeconds(forMaxDisplayHz: 60)
+    }
+
+    public func frameIntervalSeconds(forMaxDisplayHz maxDisplayHz: Int) -> Double {
+        let fps = targetFPS(forMaxDisplayHz: maxDisplayHz)
+        guard fps > 0 else { return 0 }
+        return 1.0 / Double(fps)
     }
 
     public var displayLabel: String {
+        displayLabel(forMaxDisplayHz: 60)
+    }
+
+    public func displayLabel(forMaxDisplayHz maxDisplayHz: Int) -> String {
         switch self {
-        case .active: return "活跃跟随 60Hz"
+        case .active: return "活跃跟随 \(targetFPS(forMaxDisplayHz: maxDisplayHz))Hz"
         case .idle: return "静置节能 6Hz"
         case .deepIdle: return "深度节能 3Hz"
         case .paused: return "已暂停 0Hz"
@@ -37,7 +61,7 @@ public enum RefreshTier: String, Codable, Equatable, Sendable {
 }
 
 /// Pure, testable state machine deciding capture FPS based on cursor displacement & idle duration.
-/// Includes a small deadzone so trackball micro-vibration never keeps the GPU pinned at 60Hz.
+/// Includes a small deadzone so trackball micro-vibration never keeps the GPU pinned at high refresh rates.
 public struct AdaptiveRefreshController: Sendable {
     public let movementDeadzonePt: CGFloat
     public let idleThresholdSec: TimeInterval
@@ -102,5 +126,9 @@ public struct AdaptiveRefreshController: Sendable {
             tier = .active
         }
         return (tier != previous, tier)
+    }
+
+    public func currentTargetFPS(forMaxDisplayHz maxDisplayHz: Int) -> Int {
+        tier.targetFPS(forMaxDisplayHz: maxDisplayHz)
     }
 }

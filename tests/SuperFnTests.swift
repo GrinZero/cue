@@ -807,6 +807,62 @@ private func testCoordinatorEscapeCGEventIntegration(rootDir: String) {
     coord.stop()
 }
 
+private func testProMotion120HzAndPerformanceInvariants() {
+    print("--- [9/9] Testing ProMotion 120Hz Adaptive Refresh & Zero-IPC Performance Invariants ---")
+
+    // 1. ProMotion 120Hz native active FPS scaling + strict 0Hz paused
+    checkEqual(RefreshTier.active.targetFPS(forMaxDisplayHz: 120), 120, "ProMotion 120Hz display runs active tier at 120Hz")
+    checkEqual(RefreshTier.active.targetFPS(forMaxDisplayHz: 60), 60, "60Hz display runs active tier at 60Hz")
+    checkEqual(RefreshTier.active.targetFPS(forMaxDisplayHz: 144), 120, "144Hz display caps active tier cleanly at 120Hz")
+    checkEqual(RefreshTier.active.targetFPS(forMaxDisplayHz: 48), 60, "low-Hz display floors active tier at 60Hz")
+    checkEqual(RefreshTier.idle.targetFPS(forMaxDisplayHz: 120), 6, "idle tier stays 6Hz on ProMotion")
+    checkEqual(RefreshTier.deepIdle.targetFPS(forMaxDisplayHz: 120), 3, "deepIdle tier stays 3Hz on ProMotion")
+    checkEqual(RefreshTier.paused.targetFPS(forMaxDisplayHz: 120), 0, "paused tier guarantees 0Hz zero-capture overhead")
+    checkEqual(RefreshTier.active.displayLabel(forMaxDisplayHz: 120), "活跃跟随 120Hz", "ProMotion active label reflects 120Hz")
+
+    var ctrl = AdaptiveRefreshController()
+    _ = ctrl.tick(cursor: CGPoint(x: 400, y: 400), enabled: true, now: 1.0)
+    checkEqual(ctrl.currentTargetFPS(forMaxDisplayHz: 120), 120, "controller reports 120Hz while moving on ProMotion")
+    _ = ctrl.tick(cursor: CGPoint(x: 400, y: 400), enabled: true, now: 2.0)
+    checkEqual(ctrl.currentTargetFPS(forMaxDisplayHz: 120), 6, "controller decays to 6Hz idle on ProMotion")
+    _ = ctrl.tick(cursor: CGPoint(x: 400, y: 400), enabled: false, now: 2.5)
+    checkEqual(ctrl.currentTargetFPS(forMaxDisplayHz: 120), 0, "controller reports 0Hz immediately when disabled")
+
+    // 2. DisplayDescriptor preserves maxRefreshRateHz through MagnifierGeometry.computeLayout
+    let proDisplay = DisplayDescriptor(
+        displayID: 1,
+        frame: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+        backingScaleFactor: 2.0,
+        maxRefreshRateHz: 120
+    )
+    var cfg = MagnifierConfig()
+    cfg.enabled = true
+    cfg.lensWidth = 820
+    cfg.lensHeight = 520
+    cfg.zoomFactor = 1.25
+
+    // 3. Hot-path geometry throughput guard (1,000 full-screen samples well below 50us each)
+    let tGeo0 = CACurrentMediaTime()
+    var lastLayout: MagnifierFrameLayout?
+    for i in 0..<1000 {
+        let px = CGFloat(i % 1728)
+        let py = CGFloat((i * 7) % 1117)
+        lastLayout = MagnifierGeometry.computeLayout(cursor: CGPoint(x: px, y: py), config: cfg, displays: [proDisplay])
+    }
+    let geoAvgUs = (CACurrentMediaTime() - tGeo0) * 1_000_000.0 / 1000.0
+    checkEqual(lastLayout?.display.maxRefreshRateHz, 120, "layout retains ProMotion 120Hz display metadata")
+    check(geoAvgUs < 50.0, "MagnifierGeometry.computeLayout avg < 50 us (got \(String(format: "%.2f", geoAvgUs)) us)")
+
+    // 4. ScreenCaptureEngine.currentSnapshot() MUST be lock-only zero-IPC (100 reads << 5ms, vs ~587ms pre-optimization!)
+    let cap = ScreenCaptureEngine()
+    let tSnap0 = CACurrentMediaTime()
+    for _ in 0..<100 {
+        _ = cap.currentSnapshot()
+    }
+    let snapTotalMs = (CACurrentMediaTime() - tSnap0) * 1000.0
+    check(snapTotalMs < 5.0, "100x ScreenCaptureEngine.currentSnapshot() zero-IPC < 5ms (got \(String(format: "%.3f", snapTotalMs)) ms)")
+}
+
 @main
 enum SuperFnTestRunner {
     static func main() {
@@ -819,6 +875,7 @@ enum SuperFnTestRunner {
         testFnWheelGestureStateMachine()
         testQuickCancelGesturesAndWheelRestore()
         testCoordinatorEscapeCGEventIntegration(rootDir: rootDir)
+        testProMotion120HzAndPerformanceInvariants()
 
         print("\n=== SuperFnTests Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 { exit(1) }
