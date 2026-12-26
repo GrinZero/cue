@@ -97,6 +97,11 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
 EOF
 
 codesign -f -s - --identifier com.yuanxinsuo.VoiceCommandSidecar "$APP_DIR"
+
+# 3. Build default boundless SuperFn.app bundle
+"$ROOT_DIR/scripts/build-superfn.sh"
+
 echo "[build] Done:"
+echo "  - $BUILD_DIR/SuperFn.app (default boundless app)"
 echo "  - $BUILD_DIR/m575-voice-helper"
 echo "  - $APP_DIR"
