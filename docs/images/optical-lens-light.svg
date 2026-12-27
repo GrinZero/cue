@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="640" viewBox="0 0 1440 640" role="img" aria-label="Boundless optical reading pane: zero-parallax 78% deadzone edge-push, click-through visual cursor, zero-copy IOSurface, decoupled 120Hz/60fps, and dynamic anti-recursion">
+  <defs>
+    <pattern id="opt_light_grid" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1.15" fill="#334155" fill-opacity="0.055"/>
+    </pattern>
+    <marker id="opt_light_ac" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#0284C7"/>
+    </marker>
+    <marker id="opt_light_am" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#0D9488"/>
+    </marker>
+    <marker id="opt_light_aa" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+    <linearGradient id="opt_light_edgeglow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0284C7" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#0284C7" stop-opacity="0.35"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="1438" height="638" rx="20" fill="#F7FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="1" y="1" width="1438" height="638" rx="20" fill="url(#opt_light_grid)"/>
+  <g font-family='-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Helvetica, Arial, sans-serif'>
+    <rect x="44" y="34" width="507" height="26" rx="13" fill="#E6FAF6" stroke="#5EEAD4" stroke-width="1"/>
+    <circle cx="59" cy="47" r="3.5" fill="#0D9488"/>
+    <text x="70" y="51.5" font-size="11.5" font-weight="700" letter-spacing="1.4" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>OPTICAL ENGINE · ZERO-PARALLAX &amp; ZERO-COPY PIPELINE</text>
+    <text x="44" y="92" font-size="28" font-weight="700" letter-spacing="-0.6" fill="#0F172A">Boundless Optical Reading Pane (960×600 pt · 1.25× Default)</text>
+    <text x="44" y="116" font-size="14" fill="#475569">Region-first calm reading: 78% stationary deadzone with smooth edge-push, click-through accuracy, and 120Hz/60fps decoupled GPU rendering.</text>
+    <line x1="44" y1="134" x2="1396" y2="134" stroke="#CBD5E1" stroke-width="1"/>
+  </g>
+
+  <g font-family='-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Helvetica, Arial, sans-serif'>
+    <!-- LEFT PANEL: ZERO-PARALLAX + 78% DEADZONE EDGE-PUSH -->
+    <rect x="44" y="158" width="684" height="446" rx="16" fill="#FFFFFF" stroke="#7DD3FC" stroke-width="1.3"/>
+    <text x="64" y="186" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#0369A1" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>A · ZERO-PARALLAX + 78% SAFE-ZONE DEADZONE EDGE-PUSH</text>
+
+    <!-- Magnifier Viewport Illustration -->
+    <g transform="translate(82, 212)">
+      <!-- Underlying Screen Grid / Faint Text Lines -->
+      <rect x="0" y="0" width="490" height="276" rx="22" fill="#F1F5F9" stroke="#0284C7" stroke-width="2.2"/>
+      <!-- Right edge push glow -->
+      <rect x="444" y="2" width="44" height="272" rx="18" fill="url(#opt_light_edgeglow)"/>
+
+      <!-- Simulated magnified code/reading lines -->
+      <g opacity="0.28" fill="#334155">
+        <rect x="46" y="42" width="170" height="8" rx="4"/>
+        <rect x="46" y="64" width="290" height="8" rx="4"/>
+        <rect x="46" y="86" width="230" height="8" rx="4"/>
+        <rect x="46" y="120" width="320" height="8" rx="4"/>
+        <rect x="46" y="142" width="260" height="8" rx="4"/>
+        <rect x="46" y="176" width="296" height="8" rx="4"/>
+        <rect x="46" y="198" width="210" height="8" rx="4"/>
+        <rect x="46" y="220" width="250" height="8" rx="4"/>
+      </g>
+
+      <!-- 78% Safe-Zone Deadzone Dashed Box -->
+      <rect x="54" y="30" width="382" height="216" rx="12" fill="#0284C7" fill-opacity="0.06" stroke="#0284C7" stroke-width="1.8" stroke-dasharray="7 5"/>
+      <rect x="66" y="40" width="236" height="24" rx="6" fill="#F7FAFC" fill-opacity="0.88" stroke="#7DD3FC" stroke-width="1"/>
+      <text x="76" y="56" font-size="10.5" font-weight="700" fill="#0369A1" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>78% SAFE ZONE · 0.00 pt DRIFT</text>
+
+      <!-- Zero-Parallax Anchor Point + Visual Cursor -->
+      <circle cx="212" cy="142" r="14" fill="none" stroke="#D97706" stroke-width="1.8"/>
+      <line x1="212" y1="120" x2="212" y2="128" stroke="#D97706" stroke-width="1.8"/>
+      <line x1="212" y1="156" x2="212" y2="164" stroke="#D97706" stroke-width="1.8"/>
+      <line x1="190" y1="142" x2="198" y2="142" stroke="#D97706" stroke-width="1.8"/>
+      <line x1="226" y1="142" x2="234" y2="142" stroke="#D97706" stroke-width="1.8"/>
+      <!-- Clean Cursor Arrow at V = Phi(R) -->
+      <path d="M 212 142 L 212 166 L 218 160 L 224 170 L 228 168 L 222 158 L 230 158 Z" fill="#0F172A" stroke="#F7FAFC" stroke-width="1.2"/>
+
+      <!-- Anchor Callout Tag -->
+      <rect x="92" y="182" width="240" height="44" rx="9" fill="#F7FAFC" fill-opacity="0.92" stroke="#FCD34D" stroke-width="1.1"/>
+      <text x="104" y="200" font-size="11" font-weight="700" fill="#B45309" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>Φ(R₀) = R₀  ·  V = Φ(R)</text>
+      <text x="104" y="217" font-size="10.5" fill="#475569">Click-through hits exact native pixel</text>
+
+      <!-- Edge-Push Arrow breaking past right 78% wall -->
+      <line x1="382" y1="138" x2="472" y2="138" stroke="#0284C7" stroke-width="2.6" marker-end="url(#opt_light_ac)"/>
+      <circle cx="436" cy="138" r="5" fill="#0284C7"/>
+
+      <!-- Top-Right Readout Badge inside Lens -->
+      <rect x="352" y="12" width="124" height="22" rx="11" fill="#0E1117" stroke="#4FD9DF" stroke-opacity="0.65" stroke-width="1"/>
+      <text x="414" y="26.5" text-anchor="middle" font-size="10" font-weight="700" fill="#F4F7FB" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>960×600 · 1.25×</text>
+    </g>
+
+    <!-- Right-side Edge-Push Callout inside Panel A -->
+    <rect x="582" y="286" width="132" height="128" rx="12" fill="#E6F5FC" stroke="#7DD3FC" stroke-width="1.2"/>
+    <text x="594" y="309" font-size="10.5" font-weight="700" fill="#0369A1" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>EDGE PUSH</text>
+    <text x="594" y="330" font-size="11" fill="#334155">Push past wall</text>
+    <text x="594" y="347" font-size="11" fill="#334155">to pan smoothly</text>
+    <text x="594" y="364" font-size="11" fill="#334155">flush to all 4</text>
+    <text x="594" y="381" font-size="11" fill="#334155">screen edges.</text>
+    <text x="594" y="402" font-size="10" font-weight="700" fill="#0369A1" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>55%–90% tunable</text>
+
+    <!-- 4 Presets Strip at bottom of Panel A -->
+    <text x="64" y="520" font-size="10.5" font-weight="700" letter-spacing="1.0" fill="#475569" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>ONE-CLICK SPATIAL PRESETS (220×140 – 2240×1400 pt · 1.10×–3.00×)</text>
+    <g transform="translate(64, 534)" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>
+      <rect x="0" y="0" width="146" height="50" rx="10" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1"/>
+      <text x="12" y="21" font-size="11" font-weight="700" fill="#0F172A">Compact</text>
+      <text x="12" y="38" font-size="10.5" fill="#475569">560 × 350 pt</text>
+
+      <rect x="158" y="0" width="154" height="50" rx="10" fill="#E6F5FC" stroke="#0284C7" stroke-width="1.4"/>
+      <text x="170" y="21" font-size="11" font-weight="700" fill="#0369A1">Balanced ★</text>
+      <text x="170" y="38" font-size="10.5" fill="#334155">960 × 600 pt</text>
+
+      <rect x="324" y="0" width="150" height="50" rx="10" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1"/>
+      <text x="336" y="21" font-size="11" font-weight="700" fill="#0F172A">Large</text>
+      <text x="336" y="38" font-size="10.5" fill="#475569">1360 × 850 pt</text>
+
+      <rect x="486" y="0" width="158" height="50" rx="10" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1"/>
+      <text x="498" y="21" font-size="11" font-weight="700" fill="#0F172A">Code Strip</text>
+      <text x="498" y="38" font-size="10.5" fill="#475569">1520 × 520 pt</text>
+    </g>
+
+    <!-- RIGHT PANEL: ZERO-COPY IOSURFACE + DECOUPLED 120Hz/60fps + ANTI-RECURSION -->
+    <rect x="752" y="158" width="644" height="446" rx="16" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.3"/>
+    <text x="772" y="186" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>B · ZERO-COPY IOSURFACE · DECOUPLED 120Hz / 60fps · ANTI-RECURSION</text>
+
+    <!-- Stage 1 -->
+    <rect x="776" y="206" width="596" height="82" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.2"/>
+    <text x="794" y="230" font-size="11" font-weight="700" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>01 / SCREENCAPTUREKIT DECOUPLED CAPTURE</text>
+    <text x="1354" y="230" text-anchor="end" font-size="11" font-weight="700" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>60 / 10 / 3 / 0 fps</text>
+    <text x="794" y="252" font-size="12" fill="#0F172A">Caps full-screen Retina capture at 60 fps while presentation runs at 120 Hz</text>
+    <text x="794" y="272" font-size="11" fill="#475569">Halves WindowServer GPU/VRAM bandwidth (e.g. 3.70 → 1.85 GB/s on 16&quot; MBP) · 0 Hz when off</text>
+
+    <line x1="1074" y1="288" x2="1074" y2="306" stroke="#0D9488" stroke-width="2" marker-end="url(#opt_light_am)"/>
+
+    <!-- Stage 2 -->
+    <rect x="776" y="314" width="596" height="84" rx="12" fill="#FEF5E7" stroke="#FCD34D" stroke-width="1.3"/>
+    <text x="794" y="338" font-size="11" font-weight="700" fill="#B45309" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>02 / DYNAMIC SCContentFilter ANTI-RECURSION</text>
+    <text x="1354" y="338" text-anchor="end" font-size="11" font-weight="700" fill="#B45309" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>HOT-SWAP · 0 RESTART</text>
+    <text x="794" y="360" font-size="12" fill="#0F172A">Live updateContentFilter(excludingWindows:) excludes all Cue windows in place</text>
+    <text x="794" y="380" font-size="11" fill="#334155" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>Excluded IDs: [ BoundlessLensPanel, 46pt Orb, NSH Hub WindowProbe ]</text>
+
+    <line x1="1074" y1="398" x2="1074" y2="416" stroke="#0284C7" stroke-width="2" marker-end="url(#opt_light_ac)"/>
+
+    <!-- Stage 3 -->
+    <rect x="776" y="424" width="596" height="66" rx="12" fill="#E6F5FC" stroke="#7DD3FC" stroke-width="1.3"/>
+    <text x="794" y="447" font-size="11" font-weight="700" fill="#0369A1" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>03 / ZERO-COPY IOSurface HANDOFF</text>
+    <text x="1354" y="447" text-anchor="end" font-size="11" font-weight="700" fill="#0369A1" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>ZERO CPU PIXEL COPY</text>
+    <text x="794" y="470" font-size="12" fill="#0F172A">GPU IOSurface binds straight to CALayer.contents — zero readback or staging buffer</text>
+
+    <line x1="1074" y1="490" x2="1074" y2="508" stroke="#0284C7" stroke-width="2" marker-end="url(#opt_light_ac)"/>
+
+    <!-- Stage 4 -->
+    <rect x="776" y="516" width="596" height="72" rx="12" fill="#F1F5F9" stroke="#0284C7" stroke-width="1.5"/>
+    <text x="794" y="539" font-size="11" font-weight="700" fill="#0369A1" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>04 / PURE-GPU CALayer COMPOSITOR (STATIC PANEL)</text>
+    <text x="1354" y="539" text-anchor="end" font-size="11" font-weight="700" fill="#0369A1" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>120 / 6 / 3 / 0 Hz VSync</text>
+    <text x="794" y="560" font-size="12" fill="#0F172A">Atomic lensClipLayer + contentsRect GPU commit (zero NSWindow.setFrame tearing)</text>
+    <text x="794" y="577" font-size="10.5" fill="#475569">ignoresMouseEvents = true · optional crispPixelMode · auto-parks beside Hub panel</text>
+  </g>
+</svg>

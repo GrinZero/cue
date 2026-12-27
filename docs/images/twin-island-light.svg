@@ -1,0 +1,219 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="560" viewBox="0 0 1440 560" role="img" aria-label="Cue Twin Tactile Island UI showcase: idle 248x154 pt, lens-active 248x218 pt, 3-state Mint Cat tray icons, and 46pt on-demand orb">
+  <defs>
+    <pattern id="island_light_grid" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1.15" fill="#334155" fill-opacity="0.055"/>
+    </pattern>
+    <linearGradient id="island_light_vm" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#52E0C4" stop-opacity="0.24"/><stop offset="100%" stop-color="#52E0C4" stop-opacity="0.04"/></linearGradient>
+    <linearGradient id="island_light_lc" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4FD9DF" stop-opacity="0.26"/><stop offset="100%" stop-color="#4FD9DF" stop-opacity="0.05"/></linearGradient>
+  </defs>
+  <rect x="1" y="1" width="1438" height="558" rx="20" fill="#F7FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="1" y="1" width="1438" height="558" rx="20" fill="url(#island_light_grid)"/>
+  <g font-family='-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Helvetica, Arial, sans-serif'>
+    <rect x="44" y="34" width="292" height="26" rx="13" fill="#E6FAF6" stroke="#5EEAD4" stroke-width="1"/>
+    <circle cx="59" cy="47" r="3.5" fill="#0D9488"/>
+    <text x="70" y="51.5" font-size="11.5" font-weight="700" letter-spacing="1.4" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>UI CRAFT · TWIN TACTILE ISLAND</text>
+    <text x="44" y="92" font-size="28" font-weight="700" letter-spacing="-0.6" fill="#0F172A">Less-is-Most Native Interface</text>
+    <text x="44" y="116" font-size="14" fill="#475569">Four controls in standby; contextual lens strip breathes open only when active. Zero tabs, zero status clutter.</text>
+    <line x1="44" y1="134" x2="1396" y2="134" stroke="#CBD5E1" stroke-width="1"/>
+  </g>
+
+  <g font-family='-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Helvetica, Arial, sans-serif'>
+    <!-- PANEL A: IDLE STATE (248x154) -->
+    <rect x="44" y="158" width="430" height="364" rx="16" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+    <text x="64" y="186" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>A · STANDBY ISLAND</text>
+    <text x="454" y="186" text-anchor="end" font-size="11.5" font-weight="600" fill="#475569" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>248 × 154 pt</text>
+
+    <!-- Actual Idle Island Wireframe -->
+    <g transform="translate(135, 224)">
+      <rect x="3" y="8" width="248" height="154" rx="22" fill="#000" fill-opacity="0.20"/>
+      <rect x="0" y="0" width="248" height="154" rx="22" fill="#131820" stroke="#475569" stroke-width="1.3"/>
+      
+  <g transform="translate(11,11) scale(0.017578)">
+    <defs>
+      <clipPath id="island_light_c1_stage"><path d="M512 100 H629 C727 100 776 100 826 128 C855 144 880 169 896 198 C924 248 924 297 924 395 V629 C924 727 924 776 896 826 C880 855 855 880 826 896 C776 924 727 924 629 924 H395 C297 924 248 924 198 896 C169 880 144 855 128 826 C100 776 100 727 100 629 V395 C100 297 100 248 128 198 C144 169 169 144 198 128 C248 100 297 100 395 100 Z"/></clipPath>
+      <radialGradient id="island_light_c1_base" cx="0.26" cy="-0.18" r="1.2"><stop offset="0%" stop-color="#DAFFEC"/><stop offset="36%" stop-color="#98FFD7"/><stop offset="68%" stop-color="#43E4B2"/><stop offset="100%" stop-color="#009280"/></radialGradient>
+      <radialGradient id="island_light_c1_coat" cx="0.25" cy="-0.14" r="1.08"><stop offset="0%" stop-color="#2D514B"/><stop offset="28%" stop-color="#173635"/><stop offset="69%" stop-color="#0C2022"/><stop offset="100%" stop-color="#061116"/></radialGradient>
+      <linearGradient id="island_light_c1_iris" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#F0FFE4"/><stop offset="56%" stop-color="#B1FFDD"/><stop offset="100%" stop-color="#60F3C4"/></linearGradient>
+    </defs>
+    <g clip-path="url(#island_light_c1_stage)">
+      <rect x="80" y="80" width="864" height="864" fill="url(#island_light_c1_base)"/>
+      <path d="M156 985 C153 841 134 745 176 604 Q179 592 178 579 C169 493 170 388 186 332 C193 304 206 296 235 311 C283 335 336 374 378 416 Q386 424 397 421.5 Q512 396 627 421.5 Q638 424 646 416 C688 374 741 335 789 311 C818 296 831 304 838 332 C854 388 855 493 846 579 Q845 592 848 604 C890 745 871 841 868 985Z" fill="url(#island_light_c1_coat)"/>
+      <rect x="320" y="537" width="98" height="175" rx="49" fill="url(#island_light_c1_iris)"/>
+      <rect x="606" y="537" width="98" height="175" rx="49" fill="url(#island_light_c1_iris)"/>
+    </g>
+    <path d="M512 100 H629 C727 100 776 100 826 128 C855 144 880 169 896 198 C924 248 924 297 924 395 V629 C924 727 924 776 896 826 C880 855 855 880 826 896 C776 924 727 924 629 924 H395 C297 924 248 924 198 896 C169 880 144 855 128 826 C100 776 100 727 100 629 V395 C100 297 100 248 128 198 C144 169 169 144 198 128 C248 100 297 100 395 100 Z" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="10"/>
+  </g>
+      <text x="35" y="25" font-size="13" font-weight="700" fill="#F4F7FB">Cue</text>
+      <!-- Sliders &amp; Power icons -->
+      <rect x="192" y="11" width="20" height="20" rx="6" fill="#FFFFFF" fill-opacity="0.07"/>
+      <line x1="197" y1="18" x2="207" y2="18" stroke="#CBD5E1" stroke-width="1.5" stroke-linecap="round"/>
+      <line x1="197" y1="24" x2="207" y2="24" stroke="#CBD5E1" stroke-width="1.5" stroke-linecap="round"/>
+      <circle cx="204" cy="18" r="1.8" fill="#52E0C4"/>
+      <circle cx="200" cy="24" r="1.8" fill="#CBD5E1"/>
+      <rect x="217" y="11" width="20" height="20" rx="6" fill="#FFFFFF" fill-opacity="0.07"/>
+      <circle cx="227" cy="21" r="4.5" fill="none" stroke="#CBD5E1" stroke-width="1.4"/>
+      <line x1="227" y1="15.5" x2="227" y2="20" stroke="#CBD5E1" stroke-width="1.4" stroke-linecap="round"/>
+
+      <!-- Voice Tile (ON) -->
+      <rect x="10" y="44" width="110" height="98" rx="12" fill="url(#island_light_vm)" stroke="#52E0C4" stroke-opacity="0.40" stroke-width="1"/>
+      <rect x="20" y="54" width="30" height="30" rx="9" fill="#52E0C4" fill-opacity="0.18"/>
+      <g stroke="#52E0C4" stroke-width="2" stroke-linecap="round">
+        <line x1="29" y1="67" x2="29" y2="71"/><line x1="35" y1="62" x2="35" y2="76"/><line x1="41" y1="65" x2="41" y2="73"/>
+      </g>
+      <circle cx="106" cy="61" r="3.5" fill="#52E0C4"/>
+      <text x="20" y="115" font-size="13.5" font-weight="600" fill="#F4F7FB">Voice</text>
+      <text x="20" y="131" font-size="11" fill="#99F6E4" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>Hold Fn</text>
+
+      <!-- Lens Tile (Standby) -->
+      <rect x="128" y="44" width="110" height="98" rx="12" fill="#FFFFFF" fill-opacity="0.045" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1"/>
+      <rect x="138" y="54" width="30" height="30" rx="9" fill="#FFFFFF" fill-opacity="0.06"/>
+      <circle cx="152" cy="68" r="6" fill="none" stroke="#94A3B8" stroke-width="1.6"/>
+      <line x1="156.5" y1="72.5" x2="160.5" y2="76.5" stroke="#94A3B8" stroke-width="1.6" stroke-linecap="round"/>
+      <circle cx="224" cy="61" r="3.5" fill="#FFFFFF" fill-opacity="0.18"/>
+      <text x="138" y="115" font-size="13.5" font-weight="600" fill="#CBD5E1">Lens</text>
+      <text x="138" y="131" font-size="11" fill="#94A3B8" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>Standby</text>
+    </g>
+
+    <!-- Leader Callouts for Panel A -->
+    <g stroke="#64748B" stroke-width="1.2" fill="none">
+      <path d="M 135 246 H 116"/>
+      <path d="M 190 378 V 412 H 158"/>
+      
+    </g>
+    <circle cx="135" cy="246" r="3" fill="#0D9488"/>
+    <text x="58" y="242" font-size="10.5" font-weight="700" fill="#334155" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>22 / 12 px</text>
+    <text x="58" y="256" font-size="10" fill="#475569">Concentric</text>
+    <text x="64" y="424" font-size="11" font-weight="600" fill="#0F172A">01 · Ergonomic 108×98 tiles</text>
+    <text x="64" y="442" font-size="11" fill="#475569">Built for effortless one-hand clicks</text>
+    <text x="64" y="472" font-size="11" font-weight="600" fill="#0F172A">02 · Sub-views stay 248 pt wide</text>
+    <text x="64" y="490" font-size="11" fill="#475569">Prefs · 4 Voice Packs · Neural Playground</text>
+
+    <!-- Transition Arrow A -> B -->
+    <g stroke="#0284C7" stroke-width="2" fill="none">
+      <line x1="482" y1="336" x2="520" y2="336"/>
+      <path d="M 513 330 L 521 336 L 513 342" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <text x="501" y="324" text-anchor="middle" font-size="10" font-weight="700" fill="#0369A1" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>+64pt</text>
+
+    <!-- PANEL B: LENS ACTIVE BREATHING STATE (248x218) -->
+    <rect x="528" y="158" width="430" height="364" rx="16" fill="#FFFFFF" stroke="#7DD3FC" stroke-width="1.3"/>
+    <text x="548" y="186" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#0369A1" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>B · LENS-ACTIVE EXPANSION</text>
+    <text x="938" y="186" text-anchor="end" font-size="11.5" font-weight="600" fill="#475569" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>248 × 218 pt</text>
+
+    <g transform="translate(619, 214)">
+      <rect x="3" y="8" width="248" height="218" rx="22" fill="#000" fill-opacity="0.22"/>
+      <rect x="0" y="0" width="248" height="218" rx="22" fill="#131820" stroke="#4FD9DF" stroke-opacity="0.55" stroke-width="1.5"/>
+      
+  <g transform="translate(11,11) scale(0.017578)">
+    <defs>
+      <clipPath id="island_light_c2_stage"><path d="M512 100 H629 C727 100 776 100 826 128 C855 144 880 169 896 198 C924 248 924 297 924 395 V629 C924 727 924 776 896 826 C880 855 855 880 826 896 C776 924 727 924 629 924 H395 C297 924 248 924 198 896 C169 880 144 855 128 826 C100 776 100 727 100 629 V395 C100 297 100 248 128 198 C144 169 169 144 198 128 C248 100 297 100 395 100 Z"/></clipPath>
+      <radialGradient id="island_light_c2_base" cx="0.26" cy="-0.18" r="1.2"><stop offset="0%" stop-color="#DAFFEC"/><stop offset="36%" stop-color="#98FFD7"/><stop offset="68%" stop-color="#43E4B2"/><stop offset="100%" stop-color="#009280"/></radialGradient>
+      <radialGradient id="island_light_c2_coat" cx="0.25" cy="-0.14" r="1.08"><stop offset="0%" stop-color="#2D514B"/><stop offset="28%" stop-color="#173635"/><stop offset="69%" stop-color="#0C2022"/><stop offset="100%" stop-color="#061116"/></radialGradient>
+      <linearGradient id="island_light_c2_iris" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#F0FFE4"/><stop offset="56%" stop-color="#B1FFDD"/><stop offset="100%" stop-color="#60F3C4"/></linearGradient>
+    </defs>
+    <g clip-path="url(#island_light_c2_stage)">
+      <rect x="80" y="80" width="864" height="864" fill="url(#island_light_c2_base)"/>
+      <path d="M156 985 C153 841 134 745 176 604 Q179 592 178 579 C169 493 170 388 186 332 C193 304 206 296 235 311 C283 335 336 374 378 416 Q386 424 397 421.5 Q512 396 627 421.5 Q638 424 646 416 C688 374 741 335 789 311 C818 296 831 304 838 332 C854 388 855 493 846 579 Q845 592 848 604 C890 745 871 841 868 985Z" fill="url(#island_light_c2_coat)"/>
+      <rect x="320" y="537" width="98" height="175" rx="49" fill="url(#island_light_c2_iris)"/>
+      <rect x="606" y="537" width="98" height="175" rx="49" fill="url(#island_light_c2_iris)"/>
+    </g>
+    <path d="M512 100 H629 C727 100 776 100 826 128 C855 144 880 169 896 198 C924 248 924 297 924 395 V629 C924 727 924 776 896 826 C880 855 855 880 826 896 C776 924 727 924 629 924 H395 C297 924 248 924 198 896 C169 880 144 855 128 826 C100 776 100 727 100 629 V395 C100 297 100 248 128 198 C144 169 169 144 198 128 C248 100 297 100 395 100 Z" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="10"/>
+  </g>
+      <text x="35" y="25" font-size="13" font-weight="700" fill="#F4F7FB">Cue</text>
+      <rect x="130" y="11" width="108" height="20" rx="10" fill="#F2B44D" fill-opacity="0.16" stroke="#F2B44D" stroke-opacity="0.40" stroke-width="1"/>
+      <text x="184" y="24.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="#FAD38B" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>⚡ 960×600 · 1.25×</text>
+
+      <!-- Voice Tile -->
+      <rect x="10" y="44" width="110" height="96" rx="12" fill="url(#island_light_vm)" stroke="#52E0C4" stroke-opacity="0.38" stroke-width="1"/>
+      <rect x="20" y="54" width="30" height="30" rx="9" fill="#52E0C4" fill-opacity="0.18"/>
+      <g stroke="#52E0C4" stroke-width="2" stroke-linecap="round">
+        <line x1="29" y1="67" x2="29" y2="71"/><line x1="35" y1="62" x2="35" y2="76"/><line x1="41" y1="65" x2="41" y2="73"/>
+      </g>
+      <circle cx="106" cy="61" r="3.5" fill="#52E0C4"/>
+      <text x="20" y="114" font-size="13.5" font-weight="600" fill="#F4F7FB">Voice</text>
+      <text x="20" y="130" font-size="11" fill="#99F6E4" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>Hold Fn</text>
+
+      <!-- Lens Tile (ACTIVE) -->
+      <rect x="128" y="44" width="110" height="96" rx="12" fill="url(#island_light_lc)" stroke="#4FD9DF" stroke-opacity="0.50" stroke-width="1.2"/>
+      <rect x="138" y="54" width="30" height="30" rx="9" fill="#4FD9DF" fill-opacity="0.22"/>
+      <circle cx="152" cy="68" r="6" fill="none" stroke="#4FD9DF" stroke-width="1.8"/>
+      <line x1="156.5" y1="72.5" x2="160.5" y2="76.5" stroke="#4FD9DF" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="224" cy="61" r="3.5" fill="#4FD9DF"/>
+      <text x="138" y="114" font-size="13.5" font-weight="600" fill="#F4F7FB">Lens</text>
+      <text x="138" y="130" font-size="11" fill="#8BE8EC" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>1.25× · On</text>
+
+      <!-- Contextual Strip -->
+      <rect x="10" y="150" width="66" height="34" rx="11" fill="#F2B44D" fill-opacity="0.16" stroke="#F2B44D" stroke-opacity="0.45" stroke-width="1"/>
+      <text x="43" y="171" text-anchor="middle" font-size="11.5" font-weight="700" fill="#F2B44D">Pinned</text>
+      <rect x="83" y="150" width="155" height="34" rx="11" fill="#000" fill-opacity="0.34" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1"/>
+      <rect x="88" y="154" width="26" height="26" rx="8" fill="#FFFFFF" fill-opacity="0.08"/>
+      <text x="101" y="172" text-anchor="middle" font-size="15" fill="#CBD5E1">−</text>
+      <text x="160" y="171" text-anchor="middle" font-size="12.5" font-weight="700" fill="#4FD9DF" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>1.25×</text>
+      <rect x="207" y="154" width="26" height="26" rx="8" fill="#FFFFFF" fill-opacity="0.08"/>
+      <text x="220" y="172" text-anchor="middle" font-size="15" fill="#CBD5E1">+</text>
+
+      <text x="124" y="203" text-anchor="middle" font-size="9.5" fill="#8A9BB0" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>Fn+Wheel Size · +⌥ Zoom · ESC Close</text>
+    </g>
+
+    <text x="548" y="466" font-size="11" font-weight="600" fill="#0F172A">03 · Contextual controls + live pulse echo</text>
+    <text x="548" y="484" font-size="11" fill="#475569">Pin toggle &amp; ±0.25× zoom stepper appear only when needed;</text>
+    <text x="548" y="502" font-size="11" fill="#475569">window probe reports real CGWindowID for zero recursion.</text>
+
+    <!-- PANEL C: PERIPHERAL SURFACES (TRAY + FLOATING ORB) -->
+    <!-- Top Right Box: 3-State Mint Cat Tray -->
+    <rect x="984" y="158" width="412" height="172" rx="16" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+    <text x="1004" y="186" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>C · 3-STATE MINT CAT MENU BAR</text>
+
+    <!-- 3 Tray Cards -->
+    <g transform="translate(1004, 206)">
+      <rect x="0" y="0" width="116" height="104" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+      <g transform="translate(36, 16) scale(1.2)" fill="#0F172A">
+        <path d="M3 20 Q3 15 4 7 Q4.3 3.5 7 5.5 L12.5 10 Q18 9 23.5 10 L29 5.5 Q31.7 3.5 32 7 Q33 15 33 20 C33 28 30 30.5 21 30.5 H15 C6 30.5 3 28 3 20 ZM10 17 v5 a2 2 0 0 0 4 0 v-5 a2 2 0 0 0 -4 0Z M22 17 v5 a2 2 0 0 0 4 0 v-5 a2 2 0 0 0 -4 0Z" fill-rule="evenodd"/>
+      </g>
+      <text x="58" y="78" text-anchor="middle" font-size="12" font-weight="700" fill="#0F172A">Idle</text>
+      <text x="58" y="94" text-anchor="middle" font-size="10" fill="#475569" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>idle.svg</text>
+
+      <rect x="128" y="0" width="116" height="104" rx="12" fill="#E6FAF6" stroke="#5EEAD4" stroke-width="1.2"/>
+      <g transform="translate(164, 16) scale(1.2)" fill="#0D9488">
+        <path d="M3 22 Q3 18 4 11 Q4.3 8.5 7 10 L12.5 14 Q18 13 23.5 14 L29 10 Q31.7 8.5 32 11 Q33 18 33 22 Q33 31 23 31 H13 Q3 31 3 22ZM10 20 v4 a2 2 0 0 0 4 0 v-4 a2 2 0 0 0 -4 0Z M22 20 v4 a2 2 0 0 0 4 0 v-4 a2 2 0 0 0 -4 0Z" fill-rule="evenodd"/>
+        <path d="M18 3.5 V9 M10 5 L12 8 M26 5 L24 8" stroke="#0D9488" stroke-width="3" stroke-linecap="round" fill="none"/>
+      </g>
+      <text x="186" y="78" text-anchor="middle" font-size="12" font-weight="700" fill="#0F766E">Listening</text>
+      <text x="186" y="94" text-anchor="middle" font-size="10" fill="#475569" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>listening.svg</text>
+
+      <rect x="256" y="0" width="116" height="104" rx="12" fill="#E6F5FC" stroke="#7DD3FC" stroke-width="1.2"/>
+      <g transform="translate(292, 16) scale(1.2)" fill="#0284C7">
+        <path d="M3 20 Q3 15 4 7 Q4.3 3.5 7 5.5 L12.5 10 Q18 9 23.5 10 L29 5.5 Q31.7 3.5 32 7 Q33 15 33 20 C33 28 30 30.5 21 30.5 H15 C6 30.5 3 28 3 20 ZM11 15 a5 5 0 0 0 0 10 h14 a5 5 0 0 0 0 -10 h-14Z" fill-rule="evenodd"/>
+      </g>
+      <text x="314" y="78" text-anchor="middle" font-size="12" font-weight="700" fill="#0369A1">Lens Active</text>
+      <text x="314" y="94" text-anchor="middle" font-size="10" fill="#475569" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>lens-active</text>
+    </g>
+
+    <!-- Bottom Right Box: 46pt Orb -> 244pt Pill -->
+    <rect x="984" y="348" width="412" height="174" rx="16" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.3"/>
+    <text x="1004" y="376" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#B45309" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>D · ON-DEMAND FLOATING ORB</text>
+    <text x="1376" y="376" text-anchor="end" font-size="10.5" fill="#475569" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>Non-Activating NSPanel</text>
+
+    <!-- Compact 46x46 Orb -->
+    <circle cx="1044" cy="434" r="24" fill="#131820" stroke="#4FD9DF" stroke-width="1.6"/>
+    <circle cx="1044" cy="434" r="18" fill="#1A2430" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1"/>
+    <text x="1044" y="439" text-anchor="middle" font-size="12" font-weight="700" fill="#F4F7FB" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>Fn</text>
+    <text x="1044" y="476" text-anchor="middle" font-size="10" fill="#475569" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>46×46 pt</text>
+
+    <!-- Arrow -->
+    <line x1="1080" y1="434" x2="1114" y2="434" stroke="#D97706" stroke-width="1.8"/>
+    <path d="M 1108 429 L 1115 434 L 1108 439" fill="none" stroke="#D97706" stroke-width="1.8" stroke-linecap="round"/>
+
+    <!-- Expanded 244x46 Pill -->
+    <rect x="1126" y="410" width="248" height="48" rx="24" fill="#131820" stroke="#F2B44D" stroke-width="1.5"/>
+    <circle cx="1150" cy="434" r="16" fill="#2B2114" stroke="#F2B44D" stroke-width="1.5"/>
+    <text x="1150" y="438.5" text-anchor="middle" font-size="11" font-weight="700" fill="#F2B44D" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>Fn</text>
+    <text x="1175" y="431" font-size="12" font-weight="700" fill="#F2B44D">Listening · Speak Intent</text>
+    <text x="1175" y="446" font-size="9.5" fill="#94A3B8">Release to run · Dictation passes</text>
+    <rect x="1332" y="424" width="32" height="20" rx="10" fill="#4FD9DF" fill-opacity="0.18"/>
+    <text x="1348" y="437.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="#4FD9DF" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>1.25</text>
+
+    <text x="1250" y="476" text-anchor="middle" font-size="10" fill="#475569" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>244×46 pt Transient Feedback Pill</text>
+    <text x="1004" y="504" font-size="10.2" fill="#475569">Modes: smartAuto (default · 0 timers when hidden) · alwaysCompact · hidden</text>
+  </g>
+</svg>

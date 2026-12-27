@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="640" viewBox="0 0 1440 640" role="img" aria-label="Dual-path zero-mic-contention voice routing, 137 KiB VCM1-INT8 neural net, and trace-free Post-Commit rollback">
+  <defs>
+    <pattern id="dp_light_grid" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1.15" fill="#334155" fill-opacity="0.055"/>
+    </pattern>
+    <marker id="dp_light_arr_m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#0D9488"/>
+    </marker>
+    <marker id="dp_light_arr_c" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#0284C7"/>
+    </marker>
+    <marker id="dp_light_arr_a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+    <marker id="dp_light_arr_n" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#64748B"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="1438" height="638" rx="20" fill="#F7FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="1" y="1" width="1438" height="638" rx="20" fill="url(#dp_light_grid)"/>
+  <g font-family='-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Helvetica, Arial, sans-serif'>
+    <rect x="44" y="34" width="533" height="26" rx="13" fill="#E6FAF6" stroke="#5EEAD4" stroke-width="1"/>
+    <circle cx="59" cy="47" r="3.5" fill="#0D9488"/>
+    <text x="70" y="51.5" font-size="11.5" font-weight="700" letter-spacing="1.4" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>VOICE ENGINE · DUAL-PATH ROUTING &amp; TRACE-FREE ROLLBACK</text>
+    <text x="44" y="92" font-size="28" font-weight="700" letter-spacing="-0.6" fill="#0F172A">Zero-Mic-Contention Dual Path &amp; 137 KiB VCM1-INT8 Pipeline</text>
+    <text x="44" y="116" font-size="14" fill="#475569">Inside text fields, WeType runs solo with zero mic contention; outside text fields, on-device RightPathASR unlocks all 47 global intents.</text>
+    <line x1="44" y1="134" x2="1396" y2="134" stroke="#CBD5E1" stroke-width="1"/>
+  </g>
+
+  <g font-family='-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Helvetica, Arial, sans-serif'>
+    <!-- STEP 0: Fn DOWN (t=0ms) SNAPSHOT -->
+    <rect x="44" y="246" width="212" height="196" rx="16" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8"/>
+    <text x="62" y="274" font-size="11" font-weight="700" letter-spacing="1.2" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>t = 0 ms · Fn DOWN</text>
+    <text x="62" y="298" font-size="14" font-weight="700" fill="#0F172A">Zero-Delay Snapshot</text>
+    <line x1="62" y1="312" x2="238" y2="312" stroke="#CBD5E1" stroke-width="1"/>
+    <text x="62" y="335" font-size="11.5" font-weight="600" fill="#334155">1. AXHelper Focus &amp; Caret</text>
+    <text x="62" y="352" font-size="10.5" fill="#475569">Chromium placeholder-aware</text>
+    <text x="62" y="378" font-size="11.5" font-weight="600" fill="#334155">2. Multi-UTI Clipboard</text>
+    <text x="62" y="395" font-size="10.5" fill="#475569">≤ 4 MB/type · ≤ 8 MB total</text>
+    <text x="62" y="422" font-size="10.5" font-weight="600" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>Routes on inTextField?</text>
+
+    <!-- Connector arrows from Snapshot to Upper / Lower tracks -->
+    <path d="M 256 312 H 294 V 248 H 330" fill="none" stroke="#0D9488" stroke-width="2" marker-end="url(#dp_light_arr_m)"/>
+    <path d="M 256 378 H 294 V 448 H 330" fill="none" stroke="#0284C7" stroke-width="2" marker-end="url(#dp_light_arr_c)"/>
+
+    <!-- Branch Pills -->
+    <rect x="268" y="220" width="60" height="22" rx="11" fill="#E6FAF6" stroke="#5EEAD4" stroke-width="1"/>
+    <text x="298" y="234.5" text-anchor="middle" font-size="10" font-weight="700" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>TEXT</text>
+    <rect x="262" y="458" width="72" height="22" rx="11" fill="#E6F5FC" stroke="#7DD3FC" stroke-width="1"/>
+    <text x="298" y="472.5" text-anchor="middle" font-size="10" font-weight="700" fill="#0369A1" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>DESKTOP</text>
+
+    <!-- UPPER TRACK: INSIDE TEXT FIELD (y=164..346) -->
+    <rect x="340" y="158" width="1056" height="196" rx="16" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.3"/>
+    <text x="360" y="184" font-size="11" font-weight="700" letter-spacing="1.2" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>PATH A · inTextField == true  ·  ZERO MIC CONTENTION (RightPathASR IDLE)</text>
+
+    <!-- A1: WeType Solo + AX Diff -->
+    <rect x="360" y="200" width="236" height="134" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.2"/>
+    <text x="376" y="224" font-size="11" font-weight="700" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>01 / AX DELTA</text>
+    <text x="376" y="246" font-size="13.5" font-weight="700" fill="#0F172A">WeType Runs Solo</text>
+    <text x="376" y="268" font-size="11.5" fill="#475569">Cue never opens the mic;</text>
+    <text x="376" y="286" font-size="11.5" fill="#475569">PrefixSuffixDiff isolates</text>
+    <text x="376" y="304" font-size="11.5" fill="#475569">exact committed delta.</text>
+
+    <line x1="596" y1="267" x2="626" y2="267" stroke="#0D9488" stroke-width="2" marker-end="url(#dp_light_arr_m)"/>
+
+    <!-- A2: VCM1-INT8 + Guardrails -->
+    <rect x="636" y="200" width="260" height="134" rx="12" fill="#E6FAF6" stroke="#0D9488" stroke-width="1.5"/>
+    <text x="652" y="224" font-size="11" font-weight="700" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>02 / LOCAL INTENT ENGINE</text>
+    <text x="652" y="246" font-size="13.5" font-weight="700" fill="#0F172A">137 KiB VCM1-INT8 + Rules</text>
+    <text x="652" y="268" font-size="11.5" fill="#334155">• 12 neural + 22 sys + 13 optics</text>
+    <text x="652" y="286" font-size="11.5" fill="#334155">• P0-1 Fail-Closed Guardrail blocks</text>
+    <text x="652" y="304" font-size="11.5" fill="#334155">  questions, negations &amp; narration</text>
+
+    <!-- Branch from A2 to A3 (Command) &amp; Pass-Through -->
+    <line x1="896" y1="248" x2="928" y2="248" stroke="#D97706" stroke-width="2" marker-end="url(#dp_light_arr_a)"/>
+    <path d="M 896 306 H 928" fill="none" stroke="#64748B" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#dp_light_arr_n)"/>
+
+    <!-- A3: Post-Commit Trace-Free Rollback -->
+    <rect x="938" y="198" width="438" height="90" rx="12" fill="#FEF5E7" stroke="#FCD34D" stroke-width="1.4"/>
+    <text x="954" y="220" font-size="11" font-weight="700" fill="#B45309" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>03 / COMMAND → TRACE-FREE POST-COMMIT ROLLBACK</text>
+    <text x="954" y="241" font-size="11.5" fill="#0F172A">P0-2 Re-verify PID + CFEqual(AX) + Caret → Erase spoken command</text>
+    <text x="954" y="260" font-size="11.5" fill="#0F172A">P0-3 Restore overwritten selection &amp; t=0ms clipboard → Fire Shortcut</text>
+    <text x="954" y="278" font-size="10.5" font-weight="600" fill="#B45309" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>e.g. "粘贴并发送" → erase 5 chars → restore clip → ⌘V + ↵</text>
+
+    <!-- Pass-through Pill -->
+    <rect x="938" y="296" width="438" height="38" rx="10" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1"/>
+    <text x="954" y="319" font-size="11" font-weight="600" fill="#475569"><tspan fill="#334155" font-weight="700">ORDINARY SPEECH → PASS-THROUGH</tspan> · Untouched (0.0% FPR)</text>
+
+    <!-- LOWER TRACK: OUTSIDE TEXT FIELD (y=372..526) -->
+    <rect x="340" y="372" width="1056" height="154" rx="16" fill="#FFFFFF" stroke="#7DD3FC" stroke-width="1.3"/>
+    <text x="360" y="398" font-size="11" font-weight="700" letter-spacing="1.2" fill="#0369A1" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>PATH B · inTextField == false  ·  GLOBAL OFFLINE ASR (DESKTOP / BROWSER / FINDER)</text>
+
+    <!-- B1: RightPathASR -->
+    <rect x="360" y="414" width="290" height="94" rx="12" fill="#E6F5FC" stroke="#7DD3FC" stroke-width="1.2"/>
+    <text x="376" y="437" font-size="11" font-weight="700" fill="#0369A1" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>01 / ON-DEVICE RIGHTPATH ASR</text>
+    <text x="376" y="458" font-size="12.5" font-weight="700" fill="#0F172A">AVAudioEngine + SFSpeechRecognizer</text>
+    <text x="376" y="478" font-size="11" fill="#334155">requiresOnDeviceRecognition = true</text>
+    <text x="376" y="495" font-size="10.5" fill="#475569">P1-2: Mic halts instantly on Fn Up</text>
+
+    <line x1="650" y1="461" x2="686" y2="461" stroke="#0284C7" stroke-width="2" marker-end="url(#dp_light_arr_c)"/>
+
+    <!-- B2: Global-Safe Matcher -->
+    <rect x="696" y="414" width="310" height="94" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.2"/>
+    <text x="712" y="437" font-size="11" font-weight="700" fill="#0369A1" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>02 / GLOBAL-SAFE INTENT ROUTER</text>
+    <text x="712" y="458" font-size="12.5" font-weight="700" fill="#0F172A">Same 47-Capability Engine (&lt;0.15ms)</text>
+    <text x="712" y="478" font-size="11" fill="#334155">Filters text-only destructive actions</text>
+    <text x="712" y="495" font-size="10.5" fill="#475569">Allows Optics, Tabs, Capture, Spotlight</text>
+
+    <line x1="1006" y1="461" x2="1042" y2="461" stroke="#0284C7" stroke-width="2" marker-end="url(#dp_light_arr_c)"/>
+
+    <!-- B3: Direct Execution -->
+    <rect x="1052" y="414" width="324" height="94" rx="12" fill="#F1F5F9" stroke="#0284C7" stroke-width="1.4"/>
+    <text x="1068" y="437" font-size="11" font-weight="700" fill="#0369A1" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>03 / INSTANT SYSTEM DISPATCH</text>
+    <text x="1068" y="458" font-size="12.5" font-weight="700" fill="#0F172A">Direct CGEvent or Lens Command</text>
+    <text x="1068" y="478" font-size="11" fill="#334155">"打开放大镜" · "关闭标签" · "聚焦搜索"</text>
+    <text x="1068" y="495" font-size="10.5" fill="#475569">Zero text box needed · 100% offline</text>
+
+    <!-- BOTTOM VERIFIED METRICS STRIP -->
+    <rect x="44" y="546" width="1352" height="58" rx="14" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.2"/>
+    <text x="66" y="580" font-size="12" font-weight="700" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>VCM1-INT8 VERIFIED BENCHMARK</text>
+    <line x1="306" y1="560" x2="306" y2="590" stroke="#CBD5E1" stroke-width="1"/>
+    <g font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace' font-size="12" fill="#334155">
+      <text x="326" y="580"><tspan font-weight="700" fill="#0F172A">140,336 B</tspan> (~137 KiB)</text>
+      <text x="512" y="580"><tspan font-weight="700" fill="#0F172A">86,813</tspan> params</text>
+      <text x="656" y="580"><tspan font-weight="700" fill="#0D9488">93.06%</tspan> Unseen Recall</text>
+      <text x="862" y="580"><tspan font-weight="700" fill="#0284C7">0.685%</tspan> Val FPR</text>
+      <text x="1018" y="580"><tspan font-weight="700" fill="#D97706">0.0%</tspan> Hard-Neg (0/340)</text>
+      <text x="1238" y="580"><tspan font-weight="700" fill="#0D9488">CRC32</tspan> Fail-Closed</text>
+    </g>
+  </g>
+</svg>

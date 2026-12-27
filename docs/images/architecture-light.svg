@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="540" viewBox="0 0 1440 540" role="img" aria-label="Cue single-process zero-sidecar NSH architecture connecting TSX UI, Rust cue-native C ABI bridge, and Swift libCueCore.a">
+  <defs>
+    <pattern id="arch_light_grid" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1.15" fill="#334155" fill-opacity="0.055"/>
+    </pattern>
+    <marker id="arch_light_am" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#0D9488"/>
+    </marker>
+    <marker id="arch_light_ac" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#0284C7"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="1438" height="538" rx="20" fill="#F7FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="1" y="1" width="1438" height="538" rx="20" fill="url(#arch_light_grid)"/>
+  <g font-family='-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Helvetica, Arial, sans-serif'>
+    <rect x="44" y="34" width="455" height="26" rx="13" fill="#E6FAF6" stroke="#5EEAD4" stroke-width="1"/>
+    <circle cx="59" cy="47" r="3.5" fill="#0D9488"/>
+    <text x="70" y="51.5" font-size="11.5" font-weight="700" letter-spacing="1.4" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>SYSTEM ARCHITECTURE · SINGLE-PROCESS ZERO-SIDECAR</text>
+    <text x="44" y="92" font-size="28" font-weight="700" letter-spacing="-0.6" fill="#0F172A">Cue.app — NSH TSX ↔ Rust C ABI ↔ Swift Static Core</text>
+    <text x="44" y="116" font-size="14" fill="#475569">One native LSUIElement macOS binary: zero TCP ports, zero HTTP/WS servers, zero sidecar subprocesses, zero cloud telemetry.</text>
+    <line x1="44" y1="134" x2="1396" y2="134" stroke="#CBD5E1" stroke-width="1"/>
+  </g>
+
+  <g font-family='-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Helvetica, Arial, sans-serif'>
+    <!-- Outer Single-Process Boundary -->
+    <rect x="44" y="154" width="1352" height="314" rx="18" fill="#FFFFFF" fill-opacity="0.65" stroke="#5EEAD4" stroke-width="1.6" stroke-dasharray="7 5"/>
+    <rect x="64" y="142" width="488" height="24" rx="12" fill="#E6FAF6" stroke="#5EEAD4" stroke-width="1"/>
+    <text x="80" y="158" font-size="11" font-weight="700" letter-spacing="0.9" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>SINGLE PROCESS: Cue.app (io.pocketlake.cue · 0 TCP PORTS)</text>
+
+    <!-- TIER 1: NSH TSX UI -->
+    <rect x="68" y="178" width="1304" height="72" rx="12" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.3"/>
+    <text x="88" y="203" font-size="11" font-weight="700" letter-spacing="1.0" fill="#0F766E" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>LAYER 1 · NATIVE SHELL (NSH) TSX UI</text>
+    <text x="1352" y="203" text-anchor="end" font-size="10.5" fill="#475569" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>ui/App.tsx · bundle.nshc</text>
+    <g font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace' font-size="11.5" font-weight="600">
+      <rect x="88" y="214" width="224" height="26" rx="7" fill="#E6FAF6" stroke="#5EEAD4" stroke-width="1"/>
+      <text x="200" y="231" text-anchor="middle" fill="#0F766E">TwinIslandView (248×154)</text>
+
+      <rect x="326" y="214" width="204" height="26" rx="7" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+      <text x="428" y="231" text-anchor="middle" fill="#334155">PrefsView + ScopeView</text>
+
+      <rect x="544" y="214" width="248" height="26" rx="7" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+      <text x="668" y="231" text-anchor="middle" fill="#334155">DiagnosticsView (Playground)</text>
+
+      <rect x="806" y="214" width="248" height="26" rx="7" fill="#E6F5FC" stroke="#7DD3FC" stroke-width="1"/>
+      <text x="930" y="231" text-anchor="middle" fill="#0369A1">3-State Mint Cat Tray</text>
+
+      <rect x="1068" y="214" width="284" height="26" rx="7" fill="#FEF5E7" stroke="#FCD34D" stroke-width="1"/>
+      <text x="1210" y="231" text-anchor="middle" fill="#B45309">CueWindowProbe (0×0 NSView)</text>
+    </g>
+
+    <!-- Bidirectional Arrows Tier 1 <-> Tier 2 -->
+    <line x1="480" y1="250" x2="480" y2="274" stroke="#0D9488" stroke-width="1.8" marker-end="url(#arch_light_am)"/>
+    <line x1="960" y1="278" x2="960" y2="254" stroke="#0284C7" stroke-width="1.8" marker-end="url(#arch_light_ac)"/>
+    <text x="494" y="268" font-size="10" fill="#475569" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>import { Cue } from &quot;cue-native&quot;</text>
+    <text x="974" y="268" font-size="10" fill="#475569" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>tokio watch / broadcast events (zero raw text)</text>
+
+    <!-- TIER 2: RUST CUE-NATIVE BRIDGE -->
+    <rect x="68" y="280" width="1304" height="72" rx="12" fill="#FEF5E7" stroke="#FCD34D" stroke-width="1.3"/>
+    <text x="88" y="305" font-size="11" font-weight="700" letter-spacing="1.0" fill="#B45309" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>LAYER 2 · RUST IN-PROCESS BRIDGE (ui/ext/cue-native)</text>
+    <text x="1352" y="305" text-anchor="end" font-size="10.5" fill="#B45309" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>C ABI · include_bytes!</text>
+    <g font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace' font-size="11" font-weight="600">
+      <rect x="88" y="316" width="596" height="26" rx="7" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1"/>
+      <text x="386" y="333" text-anchor="middle" font-size="10.2" fill="#0F172A">cue_start · cue_request · cue_set_event_callback · cue_set_hub_window · cue_shutdown</text>
+
+      <rect x="698" y="316" width="320" height="26" rx="7" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1"/>
+      <text x="858" y="333" text-anchor="middle" font-size="10.8" fill="#0F766E">Embedded 137 KiB VCM1-INT8 Weights</text>
+
+      <rect x="1032" y="316" width="320" height="26" rx="7" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+      <text x="1192" y="333" text-anchor="middle" font-size="10.8" fill="#334155">window_probe.rs → Real CGWindowID</text>
+    </g>
+
+    <!-- Bidirectional Arrows Tier 2 <-> Tier 3 -->
+    <line x1="480" y1="352" x2="480" y2="376" stroke="#0D9488" stroke-width="1.8" marker-end="url(#arch_light_am)"/>
+    <line x1="960" y1="380" x2="960" y2="356" stroke="#0284C7" stroke-width="1.8" marker-end="url(#arch_light_ac)"/>
+    <text x="494" y="370" font-size="10" fill="#475569" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>@_cdecl C ABI static link (libCueCore.a)</text>
+    <text x="974" y="370" font-size="10" fill="#475569" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>Privacy-safe CueRuntimeSnapshotDTO JSON</text>
+
+    <!-- TIER 3: SWIFT STATIC CORE (libCueCore.a) -->
+    <rect x="68" y="382" width="1304" height="72" rx="12" fill="#E6F5FC" stroke="#7DD3FC" stroke-width="1.3"/>
+    <text x="88" y="405" font-size="11" font-weight="700" letter-spacing="1.0" fill="#0369A1" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>LAYER 3 · SWIFT STATIC CORE (libCueCore.a · macOS Frameworks)</text>
+    <text x="1352" y="405" text-anchor="end" font-size="10.5" fill="#0369A1" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace'>src/native + src/sidecar + src/magnifier</text>
+    <g font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace' font-size="11" font-weight="600">
+      <rect x="88" y="416" width="296" height="26" rx="7" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+      <text x="236" y="433" text-anchor="middle" fill="#0F172A">CGEventTap + Fn Arbiter</text>
+
+      <rect x="398" y="416" width="318" height="26" rx="7" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+      <text x="557" y="433" text-anchor="middle" fill="#0F172A">AXHelper + PostCommitRewriter</text>
+
+      <rect x="730" y="416" width="296" height="26" rx="7" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+      <text x="878" y="433" text-anchor="middle" fill="#0F172A">VCM1-INT8 + RightPathASR</text>
+
+      <rect x="1040" y="416" width="312" height="26" rx="7" fill="#FFFFFF" stroke="#7DD3FC" stroke-width="1"/>
+      <text x="1196" y="433" text-anchor="middle" fill="#0369A1">SCStream + BoundlessLens + Orb</text>
+    </g>
+
+    <!-- Bottom Runtime Isolation Footer -->
+    <rect x="44" y="484" width="1352" height="36" rx="10" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+    <g font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace' font-size="11.5" fill="#475569">
+      <text x="64" y="506"><tspan fill="#0F766E" font-weight="700">LOCK:</tspan> /tmp/cue-app.lock</text>
+      <text x="310" y="506"><tspan fill="#0369A1" font-weight="700">CONFIG:</tspan> ~/.config/cue/ (auto-migrated)</text>
+      <text x="688" y="506"><tspan fill="#B45309" font-weight="700">NETWORK:</tspan> 0 requests (v1 local-only)</text>
+      <text x="1038" y="506"><tspan fill="#DC2626" font-weight="700">ISOLATED:</tspan> m575 lock untouched</text>
+    </g>
+  </g>
+</svg>

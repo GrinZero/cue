@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1086" height="36" viewBox="0 0 1086 36" role="img" aria-label="macOS 14+ Apple Silicon; Single-Process NSH; 137 KiB VCM1-INT8; 47 Offline Intents; 120Hz/60fps Optics; AGPL-3.0 License">
+  <rect x="2" y="3" width="172" height="30" rx="8" fill="#102C29" stroke="#266D62" stroke-width="1.2"/>
+  <circle cx="16" cy="18" r="3.2" fill="#52E0C4"/>
+  <text x="27" y="22.2" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace' font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#52E0C4">MACOS 14+ · ARM64</text>
+  <rect x="184" y="3" width="176" height="30" rx="8" fill="#0F2931" stroke="#256775" stroke-width="1.2"/>
+  <circle cx="198" cy="18" r="3.2" fill="#4FD9DF"/>
+  <text x="209" y="22.2" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace' font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#4FD9DF">SINGLE-PROCESS NSH</text>
+  <rect x="370" y="3" width="164" height="30" rx="8" fill="#102C29" stroke="#266D62" stroke-width="1.2"/>
+  <circle cx="384" cy="18" r="3.2" fill="#52E0C4"/>
+  <text x="395" y="22.2" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace' font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#52E0C4">137 KiB VCM1-INT8</text>
+  <rect x="544" y="3" width="172" height="30" rx="8" fill="#211B36" stroke="#584499" stroke-width="1.2"/>
+  <circle cx="558" cy="18" r="3.2" fill="#A78BFA"/>
+  <text x="569" y="22.2" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace' font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#A78BFA">47 OFFLINE INTENTS</text>
+  <rect x="726" y="3" width="184" height="30" rx="8" fill="#0F2931" stroke="#256775" stroke-width="1.2"/>
+  <circle cx="740" cy="18" r="3.2" fill="#4FD9DF"/>
+  <text x="751" y="22.2" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace' font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#4FD9DF">120Hz / 60fps OPTICS</text>
+  <rect x="920" y="3" width="164" height="30" rx="8" fill="#2E2212" stroke="#7A5622" stroke-width="1.2"/>
+  <circle cx="934" cy="18" r="3.2" fill="#F2B44D"/>
+  <text x="945" y="22.2" font-family='"SF Mono", ui-monospace, Menlo, Consolas, monospace' font-size="11.5" font-weight="700" letter-spacing="0.5" fill="#F2B44D">LICENSE: AGPL-3.0</text>
+</svg>
