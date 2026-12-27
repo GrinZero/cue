@@ -64,67 +64,173 @@ impl FakeBackend {
                 ..Default::default()
             };
         }
-        if trimmed.contains("放大镜") {
+        let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let pack_enabled = |id: &str| {
+            g.snapshot
+                .voice_packs
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.enabled)
+                .unwrap_or(true)
+        };
+        let optics_on = pack_enabled("optics");
+        let window_on = pack_enabled("window");
+        let system_on = pack_enabled("system");
+        let editing_on = pack_enabled("editing");
+        drop(g);
+
+        if trimmed.contains("放大镜") || trimmed.contains("大屏模式") {
             return PredictResult {
                 input_text: trimmed,
                 is_magnifier_intent: true,
-                canonical_name: "MAGNIFIER_ENABLE".into(),
-                display_name: "开启阅读视窗".into(),
-                shortcut: "⌥⌘Z".into(),
-                confidence: 0.99,
-                pass_prob: 0.01,
+                canonical_name: if optics_on { "MAGNIFIER_ON".into() } else { "PASS_DICTATION".into() },
+                display_name: if optics_on { "开启视窗".into() } else { "静默放行 (普通口述)".into() },
+                shortcut: if optics_on { "⌥⌘Z".into() } else { "—".into() },
+                confidence: 0.97,
+                pass_prob: 0.03,
                 phonemes: vec!["f".into(), "ang".into(), "d".into(), "a".into()],
                 latency_ms: 0.12,
-                would_execute: true,
+                guardrail_rejection: if optics_on { None } else { Some("pack_disabled:optics".into()) },
+                rule_disabled: !optics_on,
+                would_execute: optics_on,
                 top3: vec![PredictTopItem {
-                    canonical_name: "MAGNIFIER_ENABLE".into(),
-                    display_name: "开启阅读视窗".into(),
+                    canonical_name: "MAGNIFIER_ON".into(),
+                    display_name: "开启视窗".into(),
                     shortcut: "⌥⌘Z".into(),
-                    prob: 0.99,
+                    prob: 0.97,
                 }],
-                ..Default::default()
+            };
+        }
+        if trimmed.contains("新建标签") {
+            return PredictResult {
+                input_text: trimmed,
+                is_magnifier_intent: false,
+                canonical_name: if window_on { "NEW_TAB".into() } else { "PASS_DICTATION".into() },
+                display_name: if window_on { "新建标签".into() } else { "静默放行 (普通口述)".into() },
+                shortcut: if window_on { "⌘T".into() } else { "—".into() },
+                confidence: 0.96,
+                pass_prob: 0.04,
+                phonemes: vec!["x".into(), "in".into(), "j".into(), "ian".into()],
+                latency_ms: 0.12,
+                guardrail_rejection: if window_on { None } else { Some("pack_disabled:window".into()) },
+                rule_disabled: !window_on,
+                would_execute: window_on,
+                top3: vec![PredictTopItem {
+                    canonical_name: "NEW_TAB".into(),
+                    display_name: "新建标签".into(),
+                    shortcut: "⌘T".into(),
+                    prob: 0.96,
+                }],
+            };
+        }
+        if trimmed.contains("刷新") {
+            return PredictResult {
+                input_text: trimmed,
+                is_magnifier_intent: false,
+                canonical_name: if window_on { "REFRESH_PAGE".into() } else { "PASS_DICTATION".into() },
+                display_name: if window_on { "刷新页面".into() } else { "静默放行 (普通口述)".into() },
+                shortcut: if window_on { "⌘R".into() } else { "—".into() },
+                confidence: 0.96,
+                pass_prob: 0.04,
+                phonemes: vec!["sh".into(), "ua".into(), "x".into(), "in".into()],
+                latency_ms: 0.12,
+                guardrail_rejection: if window_on { None } else { Some("pack_disabled:window".into()) },
+                rule_disabled: !window_on,
+                would_execute: window_on,
+                top3: vec![PredictTopItem {
+                    canonical_name: "REFRESH_PAGE".into(),
+                    display_name: "刷新页面".into(),
+                    shortcut: "⌘R".into(),
+                    prob: 0.96,
+                }],
+            };
+        }
+        if trimmed.contains("聚焦") {
+            return PredictResult {
+                input_text: trimmed,
+                is_magnifier_intent: false,
+                canonical_name: if system_on { "SPOTLIGHT".into() } else { "PASS_DICTATION".into() },
+                display_name: if system_on { "聚焦搜索".into() } else { "静默放行 (普通口述)".into() },
+                shortcut: if system_on { "⌘Space".into() } else { "—".into() },
+                confidence: 0.96,
+                pass_prob: 0.04,
+                phonemes: vec!["j".into(), "u".into(), "j".into(), "iao".into()],
+                latency_ms: 0.12,
+                guardrail_rejection: if system_on { None } else { Some("pack_disabled:system".into()) },
+                rule_disabled: !system_on,
+                would_execute: system_on,
+                top3: vec![PredictTopItem {
+                    canonical_name: "SPOTLIGHT".into(),
+                    display_name: "聚焦搜索".into(),
+                    shortcut: "⌘Space".into(),
+                    prob: 0.96,
+                }],
+            };
+        }
+        if trimmed.contains("全选复制") {
+            return PredictResult {
+                input_text: trimmed,
+                is_magnifier_intent: false,
+                canonical_name: if editing_on { "COPY_ALL".into() } else { "PASS_DICTATION".into() },
+                display_name: if editing_on { "全选复制".into() } else { "静默放行 (普通口述)".into() },
+                shortcut: if editing_on { "⌘A+⌘C".into() } else { "—".into() },
+                confidence: 0.96,
+                pass_prob: 0.04,
+                phonemes: vec!["q".into(), "uan".into(), "x".into(), "uan".into()],
+                latency_ms: 0.12,
+                guardrail_rejection: if editing_on { None } else { Some("pack_disabled:editing".into()) },
+                rule_disabled: !editing_on,
+                would_execute: editing_on,
+                top3: vec![PredictTopItem {
+                    canonical_name: "COPY_ALL".into(),
+                    display_name: "全选复制".into(),
+                    shortcut: "⌘A+⌘C".into(),
+                    prob: 0.96,
+                }],
             };
         }
         if trimmed.contains("贴一下") || trimmed.contains("粘贴") {
             return PredictResult {
                 input_text: trimmed,
                 is_magnifier_intent: false,
-                canonical_name: "PASTE".into(),
-                display_name: "粘贴".into(),
-                shortcut: "⌘V".into(),
+                canonical_name: if editing_on { "PASTE".into() } else { "PASS_DICTATION".into() },
+                display_name: if editing_on { "粘贴".into() } else { "静默放行 (普通口述)".into() },
+                shortcut: if editing_on { "⌘V".into() } else { "—".into() },
                 confidence: 0.97,
                 pass_prob: 0.01,
                 phonemes: vec!["zh".into(), "an".into(), "t".into(), "ie".into()],
                 latency_ms: 0.38,
-                would_execute: true,
+                guardrail_rejection: if editing_on { None } else { Some("pack_disabled:editing".into()) },
+                rule_disabled: !editing_on,
+                would_execute: editing_on,
                 top3: vec![PredictTopItem {
                     canonical_name: "PASTE".into(),
                     display_name: "粘贴".into(),
                     shortcut: "⌘V".into(),
                     prob: 0.97,
                 }],
-                ..Default::default()
             };
         }
         if trimmed.contains("钉在屏幕上") || trimmed.contains("贴图") {
             return PredictResult {
                 input_text: trimmed,
                 is_magnifier_intent: false,
-                canonical_name: "PIN_IMAGE".into(),
-                display_name: "贴图".into(),
-                shortcut: "F3".into(),
+                canonical_name: if system_on { "PIN_IMAGE".into() } else { "PASS_DICTATION".into() },
+                display_name: if system_on { "贴图".into() } else { "静默放行 (普通口述)".into() },
+                shortcut: if system_on { "F3".into() } else { "—".into() },
                 confidence: 0.96,
                 pass_prob: 0.02,
                 phonemes: vec!["t".into(), "ie".into(), "t".into(), "u".into()],
                 latency_ms: 0.41,
-                would_execute: true,
+                guardrail_rejection: if system_on { None } else { Some("pack_disabled:system".into()) },
+                rule_disabled: !system_on,
+                would_execute: system_on,
                 top3: vec![PredictTopItem {
                     canonical_name: "PIN_IMAGE".into(),
                     display_name: "贴图".into(),
                     shortcut: "F3".into(),
                     prob: 0.96,
                 }],
-                ..Default::default()
             };
         }
         PredictResult {
@@ -298,6 +404,9 @@ impl FakeBackend {
         if let Some(v) = patch.execution_mode {
             g.snapshot.execution_mode = v;
         }
+        if let Some(v) = patch.enable_right_path_asr {
+            g.snapshot.enable_right_path_asr = v;
+        }
         if let Some(v) = patch.swap_buttons {
             g.snapshot.mouse.swap_buttons = v;
         }
@@ -314,6 +423,18 @@ impl FakeBackend {
             g.snapshot.mouse.chord_hold_esc_ms = v.clamp(150, 450);
         }
         g.snapshot.mouse.middle_button_passthrough = true;
+        g.seq += 1;
+        g.snapshot.seq = g.seq;
+        g.snapshot.clone()
+    }
+
+    pub(crate) fn toggle_voice_pack(&self, pack_id: &str) -> CueSnapshot {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        for pack in &mut g.snapshot.voice_packs {
+            if pack.id == pack_id {
+                pack.enabled = !pack.enabled;
+            }
+        }
         g.seq += 1;
         g.snapshot.seq = g.seq;
         g.snapshot.clone()
@@ -384,6 +505,37 @@ fn default_snapshot(model_size_bytes: u32) -> CueSnapshot {
     })
     .collect();
 
+    let packs = vec![
+        CueVoicePack {
+            id: "editing".into(),
+            display_name: "编辑与文本".into(),
+            summary: "粘贴、复制、撤销、清空、查找、全选复制等".into(),
+            command_count: 17,
+            enabled: true,
+        },
+        CueVoicePack {
+            id: "window".into(),
+            display_name: "浏览与窗口".into(),
+            summary: "开关标签、刷新、前进后退、切应用、最小化".into(),
+            command_count: 10,
+            enabled: true,
+        },
+        CueVoicePack {
+            id: "system".into(),
+            display_name: "系统与截图".into(),
+            summary: "截图、贴图、聚焦搜索、新窗口、页面缩放".into(),
+            command_count: 7,
+            enabled: true,
+        },
+        CueVoicePack {
+            id: "optics".into(),
+            display_name: "阅读视窗".into(),
+            summary: "开关放大镜、画幅预设、倍率、钉住与形态".into(),
+            command_count: 13,
+            enabled: true,
+        },
+    ];
+
     CueSnapshot {
         generation: 1,
         seq: 1,
@@ -391,6 +543,8 @@ fn default_snapshot(model_size_bytes: u32) -> CueSnapshot {
         no_tap_mode: true,
         copilot_enabled: true,
         execution_mode: "live".into(),
+        enable_right_path_asr: false,
+        total_voice_capabilities: 47,
         is_listening: false,
         pulse_banner: None,
         is_pulse_amber: true,
@@ -401,6 +555,8 @@ fn default_snapshot(model_size_bytes: u32) -> CueSnapshot {
             accessibility: true,
             screen_recording: true,
             event_tap_active: false,
+            microphone: true,
+            speech_recognition: true,
         },
         we_type: CueWeTypeStatus {
             installed: true,
@@ -449,6 +605,7 @@ fn default_snapshot(model_size_bytes: u32) -> CueSnapshot {
             swap_buttons: false,
             middle_button_passthrough: true,
         },
+        voice_packs: packs,
         command_rules: rules,
         recent_sessions: vec![],
     }

@@ -1,47 +1,65 @@
 /**
- * Cue Visual Design Tokens — Borderless Obsidian Luminance Layering
+ * Cue Visual Design Tokens — Twin Tactile Island
  *
- * Aesthetic direction: "Less is most, we can be less."
- * Hierarchy comes from quiet dark-glass luminance steps, soft ambient Hero glow,
- * and generous breathing room — never chalky 1px wireframe boxes or full-width rules.
- * Strictly two semantic chromatic signals:
- * - Focal Amber (#F2B44D): voice listening, fired shortcuts, pinned lens, pending permissions.
- * - Optic Cyan (#4FD9DF): active reading lens, active tab underline, optical presets.
+ * Aesthetic direction: Dieter Rams · "Less, but better."
+ * Default serene state is a 248×152 floating obsidian glass island housing two
+ * physical-feel sensory switches (Voice & Lens), zero Hero banner, zero Tabs,
+ * zero self-congratulatory status footers.
  */
 export const theme = {
-  // Borderless dark-glass tonal ramp (luminance layering instead of wireframes)
-  canvas: "rgba(14, 17, 23, 0.96)",
-  heroBase: "rgba(22, 27, 36, 0.92)",
-  heroGlow:
-    "linear-gradient(125deg, rgba(79, 217, 223, 0.11) 0%, rgba(22, 27, 36, 0.88) 46%, rgba(242, 180, 77, 0.12) 100%)",
-  heroListeningGlow:
-    "linear-gradient(125deg, rgba(242, 180, 77, 0.22) 0%, rgba(26, 24, 28, 0.92) 55%, rgba(242, 180, 77, 0.14) 100%)",
-  card: "rgba(255, 255, 255, 0.045)",
-  cardRaised: "rgba(255, 255, 255, 0.082)",
-  well: "rgba(0, 0, 0, 0.28)",
-  thumb: "rgba(255, 255, 255, 0.12)",
+  // Obsidian glass shell
+  canvas: "rgba(18, 23, 31, 0.96)",
+  canvasRim: "rgba(255, 255, 255, 0.11)",
+  canvasLensRim: "rgba(79, 217, 223, 0.28)",
+  canvasListeningRim: "rgba(242, 180, 77, 0.48)",
 
-  // Whisper-thin rims (used ONLY on outer glass shell & focal selected preset/listening state)
-  shellRim: "rgba(255, 255, 255, 0.085)",
-  whisperLine: "rgba(255, 255, 255, 0.05)",
-  rimListening: "rgba(242, 180, 77, 0.55)",
-  rimCyan: "rgba(79, 217, 223, 0.42)",
-  rimAmber: "rgba(242, 180, 77, 0.45)",
+  // Tactile tile surfaces
+  tileOff: "rgba(255, 255, 255, 0.045)",
+  tileOffRim: "rgba(255, 255, 255, 0.065)",
+  tileVoiceOn:
+    "linear-gradient(145deg, rgba(82, 224, 196, 0.22) 0%, rgba(82, 224, 196, 0.07) 58%, rgba(255, 255, 255, 0.03) 100%)",
+  tileVoiceRim: "rgba(82, 224, 196, 0.30)",
+  tileLensOn:
+    "linear-gradient(145deg, rgba(79, 217, 223, 0.26) 0%, rgba(79, 217, 223, 0.08) 58%, rgba(255, 255, 255, 0.03) 100%)",
+  tileLensRim: "rgba(79, 217, 223, 0.34)",
+
+  // Grouped preferences surfaces
+  groupBg: "rgba(255, 255, 255, 0.042)",
+  groupRim: "rgba(255, 255, 255, 0.06)",
+  hairline: "rgba(255, 255, 255, 0.065)",
+  well: "rgba(0, 0, 0, 0.34)",
+  thumb: "rgba(255, 255, 255, 0.14)",
+  subtleBtn: "rgba(255, 255, 255, 0.055)",
+  switchOff: "rgba(255, 255, 255, 0.16)",
 
   // Typography ink
-  ink: "#F2F5FA",
-  inkSoft: "rgba(242, 245, 250, 0.84)",
-  slate: "#8D98AB",
-  slateDim: "rgba(141, 152, 171, 0.66)",
+  ink: "#F4F7FB",
+  inkSoft: "rgba(244, 247, 251, 0.78)",
+  slate: "rgba(164, 177, 198, 0.70)",
+  slateDim: "rgba(164, 177, 198, 0.48)",
 
-  // Semantic chromatic signals + ready jade
-  amber: "#F2B44D",
-  amberSoft: "rgba(242, 180, 77, 0.15)",
+  // Semantic chromatic signals
+  mint: "#52E0C4",
+  mintSoft: "rgba(82, 224, 196, 0.18)",
+  mintInk: "rgba(170, 246, 228, 0.90)",
   cyan: "#4FD9DF",
-  cyanSoft: "rgba(79, 217, 223, 0.14)",
-  cyanTile: "rgba(79, 217, 223, 0.11)",
+  cyanSoft: "rgba(79, 217, 223, 0.20)",
+  cyanInk: "rgba(174, 244, 248, 0.92)",
+  amber: "#F2B44D",
+  amberSoft: "rgba(242, 180, 77, 0.14)",
+  amberRim: "rgba(242, 180, 77, 0.28)",
+  amberText: "#FCE2B6",
   jade: "#61DA9F",
   voidInk: "#0B0E14",
 } as const;
 
-export const HUB_PANEL_SIZE = { width: 384, height: 616 } as const;
+export const ISLAND_WIDTH = 248;
+
+export const ISLAND_HEIGHTS = {
+  mainIdle: 152,
+  mainLensActive: 214,
+  permissionExtra: 44,
+  prefs: 446,
+  scope: 294,
+  diag: 392,
+} as const;

@@ -1,0 +1,161 @@
+import { Scroll, Text, View } from "nsh";
+import { Input } from "nsh/base";
+import { GroupedBox, Hairline, HealthRow, SubViewNav } from "../components/Primitives";
+import { requestPermission, runPlayground } from "../state/actions";
+import { panelView, playgroundResult, playgroundText, snapshot } from "../state/runtime";
+import { theme } from "../theme";
+
+const QUICK_SAMPLES = ["帮我贴一下", "新建标签", "打开放大镜"];
+
+/**
+ * Deepest Drawer — Sandbox + Permissions Health + Desensitized Sessions (Completely hidden from main screen)
+ */
+export function DiagnosticsView(props: { onFocusRequest: () => void }) {
+  const s = () => snapshot();
+  const mag = () => s().magnifier;
+  const res = () => playgroundResult();
+
+  return (
+    <View style={{ flex: 1, gap: 9 }}>
+      <SubViewNav title="试说与诊断" backLabel="偏好" onBack={() => panelView.set("prefs")} />
+
+      <Scroll contentStyle={{ gap: 9, paddingBottom: 2 }}>
+        {/* Clean Voice Simulation */}
+        <View style={{ gap: 6 }}>
+          <View
+            onPress={props.onFocusRequest}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              borderRadius: 10,
+              backgroundColor: theme.well,
+              borderWidth: 1,
+              borderColor: theme.groupRim,
+              paddingHorizontal: 9,
+              height: 32,
+              gap: 5,
+            }}
+          >
+            <Input
+              testID="sandbox-input"
+              placeholder="输入口语试测，如「新建标签」"
+              value={playgroundText()}
+              onChange={({ value }) => void runPlayground(value)}
+              style={{ flex: 1, height: 26, fontSize: 11, color: theme.ink }}
+            />
+            {playgroundText().length > 0 ? (
+              <View
+                role="button"
+                accessibilityLabel="清空输入"
+                onPress={() => {
+                  playgroundText.set("");
+                  playgroundResult.set(null);
+                }}
+                style={{ paddingHorizontal: 4, height: 20, justifyContent: "center" }}
+              >
+                <Text style={{ fontSize: 10, color: theme.slate }}>清空</Text>
+              </View>
+            ) : null}
+          </View>
+
+          <View style={{ flexDirection: "row", gap: 5 }}>
+            {QUICK_SAMPLES.map((phrase) => (
+              <View
+                testID={`sample-${phrase}`}
+                role="button"
+                accessibilityLabel={phrase}
+                onPress={() => void runPlayground(phrase)}
+                style={{
+                  flex: 1,
+                  height: 22,
+                  borderRadius: 11,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: theme.subtleBtn,
+                }}
+              >
+                <Text style={{ fontSize: 10, fontWeight: "500", color: theme.inkSoft }}>{phrase}</Text>
+              </View>
+            ))}
+          </View>
+
+          {res() ? (
+            <View
+              testID="sandbox-result-card"
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 8,
+                borderRadius: 10,
+                backgroundColor: res()!.wouldExecute
+                  ? res()!.isMagnifierIntent
+                    ? theme.cyanSoft
+                    : theme.amberSoft
+                  : theme.groupBg,
+                gap: 2,
+              }}
+            >
+              <Text style={{ fontSize: 11.5, fontWeight: "600", color: theme.ink }}>
+                {res()!.wouldExecute
+                  ? `将执行：${res()!.displayName} ${res()!.shortcut}`
+                  : "原样保留文字"}
+              </Text>
+              {res()!.guardrailRejection ? (
+                <Text style={{ fontSize: 9.5, color: theme.slate }}>
+                  {res()!.ruleDisabled ? "所在指令范围已关闭" : "安全护栏已拦截"}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+
+        {/* System Health */}
+        <GroupedBox>
+          <HealthRow
+            title="辅助功能"
+            ok={s().permissions.accessibility}
+            readyText="正常"
+            onAction={() => void requestPermission("accessibility")}
+          />
+          <Hairline />
+          <HealthRow
+            title="屏幕录制"
+            ok={mag().permissionGranted}
+            readyText="正常"
+            onAction={() => void requestPermission("screen")}
+          />
+          <Hairline />
+          <HealthRow
+            title="微信输入法"
+            ok={s().weType.running}
+            readyText="运行中"
+          />
+        </GroupedBox>
+
+        {/* Desensitized Recent Sessions */}
+        {s().recentSessions.length > 0 ? (
+          <GroupedBox>
+            {s().recentSessions.slice(0, 3).map((rec, idx) => (
+              <View>
+                {idx > 0 ? <Hairline /> : null}
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    paddingHorizontal: 11,
+                    paddingVertical: 7,
+                  }}
+                >
+                  <Text style={{ fontSize: 11, fontWeight: "500", color: theme.inkSoft }}>
+                    {`${rec.finalLabel} ${rec.finalShortcut}`}
+                  </Text>
+                  <Text style={{ fontSize: 9.5, color: theme.slateDim }}>{rec.appName}</Text>
+                </View>
+              </View>
+            ))}
+          </GroupedBox>
+        ) : null}
+      </Scroll>
+    </View>
+  );
+}

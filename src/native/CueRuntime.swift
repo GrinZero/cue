@@ -34,6 +34,8 @@ public struct CuePermissionsDTO: Codable, Equatable, Sendable {
     public let accessibility: Bool
     public let screenRecording: Bool
     public let eventTapActive: Bool
+    public let microphone: Bool
+    public let speechRecognition: Bool
 }
 
 public struct CueWeTypeDTO: Codable, Equatable, Sendable {
@@ -96,6 +98,14 @@ public struct CueCommandRuleDTO: Codable, Equatable, Sendable {
     public let highRiskGuard: Bool
 }
 
+public struct CueVoicePackDTO: Codable, Equatable, Sendable {
+    public let id: String
+    public let displayName: String
+    public let summary: String
+    public let commandCount: Int
+    public let enabled: Bool
+}
+
 /// Privacy-safe session summary pushed across the NSH bridge.
 /// Deliberately omits raw dictated text, AX text values, clipboard contents, and API keys.
 public struct CueSessionSummaryDTO: Codable, Equatable, Sendable {
@@ -124,6 +134,8 @@ public struct CueRuntimeSnapshotDTO: Codable, Equatable, Sendable {
     public let noTapMode: Bool
     public let copilotEnabled: Bool
     public let executionMode: String
+    public let enableRightPathASR: Bool
+    public let totalVoiceCapabilities: Int
     public let isListening: Bool
     public let pulseBanner: String?
     public let isPulseAmber: Bool
@@ -135,6 +147,7 @@ public struct CueRuntimeSnapshotDTO: Codable, Equatable, Sendable {
     public let model: CueModelInfoDTO
     public let magnifier: CueMagnifierDTO
     public let mouse: CueMouseConfigDTO
+    public let voicePacks: [CueVoicePackDTO]
     public let commandRules: [CueCommandRuleDTO]
     public let recentSessions: [CueSessionSummaryDTO]
 }
@@ -172,6 +185,7 @@ public struct CuePredictResultDTO: Codable, Equatable, Sendable {
 public struct CueConfigPatchDTO: Codable, Sendable {
     public let copilotEnabled: Bool?
     public let executionMode: String?
+    public let enableRightPathASR: Bool?
     public let confidenceThreshold: Double?
     public let swapButtons: Bool?
     public let upHoldFnMs: Int?
@@ -974,6 +988,12 @@ public final class CueRuntime: @unchecked Sendable {
                     if let rawMode = patch.executionMode, let mode = ExecutionMode(rawValue: rawMode) {
                         next.executionMode = mode
                     }
+                    if let v = patch.enableRightPathASR {
+                        next.enableRightPathASR = v
+                        if v && !self.noTapMode {
+                            coord.requestRightPathPermissions()
+                        }
+                    }
                     if let th = patch.confidenceThreshold { next.confidenceThreshold = Float(th) }
                     if let v = patch.swapButtons { next.mouse.swapButtons = v }
                     if let v = patch.upHoldFnMs { next.mouse.upHoldFnMs = v }
@@ -984,6 +1004,30 @@ public final class CueRuntime: @unchecked Sendable {
                     _ = coord.updateConfig(next, persist: true)
                     self.cachedHealth = coord.buildHealthSnapshot(port: 0)
                     self.syncOrbWithStateOnMain()
+                }
+                return self.buildSnapshotDTO()
+            }
+            emitEvent(kind: "snapshot", snapshot: snap)
+            return try encoder.encode(snap)
+
+        case "toggle_voice_pack":
+            struct PackReq: Codable { let packId: String }
+            let req = try decoder.decode(PackReq.self, from: payload)
+            guard let pack = VoiceIntentPack(rawValue: req.packId) else {
+                throw NSError(domain: "io.grinzero.cue", code: 400, userInfo: [NSLocalizedDescriptionKey: "Unknown voice pack \(req.packId)"])
+            }
+            let snap = runOnMainSync { () -> CueRuntimeSnapshotDTO in
+                if let coord = self.coordinator {
+                    var next = coord.currentConfig()
+                    let enabled = !next.isPackEnabled(pack)
+                    next.voicePacks[pack.rawValue] = enabled
+                    _ = coord.updateConfig(next, persist: true)
+                    self.triggerPulseOnMain(
+                        enabled ? "已开启 · \(pack.displayName)" : "已关闭 · \(pack.displayName)",
+                        amber: enabled,
+                        duration: 1.6,
+                        revealOrb: false
+                    )
                 }
                 return self.buildSnapshotDTO()
             }
@@ -1023,7 +1067,17 @@ public final class CueRuntime: @unchecked Sendable {
                 case "screen":
                     self.magnifierEngine?.requestScreenPermission()
                 case "microphone":
+                    if !self.noTapMode {
+                        self.coordinator?.requestRightPathPermissions()
+                    }
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                        NSWorkspace.shared.open(url)
+                    }
+                case "speech":
+                    if !self.noTapMode {
+                        self.coordinator?.requestRightPathPermissions()
+                    }
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition") {
                         NSWorkspace.shared.open(url)
                     }
                 default:
@@ -1067,21 +1121,22 @@ public final class CueRuntime: @unchecked Sendable {
         let magEnabled = cachedMagnifier?.config.enabled ?? false
         stateLock.unlock()
 
+        let opticsEnabled = coord?.currentConfig().isPackEnabled(.optics) ?? true
         if let magMatch = MagnifierVoiceIntentMatcher.match(trimmed, magnifierEnabled: magEnabled) {
             let phonemes = coord?.model?.tokenizer.textToPhonemeSymbols(trimmed) ?? []
             return CuePredictResultDTO(
                 inputText: trimmed,
                 isMagnifierIntent: true,
-                canonicalName: magMatch.intent.canonicalName,
-                displayName: magMatch.intent.displayName,
-                shortcut: magMatch.intent.shortcutBadge,
+                canonicalName: opticsEnabled ? magMatch.intent.canonicalName : VoiceCommand.passDictation.canonicalName,
+                displayName: opticsEnabled ? magMatch.intent.displayName : VoiceCommand.passDictation.displayName,
+                shortcut: opticsEnabled ? magMatch.intent.shortcutBadge : "—",
                 confidence: Double(magMatch.confidence),
                 passProb: Double(1.0 - magMatch.confidence),
                 phonemes: phonemes,
                 latencyMs: 0.12,
-                guardrailRejection: nil,
-                ruleDisabled: false,
-                wouldExecute: true,
+                guardrailRejection: opticsEnabled ? nil : "pack_disabled:optics",
+                ruleDisabled: !opticsEnabled,
+                wouldExecute: opticsEnabled,
                 top3: [
                     CueTopProbDTO(
                         canonicalName: magMatch.intent.canonicalName,
@@ -1185,6 +1240,16 @@ public final class CueRuntime: @unchecked Sendable {
                 )
             }
 
+        let packs = VoiceIntentPack.allCases.map { pack in
+            CueVoicePackDTO(
+                id: pack.rawValue,
+                displayName: pack.displayName,
+                summary: pack.summary,
+                commandCount: pack.commandCount,
+                enabled: cfg.isPackEnabled(pack)
+            )
+        }
+
         let sessions = (coord?.recentSessions() ?? []).prefix(12).map { s in
             CueSessionSummaryDTO(
                 id: s.id,
@@ -1213,6 +1278,8 @@ public final class CueRuntime: @unchecked Sendable {
             noTapMode: isNoTap,
             copilotEnabled: cfg.copilotEnabled,
             executionMode: cfg.executionMode.rawValue,
+            enableRightPathASR: cfg.enableRightPathASR,
+            totalVoiceCapabilities: VoiceIntentPack.totalVoiceCapabilityCount,
             isListening: listening,
             pulseBanner: banner,
             isPulseAmber: amber,
@@ -1222,7 +1289,9 @@ public final class CueRuntime: @unchecked Sendable {
             permissions: CuePermissionsDTO(
                 accessibility: health?.accessibilityGranted ?? AXIsProcessTrusted(),
                 screenRecording: magSnap?.permissionGranted ?? ScreenCaptureEngine.isPermissionGranted(),
-                eventTapActive: health?.eventTapActive ?? (coord?.isEventTapActive ?? false)
+                eventTapActive: health?.eventTapActive ?? (coord?.isEventTapActive ?? false),
+                microphone: RightPathASR.isMicrophoneAuthorized,
+                speechRecognition: RightPathASR.isSpeechAuthorized
             ),
             weType: CueWeTypeDTO(
                 installed: health?.weTypeInstalled ?? false,
@@ -1271,6 +1340,7 @@ public final class CueRuntime: @unchecked Sendable {
                 swapButtons: cfg.mouse.swapButtons,
                 middleButtonPassthrough: true
             ),
+            voicePacks: packs,
             commandRules: rules,
             recentSessions: sessions
         )

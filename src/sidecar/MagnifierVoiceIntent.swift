@@ -15,6 +15,8 @@ public enum MagnifierVoiceIntent: String, Codable, Equatable, CaseIterable, Send
     case zoomOut
     case shapeCircle
     case shapeRoundedRect
+    case presetLarge
+    case presetCodeStrip
 
     public var canonicalName: String {
         switch self {
@@ -29,6 +31,8 @@ public enum MagnifierVoiceIntent: String, Codable, Equatable, CaseIterable, Send
         case .zoomOut: return "MAGNIFIER_ZOOM_OUT"
         case .shapeCircle: return "MAGNIFIER_CIRCLE"
         case .shapeRoundedRect: return "MAGNIFIER_RECT"
+        case .presetLarge: return "MAGNIFIER_PRESET_LARGE"
+        case .presetCodeStrip: return "MAGNIFIER_PRESET_WIDE"
         }
     }
 
@@ -45,6 +49,8 @@ public enum MagnifierVoiceIntent: String, Codable, Equatable, CaseIterable, Send
         case .zoomOut: return "轻调字小"
         case .shapeCircle: return "圆形镜片"
         case .shapeRoundedRect: return "圆角视窗"
+        case .presetLarge: return "大屏视窗"
+        case .presetCodeStrip: return "宽幅视窗"
         }
     }
 
@@ -58,6 +64,8 @@ public enum MagnifierVoiceIntent: String, Codable, Equatable, CaseIterable, Send
         case .zoomOut: return "⌥⌘-"
         case .shapeCircle: return "◎"
         case .shapeRoundedRect: return "▢"
+        case .presetLarge: return "1360×850"
+        case .presetCodeStrip: return "1520×520"
         }
     }
 
@@ -74,6 +82,8 @@ public enum MagnifierVoiceIntent: String, Codable, Equatable, CaseIterable, Send
         case .zoomOut: return ["字小一点", "倍率低一点"]
         case .shapeCircle: return ["圆形放大镜", "切换圆形镜片"]
         case .shapeRoundedRect: return ["方形放大镜", "圆角视窗"]
+        case .presetLarge: return ["大屏视窗", "大屏模式"]
+        case .presetCodeStrip: return ["宽幅视窗", "宽幅模式"]
         }
     }
 }
@@ -136,6 +146,12 @@ public enum MagnifierVoiceIntentMatcher {
         (.shapeRoundedRect, [
             "方形放大镜", "圆角视窗", "换成方形", "换成圆角", "rect lens", "rounded lens"
         ], 0.95),
+        (.presetLarge, [
+            "大屏视窗", "大屏模式", "切换大屏", "最大画幅", "large lens"
+        ], 0.96),
+        (.presetCodeStrip, [
+            "宽幅视窗", "宽幅模式", "切换宽幅", "代码条模式", "wide lens"
+        ], 0.96),
         // Explicit gentle-zoom commands MUST be evaluated before region-size rules so "字大一点" / "倍率高一点" never hit "大一点".
         (.zoomIn, [
             "字体大一点", "字再大一点", "字大一点", "字再大些", "倍率高一点", "倍率大一点",

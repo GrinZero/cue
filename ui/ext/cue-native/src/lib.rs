@@ -271,6 +271,16 @@ impl Cue {
         swift_request_json("patch_config", &patch).await
     }
 
+    /// Enables or disables a semantic voice capability pack (`editing`, `window`, `system`, `optics`).
+    pub async fn toggle_voice_pack(pack_id: String) -> Result<CueSnapshot, String> {
+        if should_use_fake(None) {
+            let snap = fake_backend().toggle_voice_pack(&pack_id);
+            publish_snapshot(&snap);
+            return Ok(snap);
+        }
+        swift_request_json("toggle_voice_pack", &serde_json::json!({ "packId": pack_id })).await
+    }
+
     /// Enables or disables a single voice command rule by canonical name.
     pub async fn toggle_command_rule(canonical_name: String) -> Result<CueSnapshot, String> {
         if should_use_fake(None) {

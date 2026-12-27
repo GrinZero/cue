@@ -8,6 +8,7 @@ const SWIFT_SOURCES: &[&str] = &[
     "sidecar/Logger.swift",
     "sidecar/CommandTypes.swift",
     "sidecar/MagnifierVoiceIntent.swift",
+    "sidecar/SystemVoiceIntent.swift",
     "sidecar/Config.swift",
     "sidecar/TelemetryModels.swift",
     "sidecar/PrefixSuffixDiff.swift",

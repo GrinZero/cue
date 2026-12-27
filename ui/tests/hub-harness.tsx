@@ -1,9 +1,9 @@
 import { mount } from "nsh";
 import { HubPanel } from "../src/HubPanel";
-import { activeTab, bootRuntime, playgroundResult, playgroundText } from "../src/store";
+import { bootRuntime, panelView, playgroundResult, playgroundText } from "../src/store";
 
 function Harness() {
-  activeTab.set("hub");
+  panelView.set("main");
   playgroundText.set("");
   playgroundResult.set(null);
   void bootRuntime({ fake: true });

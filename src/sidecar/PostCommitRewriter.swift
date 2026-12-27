@@ -528,6 +528,137 @@ final class PostCommitRewriter {
         )
     }
 
+    /// Safely executes an extended `SystemVoiceIntent` with full P0-2 target verification,
+    /// P0-3 selection restoration + read-back verification, and `t=0ms` clipboard protection.
+    func executeSystemIntent(
+        _ intent: SystemVoiceIntent,
+        snapshot: AXTextSnapshot,
+        diff: TextDiffResult,
+        expectedAfterValue: String?,
+        initialClipboard: PasteboardSnapshot? = nil
+    ) -> RewriteOutcome {
+        let deleteCount = diff.charCount
+
+        // P0-2 Gate 1: Refuse to rewrite if diff failed integrity check
+        if !diff.isIntegrityValid {
+            let reason = diff.integrityFailureReason ?? "diff_integrity_invalid"
+            SidecarLogger.shared.warn("Aborting rewrite(\(intent.canonicalName)): \(reason)")
+            return RewriteOutcome(
+                executed: false, command: .passDictation,
+                backspacesSent: 0, restoredSelection: false,
+                hudMessage: nil, abortReason: reason
+            )
+        }
+
+        // P0-2 Gate 2: Four-way live verification BEFORE sending any backspace
+        if deleteCount > 0 {
+            guard let expectedVal = expectedAfterValue else {
+                return RewriteOutcome(
+                    executed: false, command: .passDictation,
+                    backspacesSent: 0, restoredSelection: false,
+                    hudMessage: nil, abortReason: "missing_expected_after_value"
+                )
+            }
+            let verification = targetVerifier.verifyTarget(
+                snapshot: snapshot,
+                expectedValue: expectedVal,
+                expectedCaretUTF16: diff.expectedCaretUTF16
+            )
+            if case .failed(let reason) = verification {
+                SidecarLogger.shared.warn("Aborting rewrite(\(intent.canonicalName)): target verification failed (\(reason))")
+                return RewriteOutcome(
+                    executed: false, command: .passDictation,
+                    backspacesSent: 0, restoredSelection: false,
+                    hudMessage: nil, abortReason: reason
+                )
+            }
+        }
+
+        // Step 1: Erase WeType's committed command characters
+        if deleteCount > 0 {
+            for i in 0..<deleteCount {
+                keyPoster.postKeyTap(keyCode: VirtualKey.deleteKey, flags: [])
+                if i + 1 < deleteCount {
+                    keyPoster.sleepMs(backspaceDelayMs)
+                }
+            }
+            keyPoster.sleepMs(postBackspaceSettleMs)
+        }
+
+        // Step 2 (P0-3): Restore overwritten original selection + read-back verify + protect clipboard
+        var restoredSelection = false
+        var restoredClipboard = false
+        var hudMsg = intent.hudLabel
+
+        let clipboardMutatedSinceDown: Bool = {
+            guard let initial = initialClipboard else { return false }
+            return pasteboard.changeCount != initial.changeCount
+        }()
+        let canUseInitialClipboard = clipboardMutatedSinceDown && (initialClipboard?.canRestoreSafely == true)
+
+        let origSelection = snapshot.beforeSelectedText
+        let hasOverwrittenSelection = (deleteCount > 0) && (origSelection?.isEmpty == false)
+
+        if hasOverwrittenSelection, let origSel = origSelection, !intent.replacesOriginalSelection {
+            let savedClip: PasteboardSnapshot
+            if canUseInitialClipboard, let initial = initialClipboard {
+                savedClip = initial
+                restoredClipboard = true
+            } else {
+                savedClip = pasteboard.saveSnapshot()
+            }
+            pasteboard.setString(origSel)
+            keyPoster.sleepMs(15)
+            keyPoster.postKeyTap(keyCode: VirtualKey.ansiV, flags: [.maskCommand])
+
+            let verified = verifyRestoredValue(snapshot: snapshot)
+            pasteboard.restoreSnapshot(savedClip)
+
+            guard verified else {
+                SidecarLogger.shared.error(
+                    "ABORTING \(intent.canonicalName): failed to verify original selection restore!"
+                )
+                return RewriteOutcome(
+                    executed: false,
+                    command: .passDictation,
+                    backspacesSent: deleteCount,
+                    restoredSelection: false,
+                    restoredClipboard: restoredClipboard,
+                    hudMessage: nil,
+                    abortReason: "selection_restore_verification_failed"
+                )
+            }
+
+            if let origRange = snapshot.beforeRange {
+                targetVerifier.restoreSelectedRange(origRange, for: snapshot)
+            }
+            restoredSelection = true
+            hudMsg = "\(intent.hudLabel) · 已复原选区"
+        } else if canUseInitialClipboard, let initial = initialClipboard {
+            pasteboard.restoreSnapshot(initial)
+            keyPoster.sleepMs(15)
+            restoredClipboard = true
+        }
+
+        // Step 3: Dispatch action key sequence
+        for step in intent.keySteps {
+            keyPoster.postKeyTap(keyCode: step.keyCode, flags: step.flags)
+            if step.delayAfterMs > 0 {
+                keyPoster.sleepMs(step.delayAfterMs)
+            }
+        }
+
+        return RewriteOutcome(
+            executed: true,
+            command: .passDictation,
+            backspacesSent: deleteCount,
+            restoredSelection: restoredSelection,
+            restoredClipboard: restoredClipboard,
+            hudMessage: hudMsg,
+            abortReason: nil
+        )
+    }
+
     /// Safely erases WeType's committed command text (with full P0-2 / P0-3 verification, selection restore,
     /// and t=0ms clipboard protection) without dispatching any system shortcut — used for in-app intents
     /// such as controlling the Boundless Magnifier.

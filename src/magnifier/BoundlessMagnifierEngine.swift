@@ -560,6 +560,14 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         case .shapeRoundedRect:
             _ = applyPatchSync(MagnifierConfigPatch(enabled: true, shape: .roundedRect), flashLens: true)
             return "◎ 已切换圆角阅读窗"
+        case .presetLarge:
+            _ = applyPatchSync(MagnifierConfigPatch(enabled: true), flashLens: false)
+            let snap = applyPresetSync(.large)
+            return "◎ 大屏视窗 · \(snap.config.formattedSize)"
+        case .presetCodeStrip:
+            _ = applyPatchSync(MagnifierConfigPatch(enabled: true), flashLens: false)
+            let snap = applyPresetSync(.codeStrip)
+            return "◎ 宽幅视窗 · \(snap.config.formattedSize)"
         }
     }
 

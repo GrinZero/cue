@@ -20,6 +20,8 @@ pub struct CuePermissions {
     pub accessibility: bool,
     pub screen_recording: bool,
     pub event_tap_active: bool,
+    pub microphone: bool,
+    pub speech_recognition: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
@@ -95,6 +97,16 @@ pub struct CueCommandRule {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
 #[serde(rename_all = "camelCase")]
+pub struct CueVoicePack {
+    pub id: String,
+    pub display_name: String,
+    pub summary: String,
+    pub command_count: u32,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+#[serde(rename_all = "camelCase")]
 pub struct CueSessionSummary {
     pub id: u64,
     pub timestamp_ms: i64,
@@ -123,6 +135,9 @@ pub struct CueSnapshot {
     pub no_tap_mode: bool,
     pub copilot_enabled: bool,
     pub execution_mode: String,
+    #[serde(rename = "enableRightPathASR")]
+    pub enable_right_path_asr: bool,
+    pub total_voice_capabilities: u32,
     pub is_listening: bool,
     pub pulse_banner: Option<String>,
     pub is_pulse_amber: bool,
@@ -134,6 +149,7 @@ pub struct CueSnapshot {
     pub model: CueModelInfo,
     pub magnifier: CueMagnifierState,
     pub mouse: CueMouseConfig,
+    pub voice_packs: Vec<CueVoicePack>,
     pub command_rules: Vec<CueCommandRule>,
     pub recent_sessions: Vec<CueSessionSummary>,
 }
@@ -195,6 +211,8 @@ pub struct MagnifierPatch {
 pub struct ConfigPatch {
     pub copilot_enabled: Option<bool>,
     pub execution_mode: Option<String>,
+    #[serde(rename = "enableRightPathASR")]
+    pub enable_right_path_asr: Option<bool>,
     pub confidence_threshold: Option<f64>,
     pub swap_buttons: Option<bool>,
     pub up_hold_fn_ms: Option<i32>,

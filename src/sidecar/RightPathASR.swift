@@ -35,6 +35,14 @@ final class RightPathASR: @unchecked Sendable {
         queue.sync { isCapturing }
     }
 
+    static var isMicrophoneAuthorized: Bool {
+        AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+    }
+
+    static var isSpeechAuthorized: Bool {
+        SFSpeechRecognizer.authorizationStatus() == .authorized
+    }
+
     /// Requests Speech & Microphone permissions asynchronously on startup (non-blocking).
     func requestPermissionsIfNeeded() {
         let speechStatus = SFSpeechRecognizer.authorizationStatus()

@@ -856,6 +856,44 @@ final class SidecarCoordinator: @unchecked Sendable {
     ) -> PlaygroundResult {
         let cfg = currentConfig()
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Layer 0.5: Extended deterministic local system/window/editing intents
+        if let sysMatch = SystemVoiceIntentMatcher.match(trimmed) {
+            let phonemes = model?.tokenizer.textToPhonemeSymbols(trimmed) ?? []
+            let packEnabled = cfg.isPackEnabled(sysMatch.intent.pack)
+            let globalBlocked = (!inTextField && !sysMatch.intent.isGlobalWithoutTextField)
+            let rejection: String? = !packEnabled
+                ? "pack_disabled:\(sysMatch.intent.pack.rawValue)"
+                : (globalBlocked ? "requires_text_field" : nil)
+            let wouldExec = packEnabled && !globalBlocked
+            let topItem = ClassProbabilityItem(
+                id: 100 + (SystemVoiceIntent.allCases.firstIndex(of: sysMatch.intent) ?? 0),
+                canonicalName: sysMatch.intent.canonicalName,
+                displayName: sysMatch.intent.displayName,
+                shortcut: sysMatch.intent.shortcutDisplay,
+                prob: sysMatch.confidence
+            )
+            return PlaygroundResult(
+                text: trimmed,
+                phonemes: phonemes,
+                decisionCommand: wouldExec ? sysMatch.intent.canonicalName : VoiceCommand.passDictation.canonicalName,
+                decisionLabel: wouldExec ? sysMatch.intent.displayName : VoiceCommand.passDictation.displayName,
+                decisionShortcut: wouldExec ? sysMatch.intent.shortcutDisplay : VoiceCommand.passDictation.shortcutDisplay,
+                rawTopCommand: sysMatch.intent.canonicalName,
+                rawTopLabel: sysMatch.intent.displayName,
+                rawTopProb: sysMatch.confidence,
+                passProb: 1.0 - sysMatch.confidence,
+                marginOverPass: sysMatch.confidence - (1.0 - sysMatch.confidence),
+                thresholdUsed: cfg.confidenceThreshold,
+                probabilities: [topItem],
+                top3: [topItem],
+                latencyMs: 0.12,
+                guardrailRejection: rejection,
+                ruleDisabled: !packEnabled,
+                wouldExecute: wouldExec
+            )
+        }
+
         guard let model = model else {
             return PlaygroundResult(
                 text: trimmed,
@@ -893,10 +931,11 @@ final class SidecarCoordinator: @unchecked Sendable {
         let margin = rawDecision.rawTopProb - rawDecision.passProb
 
         let guardrail = rawCmd == .passDictation ? nil : CommandGuardrail.rejectionReason(for: trimmed, candidate: rawCmd)
+        let packEnabled = rawCmd == .passDictation || cfg.isPackEnabled(rawCmd.voicePack)
         var finalCmd: VoiceCommand = .passDictation
         var ruleDisabled = false
         if rawCmd != .passDictation {
-            if !rule.enabled {
+            if !rule.enabled || !packEnabled {
                 ruleDisabled = true
             } else if rawDecision.rawTopProb >= thresholdUsed &&
                       margin >= cfg.marginOverPassThreshold &&
@@ -927,6 +966,10 @@ final class SidecarCoordinator: @unchecked Sendable {
             ruleDisabled: ruleDisabled,
             wouldExecute: finalCmd != .passDictation
         )
+    }
+
+    func requestRightPathPermissions() {
+        rightPathASR.requestPermissionsIfNeeded()
     }
 
     // MARK: - Event Tap Lifecycle
@@ -1509,7 +1552,9 @@ final class SidecarCoordinator: @unchecked Sendable {
             self.sessionLock.unlock()
 
             if self.fnState.isFnDown && self.fnState.isSessionStillCurrent(sessionId) && !session.wheelGestureUsed {
-                if cfg.copilotEnabled && cfg.enableRightPathASR {
+                // Smart right-path ASR: only capture microphone when outside text fields so WeType
+                // inside text fields runs with zero mic contention, while Desktop/Finder/Browser gain global voice!
+                if cfg.copilotEnabled && cfg.enableRightPathASR && !snapshot.inTextField {
                     self.rightPathASR.startSession(sessionId: sessionId)
                 }
             }
@@ -1703,9 +1748,10 @@ final class SidecarCoordinator: @unchecked Sendable {
                 return
             }
 
-            // 3.5 Check built-in Boundless Magnifier voice intents (when handler is wired)
+            // 3.5 Check built-in Boundless Magnifier voice intents (Layer 0, when handler is wired & optics pack enabled)
             let magnifierCurrentlyEnabled = self.isMagnifierEnabledProvider?() ?? false
-            if let magHandler = self.onMagnifierIntent,
+            if cfg.isPackEnabled(.optics),
+               let magHandler = self.onMagnifierIntent,
                let magMatch = MagnifierVoiceIntentMatcher.match(utterance, magnifierEnabled: magnifierCurrentlyEnabled) {
                 var actionKind = "pass"
                 var actionResult = "放大镜语音意图"
@@ -1774,6 +1820,90 @@ final class SidecarCoordinator: @unchecked Sendable {
                 return
             }
 
+            // 3.6 Layer 0.5: Extended deterministic local system/window/editing intents (with full P0-1/P0-2/P0-3 safety)
+            if let sysMatch = SystemVoiceIntentMatcher.match(utterance) {
+                let intent = sysMatch.intent
+                let packEnabled = cfg.isPackEnabled(intent.pack)
+                var actionKind = "pass"
+                var actionResult = "静默放行微信文字"
+                var guardrailNote: String? = nil
+
+                if !packEnabled {
+                    guardrailNote = "pack_disabled:\(intent.pack.rawValue)"
+                    actionResult = "能力包已暂停 (\(intent.pack.displayName))，静默放行"
+                } else if !session.snapshot.inTextField && !intent.isGlobalWithoutTextField {
+                    actionKind = "aborted"
+                    actionResult = "非输入框场景，跳过文本类指令 \(intent.shortcutDisplay)"
+                } else if session.snapshot.inTextField && stabilized.status != .confirmed {
+                    actionKind = "aborted"
+                    actionResult = "微信定稿未确认 (\(commitStatusStr))，安全放行"
+                } else if session.snapshot.inTextField && !stabilized.diff.isIntegrityValid {
+                    actionKind = "aborted"
+                    actionResult = "AX 差分校验异常 (\(stabilized.diff.integrityFailureReason ?? "mismatch"))，安全放行"
+                } else if cfg.executionMode == .preview {
+                    actionKind = "preview"
+                    actionResult = "[预览模式] 命中 \(intent.displayName) \(intent.shortcutDisplay) (未退格、未发快捷键)"
+                    if cfg.enableHudPill {
+                        self.hud.show(message: "🔍 预览命中 \(intent.displayName) \(intent.shortcutDisplay)", duration: 0.9)
+                    }
+                    self.onVoiceActivityChanged?(false, "预览 · \(intent.displayName) \(intent.shortcutDisplay)")
+                } else if self.fnState.isSessionStillCurrent(sessionId) {
+                    let outcome = self.rewriter.executeSystemIntent(
+                        intent,
+                        snapshot: session.snapshot,
+                        diff: stabilized.diff,
+                        expectedAfterValue: stabilized.afterValue,
+                        initialClipboard: session.clipboardSnapshot
+                    )
+                    if outcome.executed {
+                        actionKind = "executed"
+                        let clipSuffix = outcome.restoredClipboard ? " · 已复原剪贴板" : ""
+                        actionResult = "⚡ 已退格 \(outcome.backspacesSent) 字并执行 \(intent.displayName) \(intent.shortcutDisplay)\(clipSuffix)"
+                        if cfg.enableHudPill, let msg = outcome.hudMessage, !msg.isEmpty {
+                            self.hud.show(message: msg, duration: 0.7)
+                        }
+                        self.onVoiceActivityChanged?(false, "⚡ \(intent.displayName) \(intent.shortcutDisplay)")
+                    } else {
+                        actionKind = "aborted"
+                        actionResult = "安全中止改写: \(outcome.abortReason ?? "unknown")"
+                    }
+                }
+
+                let sysRecord = SessionRecord(
+                    id: sessionId,
+                    timestampMs: Int64(Date().timeIntervalSince1970 * 1000),
+                    triggerSource: session.triggerSource,
+                    holdDurationMs: Int(durationMs),
+                    appName: session.snapshot.appName.isEmpty ? "桌面" : session.snapshot.appName,
+                    bundleId: session.snapshot.bundleId,
+                    inTextField: session.snapshot.inTextField,
+                    beforeLength: beforeLen,
+                    beforeSelectionCount: beforeSelCount,
+                    insertedText: insertedText,
+                    insertedCharCount: insertedText.count,
+                    commitWaitMs: stabilized.waitMs,
+                    commitStatus: commitStatusStr,
+                    utteranceSource: utteranceSource,
+                    phonemes: self.model?.tokenizer.textToPhonemeSymbols(utterance) ?? [],
+                    top3: [],
+                    probabilities: [],
+                    neuralLatencyMs: 0.12,
+                    guardrailRejection: guardrailNote,
+                    rawTopCommand: intent.canonicalName,
+                    rawTopProb: sysMatch.confidence,
+                    passProb: 1.0 - sysMatch.confidence,
+                    finalCommand: packEnabled ? intent.canonicalName : VoiceCommand.passDictation.canonicalName,
+                    finalLabel: packEnabled ? intent.displayName : VoiceCommand.passDictation.displayName,
+                    finalShortcut: packEnabled ? intent.shortcutDisplay : "—",
+                    decisionSource: "system_intent",
+                    executionMode: cfg.executionMode.rawValue,
+                    actionKind: actionKind,
+                    actionResult: actionResult
+                )
+                self.recordSession(sysRecord)
+                return
+            }
+
             // 4. Run pure-Swift Phoneme Conv-GRU Neural Classifier + per-command rules + P0-1 Guardrail
             guard let model = self.model else {
                 let degradedRecord = SessionRecord(
@@ -1830,13 +1960,17 @@ final class SidecarCoordinator: @unchecked Sendable {
                 ? max(effectiveThreshold, 0.92)
                 : effectiveThreshold
 
+            let packEnabled = rawTopCmd == .passDictation || cfg.isPackEnabled(rawTopCmd.voicePack)
             var triggeredCmd: VoiceCommand = .passDictation
             if rawTopCmd != .passDictation &&
+               packEnabled &&
                rule.enabled &&
                rawDecision.rawTopProb >= requiredThreshold &&
                (rawDecision.rawTopProb - rawDecision.passProb) >= cfg.marginOverPassThreshold &&
                guardrail == nil {
                 triggeredCmd = rawTopCmd
+            } else if rawTopCmd != .passDictation && !packEnabled {
+                guardrail = "pack_disabled:\(rawTopCmd.voicePack.rawValue)"
             } else if rawTopCmd != .passDictation && !rule.enabled {
                 guardrail = "command_disabled_in_rules"
             }

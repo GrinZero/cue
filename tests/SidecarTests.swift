@@ -1013,6 +1013,144 @@ private func testCoordinatorAndConfigPersistence(modelPath: String) {
     checkEqual(degRes.guardrailRejection, "model_unavailable", "Degraded model reports model_unavailable")
 }
 
+private func testExtendedSystemVoiceIntentsAndPacks() {
+    print("--- [7/7] Testing Extended SystemVoiceIntent (22 intents), VoiceIntentPacks & P0 Safety Rewriter ---")
+
+    // Total capability count = 12 VCM1 + 22 SystemVoiceIntent + 13 MagnifierVoiceIntent = 47
+    checkEqual(VoiceIntentPack.totalVoiceCapabilityCount, 47, "Total local voice capabilities == 47")
+    checkEqual(VoiceIntentPack.editing.commandCount, 17, "Editing pack has 17 commands (10 neural + 7 extended)")
+    checkEqual(VoiceIntentPack.window.commandCount, 10, "Window pack has 10 commands")
+    checkEqual(VoiceIntentPack.system.commandCount, 7, "System pack has 7 commands (2 neural + 5 extended)")
+    checkEqual(VoiceIntentPack.optics.commandCount, 13, "Optics pack has 13 magnifier intents")
+
+    // Positive matches across all domains (including polite prefixes & trailing punctuation)
+    let positiveCases: [(String, SystemVoiceIntent)] = [
+        ("清空输入框。", .clearAll),
+        ("帮我全删了", .clearAll),
+        ("删掉这行", .deleteLine),
+        ("全选复制", .copyAll),
+        ("查找一下", .find),
+        ("查找替换", .findReplace),
+        ("按ESC", .escape),
+        ("打开表情", .emojiPicker),
+        ("新建标签", .newTab),
+        ("请帮我新建标签页。", .newTab),
+        ("关闭标签", .closeTab),
+        ("恢复标签", .reopenTab),
+        ("下一个标签", .nextTab),
+        ("上一个标签", .prevTab),
+        ("刷新页面", .refreshPage),
+        ("帮我刷新一下", .refreshPage),
+        ("返回上一页", .goBack),
+        ("下一页", .goForward),
+        ("切回上个应用", .switchApp),
+        ("最小化窗口", .minimizeWindow),
+        ("聚焦搜索", .spotlight),
+        ("新建窗口", .newWindow),
+        ("页面放大", .pageZoomIn),
+        ("页面缩小", .pageZoomOut),
+        ("还原缩放", .pageZoomReset),
+    ]
+    for (phrase, expected) in positiveCases {
+        checkEqual(SystemVoiceIntentMatcher.match(phrase)?.intent, expected, "SystemVoiceIntent '\(phrase)'")
+    }
+
+    // Fail-closed P0-1 negatives: questions, quotes, negations, narrations, multi-clause, bare generic words
+    let negativeCases = [
+        "怎么新建标签？",
+        "不要关闭标签",
+        "我刚才刷新了页面",
+        "刷新，然后看看结果",
+        "输入「全选复制」两个字",
+        "这个查找功能不好用",
+        "昨天不小心清空了",
+        "取消",
+        "关闭",
+        "打开",
+        "今天天气真不错我们去散步吧",
+    ]
+    for phrase in negativeCases {
+        checkEqual(SystemVoiceIntentMatcher.match(phrase), nil, "P0-1 guardrail blocks '\(phrase)'")
+    }
+
+    // P0-2 & P0-3 PostCommitRewriter.executeSystemIntent safety tests
+    do {
+        // 1) Compound CLEAR_ALL replaces selection and sends ⌘A then ⌫
+        let poster = MockKeyPoster()
+        let pb = MockPasteboard()
+        let verifier = MockTargetVerifier()
+        let rewriter = PostCommitRewriter(keyPoster: poster, pasteboard: pb, targetVerifier: verifier, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+        let snap = makeSnapshot(beforeValue: "旧内容", beforeRange: CFRange(location: 3, length: 0))
+        let diff = PrefixSuffixDiff.compute(beforeValue: "旧内容", beforeRange: CFRange(location: 3, length: 0), afterValue: "旧内容清空。", afterRange: CFRange(location: 6, length: 0))
+        let out = rewriter.executeSystemIntent(.clearAll, snapshot: snap, diff: diff, expectedAfterValue: "旧内容清空。")
+        checkEqual(out.executed, true, "CLEAR_ALL executes")
+        checkEqual(out.backspacesSent, 3, "CLEAR_ALL erases 3 chars")
+        checkEqual(poster.events.count, 5, "3 backspaces + ⌘A + ⌫")
+        checkEqual(poster.events[3].keyCode, 0, "Step 1 is ⌘A")
+        checkEqual(poster.events[4].keyCode, 51, "Step 2 is ⌫")
+    }
+
+    do {
+        // 2) Non-replacing COPY_ALL restores overwritten selection + read-back verifies before firing ⌘A + ⌘C
+        let poster = MockKeyPoster()
+        let pb = MockPasteboard()
+        pb.content = "原剪贴板"
+        let initialClip = pb.saveSnapshot()
+        let verifier = MockTargetVerifier()
+        verifier.liveValue = "选中段落"
+        let rewriter = PostCommitRewriter(keyPoster: poster, pasteboard: pb, targetVerifier: verifier, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+        let snap = makeSnapshot(beforeValue: "选中段落", beforeSelectedText: "选中段落", beforeRange: CFRange(location: 0, length: 4))
+        let diff = PrefixSuffixDiff.compute(beforeValue: "选中段落", beforeRange: CFRange(location: 0, length: 4), afterValue: "全选复制", afterRange: CFRange(location: 4, length: 0))
+        let out = rewriter.executeSystemIntent(.copyAll, snapshot: snap, diff: diff, expectedAfterValue: "全选复制", initialClipboard: initialClip)
+        checkEqual(out.executed, true, "COPY_ALL restores selection and executes")
+        checkEqual(out.restoredSelection, true, "COPY_ALL marks selection restored")
+        checkEqual(pb.content, "原剪贴板", "Original clipboard restored prior to firing shortcut")
+        checkEqual(poster.events.suffix(2).map(\.keyCode), [0, 8], "Fires ⌘A then ⌘C")
+    }
+
+    do {
+        // 3) P0-2 target verification failure aborts with 0 backspaces
+        let poster = MockKeyPoster()
+        let pb = MockPasteboard()
+        let verifier = MockTargetVerifier()
+        verifier.verificationResult = .failed("frontmost_pid_changed")
+        let rewriter = PostCommitRewriter(keyPoster: poster, pasteboard: pb, targetVerifier: verifier, backspaceDelayMs: 0, postBackspaceSettleMs: 0, restorePollStepMs: 0)
+        let snap = makeSnapshot(beforeValue: "", beforeRange: CFRange(location: 0, length: 0))
+        let diff = PrefixSuffixDiff.compute(beforeValue: "", beforeRange: CFRange(location: 0, length: 0), afterValue: "刷新页面", afterRange: CFRange(location: 4, length: 0))
+        let out = rewriter.executeSystemIntent(.refreshPage, snapshot: snap, diff: diff, expectedAfterValue: "刷新页面")
+        checkEqual(out.executed, false, "P0-2 aborts on PID mismatch")
+        checkEqual(out.backspacesSent, 0, "P0-2 sends 0 backspaces")
+        checkEqual(poster.events.count, 0, "P0-2 sends 0 keystrokes")
+    }
+
+    do {
+        // 4) Pack enablement + global ASR persistence round-trip
+        let tmpDir = NSTemporaryDirectory() + "sidecar-packs-\(UUID().uuidString)"
+        let tmpCfg = tmpDir + "/config.json"
+        defer { try? FileManager.default.removeItem(atPath: tmpDir) }
+        var cfg = SidecarConfig()
+        cfg.enableRightPathASR = true
+        cfg.voicePacks[VoiceIntentPack.window.rawValue] = false
+        cfg.sanitize()
+        checkEqual(cfg.save(to: tmpCfg), true, "Config saves voicePacks & enableRightPathASR")
+        let reloaded = SidecarConfig.load(from: tmpCfg)
+        checkEqual(reloaded.enableRightPathASR, true, "Round-trip enableRightPathASR")
+        checkEqual(reloaded.isPackEnabled(.window), false, "Round-trip disabled window pack")
+        checkEqual(reloaded.isPackEnabled(.editing), true, "Round-trip enabled editing pack")
+
+        let coord = SidecarCoordinator(config: reloaded, model: nil, enforceL1Disabled: true)
+        let blocked = coord.predictPlayground(text: "新建标签", durationMs: 500, hadSelection: false, inTextField: true)
+        checkEqual(blocked.wouldExecute, false, "Disabled window pack blocks NEW_TAB")
+        checkEqual(blocked.ruleDisabled, true, "Disabled window pack marks ruleDisabled")
+        let allowed = coord.predictPlayground(text: "聚焦搜索", durationMs: 500, hadSelection: false, inTextField: false)
+        checkEqual(allowed.wouldExecute, true, "Enabled system pack allows global SPOTLIGHT outside text field")
+        checkEqual(allowed.decisionCommand, "SPOTLIGHT", "SPOTLIGHT canonical match")
+        let blockedNonText = coord.predictPlayground(text: "清空输入框", durationMs: 500, hadSelection: false, inTextField: false)
+        checkEqual(blockedNonText.wouldExecute, false, "CLEAR_ALL blocked outside text field")
+        checkEqual(blockedNonText.guardrailRejection, "requires_text_field", "CLEAR_ALL reports requires_text_field")
+    }
+}
+
 // MARK: - Main Entry
 
 @main
@@ -1030,6 +1168,7 @@ enum SidecarTestRunner {
         testP1_2WatchdogAndImmediateStop()
         testConfigAndL1()
         testCoordinatorAndConfigPersistence(modelPath: modelPath)
+        testExtendedSystemVoiceIntentsAndPacks()
 
         print("==================================================")
         print("SidecarTests finished: \(passedTests) passed, \(failedTests) failed")

@@ -138,6 +138,7 @@ struct SidecarConfig: Codable, Equatable, Sendable {
     var workbenchPort: Int = 18765
     var mouse: MouseButtonConfig = MouseButtonConfig()
     var commandRules: [String: CommandRuleConfig] = CommandRuleConfig.defaultRules()
+    var voicePacks: [String: Bool] = VoiceIntentPack.defaultEnabledMap()
     var l1Decision: L1DecisionConfig = L1DecisionConfig()
 
     enum CodingKeys: String, CodingKey {
@@ -159,6 +160,7 @@ struct SidecarConfig: Codable, Equatable, Sendable {
         case workbenchPort
         case mouse
         case commandRules
+        case voicePacks
         case l1Decision
     }
 
@@ -190,6 +192,13 @@ struct SidecarConfig: Codable, Equatable, Sendable {
             }
         }
         commandRules = mergedRules
+        var mergedPacks = VoiceIntentPack.defaultEnabledMap()
+        if let loadedPacks = try c.decodeIfPresent([String: Bool].self, forKey: .voicePacks) {
+            for (k, v) in loadedPacks {
+                mergedPacks[k] = v
+            }
+        }
+        voicePacks = mergedPacks
         l1Decision = try c.decodeIfPresent(L1DecisionConfig.self, forKey: .l1Decision) ?? L1DecisionConfig()
     }
 
@@ -199,6 +208,10 @@ struct SidecarConfig: Codable, Equatable, Sendable {
             confidenceThreshold: confidenceThreshold,
             highRiskGuard: command.defaultHighRisk
         )
+    }
+
+    func isPackEnabled(_ pack: VoiceIntentPack) -> Bool {
+        voicePacks[pack.rawValue] ?? true
     }
 
     mutating func sanitize() {
@@ -217,6 +230,11 @@ struct SidecarConfig: Codable, Equatable, Sendable {
             )
         }
         commandRules = defaults
+        var defaultPacks = VoiceIntentPack.defaultEnabledMap()
+        for (k, v) in voicePacks {
+            defaultPacks[k] = v
+        }
+        voicePacks = defaultPacks
     }
 
     static var defaultPath: String {

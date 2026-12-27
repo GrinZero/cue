@@ -1,0 +1,180 @@
+import { Scroll, Text, View } from "nsh";
+import { GroupedBox, Hairline, SegmentedRow, SubViewNav, ToggleRow } from "../components/Primitives";
+import { applyPreset, patchConfig, patchMagnifier, requestPermission, setOrbMode } from "../state/actions";
+import { panelView, snapshot } from "../state/runtime";
+import { scopeSummaryLabel } from "../state/selectors";
+import { theme } from "../theme";
+
+const FOOTPRINT_PRESETS = [
+  { id: "compact", label: "小窗" },
+  { id: "balanced", label: "整段" },
+  { id: "large", label: "大屏" },
+  { id: "codeStrip", label: "宽幅" },
+];
+
+const ORB_MODES = [
+  { id: "smartAuto", label: "按需" },
+  { id: "alwaysCompact", label: "常驻" },
+  { id: "hidden", label: "隐藏" },
+];
+
+/**
+ * In-Place Preferences View (Same 248px width, zero Tabs, zero pixel numbers, zero health spam)
+ */
+export function PrefsView() {
+  const s = () => snapshot();
+  const mag = () => s().magnifier;
+  const audioReady = () => s().permissions.microphone && s().permissions.speechRecognition;
+
+  return (
+    <View style={{ flex: 1, gap: 9 }}>
+      <SubViewNav title="偏好" backLabel="返回" onBack={() => panelView.set("main")} />
+
+      <Scroll contentStyle={{ gap: 9, paddingBottom: 2 }}>
+        {/* Group 1: Voice */}
+        <GroupedBox>
+          <ToggleRow
+            testID="global-asr-toggle"
+            label="全局语音指令"
+            desc="无需输入框也能触发"
+            on={s().enableRightPathAsr}
+            onToggle={() => void patchConfig({ enableRightPathAsr: !s().enableRightPathAsr })}
+          />
+          {s().enableRightPathAsr && !audioReady() && !s().noTapMode ? (
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                paddingHorizontal: 11,
+                paddingVertical: 6,
+                backgroundColor: theme.amberSoft,
+                borderTopWidth: 1,
+                borderTopColor: theme.hairline,
+              }}
+            >
+              <Text style={{ fontSize: 10, color: theme.amberText }}>需授麦克风与语音识别</Text>
+              <View
+                testID="global-asr-auth-btn"
+                role="button"
+                accessibilityLabel="授权全局语音"
+                onPress={() => void requestPermission(!s().permissions.microphone ? "microphone" : "speech")}
+                style={{
+                  paddingHorizontal: 8,
+                  height: 19,
+                  borderRadius: 9.5,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: theme.amber,
+                }}
+              >
+                <Text style={{ fontSize: 9.5, fontWeight: "700", color: theme.voidInk }}>授权</Text>
+              </View>
+            </View>
+          ) : null}
+          <Hairline />
+          <ToggleRow
+            testID="preview-mode-toggle"
+            label="仅预览不执行"
+            desc="只提示命中，不发送按键"
+            on={s().executionMode === "preview"}
+            onToggle={() =>
+              void patchConfig({
+                executionMode: s().executionMode === "preview" ? "live" : "preview",
+              })
+            }
+          />
+          <Hairline />
+          <View
+            testID="open-scope-btn"
+            role="button"
+            accessibilityLabel="指令范围"
+            onPress={() => panelView.set("scope")}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              paddingHorizontal: 11,
+              paddingVertical: 9,
+            }}
+          >
+            <Text style={{ fontSize: 12, fontWeight: "500", color: theme.ink }}>指令范围</Text>
+            <Text testID="scope-summary-label" style={{ fontSize: 11, color: theme.slate }}>
+              {`${scopeSummaryLabel(s())} ›`}
+            </Text>
+          </View>
+        </GroupedBox>
+
+        {/* Group 2: Optics */}
+        <GroupedBox>
+          <SegmentedRow
+            label="默认画幅"
+            options={FOOTPRINT_PRESETS}
+            current={mag().activePreset ?? "balanced"}
+            testPrefix="preset"
+            onSelect={(id) => void applyPreset(id)}
+          />
+          <Hairline />
+          <SegmentedRow
+            label="跟随手感"
+            options={[
+              { id: "deadzonePush", label: "稳锚防抖" },
+              { id: "continuousFollow", label: "实时跟随" },
+            ]}
+            current={mag().trackingMode}
+            onSelect={(id) => void patchMagnifier({ trackingMode: id, pinned: false })}
+          />
+          <Hairline />
+          <SegmentedRow
+            label="镜片形态"
+            options={[
+              { id: "roundedRect", label: "圆角" },
+              { id: "circle", label: "圆形" },
+            ]}
+            current={mag().shape}
+            onSelect={(id) => void patchMagnifier({ shape: id })}
+          />
+          <Hairline />
+          <ToggleRow
+            testID="crisp-pixel-toggle"
+            label="文字锐化"
+            on={mag().crispPixelMode}
+            tone="cyan"
+            onToggle={() => void patchMagnifier({ crispPixelMode: !mag().crispPixelMode })}
+          />
+        </GroupedBox>
+
+        {/* Group 3: Desktop Orb */}
+        <GroupedBox>
+          <SegmentedRow
+            label="桌面光球"
+            options={ORB_MODES}
+            current={s().orbMode}
+            testPrefix="orb-mode"
+            onSelect={(id) => void setOrbMode(id)}
+          />
+        </GroupedBox>
+
+        {/* Deepest Diagnostic Drawer Link */}
+        <View
+          testID="open-diag-btn"
+          role="button"
+          accessibilityLabel="试说与诊断"
+          onPress={() => panelView.set("diag")}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            paddingHorizontal: 11,
+            paddingVertical: 8,
+            borderRadius: 11,
+            backgroundColor: "rgba(255, 255, 255, 0.028)",
+          }}
+        >
+          <Text style={{ fontSize: 11, fontWeight: "500", color: theme.slate }}>试说与诊断</Text>
+          <Text style={{ fontSize: 11, color: theme.slateDim }}>›</Text>
+        </View>
+      </Scroll>
+    </View>
+  );
+}

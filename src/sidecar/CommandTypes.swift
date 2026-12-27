@@ -136,6 +136,16 @@ enum VoiceCommand: Int, CaseIterable, Codable, Equatable, Sendable {
         }
     }
 
+    /// Semantic capability pack that owns this neural voice command.
+    var voicePack: VoiceIntentPack {
+        switch self {
+        case .pinImage, .screenshot:
+            return .system
+        default:
+            return .editing
+        }
+    }
+
     static func fromCanonicalName(_ name: String) -> VoiceCommand? {
         let upper = name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         for c in VoiceCommand.allCases where c.canonicalName == upper {

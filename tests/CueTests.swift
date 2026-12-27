@@ -62,10 +62,15 @@ private func testMagnifierVoiceIntents() {
     checkEqual(MagnifierVoiceIntentMatcher.match("字小一点")?.intent, .zoomOut, "字小一点 fine-tunes gentle zoom down")
     checkEqual(MagnifierVoiceIntentMatcher.match("倍率低一点")?.intent, .zoomOut, "倍率低一点 fine-tunes gentle zoom down")
 
-    // Shape & toggle
+    // Shape, presets & toggle
     checkEqual(MagnifierVoiceIntentMatcher.match("圆形放大镜")?.intent, .shapeCircle, "circle zh")
     checkEqual(MagnifierVoiceIntentMatcher.match("圆角视窗")?.intent, .shapeRoundedRect, "rect zh")
+    checkEqual(MagnifierVoiceIntentMatcher.match("大屏模式")?.intent, .presetLarge, "large preset voice intent")
+    checkEqual(MagnifierVoiceIntentMatcher.match("宽幅视窗")?.intent, .presetCodeStrip, "codeStrip preset voice intent")
     checkEqual(MagnifierVoiceIntentMatcher.match("放大镜")?.intent, .toggle, "toggle zh")
+    // Ensure app page zoom does NOT collide with magnifier voice intents
+    checkEqual(MagnifierVoiceIntentMatcher.match("页面放大"), nil, "页面放大 routes to system page zoom, not magnifier")
+    checkEqual(MagnifierVoiceIntentMatcher.match("网页缩小"), nil, "网页缩小 routes to system page zoom, not magnifier")
 
     // Context-aware concise voice dismiss phrases: active ONLY when magnifier is currently open!
     checkEqual(MagnifierVoiceIntentMatcher.match("取消", magnifierEnabled: true)?.intent, .disable, "取消 closes open magnifier")
@@ -1473,6 +1478,53 @@ private func testDetachedLaunchAndDiagnosticLogger(rootDir: String) {
     check(scriptBody.contains("m575-voice-helper") && scriptBody.contains("VoiceMouse"), "start-cue.sh preserves protected base daemon guard")
 }
 
+private func testCueRuntimeVoicePacksAndGlobalASR(rootDir: String) {
+    print("--- [15/15] Testing CueRuntime VoicePacks (47 capabilities) & Global Offline ASR Config Bridge ---")
+
+    let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("cue-runtime-packs-\(UUID().uuidString)").path
+    let tmpLock = FileManager.default.temporaryDirectory.appendingPathComponent("cue-runtime-packs-\(UUID().uuidString).lock").path
+    defer {
+        CueRuntime.shared.shutdown()
+        try? FileManager.default.removeItem(atPath: tmpDir)
+        try? FileManager.default.removeItem(atPath: tmpLock)
+    }
+
+    let modelData = try? Data(contentsOf: URL(fileURLWithPath: rootDir + "/resources/voice_command_model.bin"))
+    do {
+        let snap = try CueRuntime.shared.start(
+            options: CueStartOptions(configDir: tmpDir, lockPath: tmpLock, noTap: true, noPrompt: true),
+            modelData: modelData
+        )
+        checkEqual(snap.totalVoiceCapabilities, 47, "CueRuntime reports 47 total voice capabilities")
+        checkEqual(snap.voicePacks.count, 4, "CueRuntime exposes 4 semantic voice packs")
+        checkEqual(snap.enableRightPathASR, false, "enableRightPathASR defaults to false")
+
+        // Predict extended system intent through CueRuntime
+        let tabPred = CueRuntime.shared.predict(input: CuePredictInputDTO(text: "新建标签", durationMs: 500, hadSelection: false, inTextField: false))
+        checkEqual(tabPred.canonicalName, "NEW_TAB", "CueRuntime predicts NEW_TAB")
+        checkEqual(tabPred.wouldExecute, true, "NEW_TAB allowed outside text field")
+
+        // Toggle window pack off via handleRequest
+        let offData = try CueRuntime.shared.handleRequest(op: "toggle_voice_pack", payload: Data("{\"packId\":\"window\"}".utf8))
+        let offSnap = try JSONDecoder().decode(CueRuntimeSnapshotDTO.self, from: offData)
+        checkEqual(offSnap.voicePacks.first(where: { $0.id == "window" })?.enabled, false, "toggle_voice_pack disables window pack")
+        let blockedPred = CueRuntime.shared.predict(input: CuePredictInputDTO(text: "新建标签", durationMs: 500, hadSelection: false, inTextField: false))
+        checkEqual(blockedPred.wouldExecute, false, "Disabled window pack blocks NEW_TAB in CueRuntime.predict")
+
+        // Toggle optics pack off blocks magnifier voice intent
+        _ = try CueRuntime.shared.handleRequest(op: "toggle_voice_pack", payload: Data("{\"packId\":\"optics\"}".utf8))
+        let blockedMag = CueRuntime.shared.predict(input: CuePredictInputDTO(text: "打开放大镜", durationMs: 500, hadSelection: false, inTextField: false))
+        checkEqual(blockedMag.wouldExecute, false, "Disabled optics pack blocks magnifier voice intent")
+
+        // Patch enableRightPathASR through bridge
+        let asrData = try CueRuntime.shared.handleRequest(op: "patch_config", payload: Data("{\"enableRightPathASR\":true}".utf8))
+        let asrSnap = try JSONDecoder().decode(CueRuntimeSnapshotDTO.self, from: asrData)
+        checkEqual(asrSnap.enableRightPathASR, true, "patch_config updates enableRightPathASR")
+    } catch {
+        check(false, "CueRuntime isolated start/request failed: \(error)")
+    }
+}
+
 @main
 enum CueTestRunner {
     static func main() {
@@ -1491,6 +1543,7 @@ enum CueTestRunner {
         testCursorSyncRegressionsAndSingleInstanceGuard()
         testZoomFlexibilityExpandedAreaAndPerfOptimizations()
         testDetachedLaunchAndDiagnosticLogger(rootDir: rootDir)
+        testCueRuntimeVoicePacksAndGlobalASR(rootDir: rootDir)
 
         print("\n=== CueTests Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 { exit(1) }

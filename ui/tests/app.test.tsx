@@ -1,18 +1,143 @@
 import { expect, open, test } from "nsh/test";
-import { Cue } from "cue-native";
-import { isAlreadyRunningError } from "../src/store";
+import { Cue, type CueSnapshot } from "cue-native";
+import { INITIAL_SNAPSHOT } from "../src/state/defaults";
+import {
+  computeIslandSize,
+  hasMissingPermission,
+  isAlreadyRunningError,
+  scopeSummaryLabel,
+} from "../src/state/selectors";
+import { ISLAND_HEIGHTS, ISLAND_WIDTH } from "../src/theme";
+
+function makeSnapshot(overrides?: Partial<CueSnapshot>): CueSnapshot {
+  return {
+    ...INITIAL_SNAPSHOT,
+    ...overrides,
+    permissions: {
+      ...INITIAL_SNAPSHOT.permissions,
+      accessibility: true,
+      screenRecording: true,
+      eventTapActive: true,
+      microphone: true,
+      speechRecognition: true,
+      ...overrides?.permissions,
+    },
+    magnifier: {
+      ...INITIAL_SNAPSHOT.magnifier,
+      permissionGranted: true,
+      ...overrides?.magnifier,
+    },
+    voicePacks: overrides?.voicePacks ?? INITIAL_SNAPSHOT.voicePacks.map((p) => ({ ...p })),
+  };
+}
 
 test("isAlreadyRunningError detects single-instance lock conflicts reliably", () => {
-  expect(isAlreadyRunningError(new Error('{"code":"E_ALREADY_RUNNING","message":"Cue instance already active (/tmp/cue-app.lock)"}'))).toBe(true);
+  expect(
+    isAlreadyRunningError(
+      new Error('{"code":"E_ALREADY_RUNNING","message":"Cue instance already active (/tmp/cue-app.lock)"}'),
+    ),
+  ).toBe(true);
   expect(isAlreadyRunningError("Cue instance already active (/tmp/cue-app.lock)")).toBe(true);
   expect(isAlreadyRunningError(new Error("generic transient failure"))).toBe(false);
 });
 
-test("Cue native bridge boots cleanly, predicts intents, and toggles magnifier & orb modes", async () => {
+test("selectors compute island sizes accurately across main, permission, lens, prefs, scope, and diag states", () => {
+  const ready = makeSnapshot();
+  expect(hasMissingPermission(ready)).toBe(false);
+  expect(computeIslandSize(ready, "main")).toEqual({
+    width: ISLAND_WIDTH,
+    height: ISLAND_HEIGHTS.mainIdle,
+  });
+
+  // Missing accessibility or screen permission adds permissionExtra unless noTapMode is set
+  const missingAx = makeSnapshot({
+    permissions: { ...ready.permissions, accessibility: false },
+  });
+  expect(hasMissingPermission(missingAx)).toBe(true);
+  expect(computeIslandSize(missingAx, "main")).toEqual({
+    width: ISLAND_WIDTH,
+    height: ISLAND_HEIGHTS.mainIdle + ISLAND_HEIGHTS.permissionExtra,
+  });
+  expect(computeIslandSize({ ...missingAx, noTapMode: true }, "main")).toEqual({
+    width: ISLAND_WIDTH,
+    height: ISLAND_HEIGHTS.mainIdle,
+  });
+
+  // Lens active expands to mainLensActive (and still stacks permissionExtra if missing screen perm)
+  const lensOn = makeSnapshot({
+    magnifier: { ...ready.magnifier, enabled: true },
+  });
+  expect(computeIslandSize(lensOn, "main")).toEqual({
+    width: ISLAND_WIDTH,
+    height: ISLAND_HEIGHTS.mainLensActive,
+  });
+  const lensOnMissingScreen = makeSnapshot({
+    magnifier: { ...ready.magnifier, enabled: true, permissionGranted: false },
+  });
+  expect(hasMissingPermission(lensOnMissingScreen)).toBe(true);
+  expect(computeIslandSize(lensOnMissingScreen, "main")).toEqual({
+    width: ISLAND_WIDTH,
+    height: ISLAND_HEIGHTS.mainLensActive + ISLAND_HEIGHTS.permissionExtra,
+  });
+
+  // Prefs adds 38px only when global ASR is enabled, not in noTapMode, and mic or speech auth is missing
+  expect(computeIslandSize(ready, "prefs")).toEqual({
+    width: ISLAND_WIDTH,
+    height: ISLAND_HEIGHTS.prefs,
+  });
+  const prefsNeedsMic = makeSnapshot({
+    enableRightPathAsr: true,
+    permissions: { ...ready.permissions, microphone: false },
+  });
+  expect(computeIslandSize(prefsNeedsMic, "prefs")).toEqual({
+    width: ISLAND_WIDTH,
+    height: ISLAND_HEIGHTS.prefs + 38,
+  });
+  expect(computeIslandSize({ ...prefsNeedsMic, noTapMode: true }, "prefs")).toEqual({
+    width: ISLAND_WIDTH,
+    height: ISLAND_HEIGHTS.prefs,
+  });
+  const prefsAudioReady = makeSnapshot({ enableRightPathAsr: true });
+  expect(computeIslandSize(prefsAudioReady, "prefs")).toEqual({
+    width: ISLAND_WIDTH,
+    height: ISLAND_HEIGHTS.prefs,
+  });
+
+  // Scope & Diagnostics fixed heights
+  expect(computeIslandSize(ready, "scope")).toEqual({
+    width: ISLAND_WIDTH,
+    height: ISLAND_HEIGHTS.scope,
+  });
+  expect(computeIslandSize(ready, "diag")).toEqual({
+    width: ISLAND_WIDTH,
+    height: ISLAND_HEIGHTS.diag,
+  });
+});
+
+test("scopeSummaryLabel formats empty, full, partial, and disabled voice pack states", () => {
+  const ready = makeSnapshot();
+  expect(scopeSummaryLabel(ready)).toBe("全部");
+  expect(scopeSummaryLabel(makeSnapshot({ voicePacks: [] }))).toBe("全部");
+
+  const partial = makeSnapshot({
+    voicePacks: ready.voicePacks.map((p) => (p.id === "window" ? { ...p, enabled: false } : p)),
+  });
+  expect(scopeSummaryLabel(partial)).toBe("3 / 4");
+
+  const allOff = makeSnapshot({
+    voicePacks: ready.voicePacks.map((p) => ({ ...p, enabled: false })),
+  });
+  expect(scopeSummaryLabel(allOff)).toBe("已关");
+});
+
+test("Cue native bridge boots cleanly, supports 47 grouped voice capabilities, global ASR toggle, and magnifier controls", async () => {
   const snap = await Cue.start({ fake: true });
   expect(snap.running).toBe(true);
   expect(snap.model.ready).toBe(true);
   expect(snap.model.numCommands).toBe(13);
+  expect(snap.totalVoiceCapabilities).toBe(47);
+  expect(snap.voicePacks.length).toBe(4);
+  expect(snap.enableRightPathAsr).toBe(false);
   expect(snap.mouse.middleButtonPassthrough).toBe(true);
   expect(snap.magnifier.lensWidth).toBe(960);
   expect(snap.magnifier.lensHeight).toBe(600);
@@ -20,16 +145,38 @@ test("Cue native bridge boots cleanly, predicts intents, and toggles magnifier &
   expect(snap.magnifier.trackingMode).toBe("deadzonePush");
   expect(snap.magnifier.deadzoneRatio).toBe(0.78);
 
-  const zoomed25 = await Cue.patchMagnifier({ zoomFactor: 2.5 });
-  expect(zoomed25.magnifier.zoomFactor).toBe(2.5);
-  const zoomedReset = await Cue.patchMagnifier({ zoomFactor: 1.25 });
-  expect(zoomedReset.magnifier.zoomFactor).toBe(1.25);
+  // Extended local voice intents (browser/window/system/compound editing)
+  const newTab = await Cue.predict({ text: "新建标签" });
+  expect(newTab.canonicalName).toBe("NEW_TAB");
+  expect(newTab.shortcut).toBe("⌘T");
+  expect(newTab.wouldExecute).toBe(true);
 
-  const follow = await Cue.patchMagnifier({ trackingMode: "continuousFollow" });
-  expect(follow.magnifier.trackingMode).toBe("continuousFollow");
-  const backDeadzone = await Cue.patchMagnifier({ trackingMode: "deadzonePush" });
-  expect(backDeadzone.magnifier.trackingMode).toBe("deadzonePush");
+  const copyAll = await Cue.predict({ text: "全选复制" });
+  expect(copyAll.canonicalName).toBe("COPY_ALL");
+  expect(copyAll.shortcut).toBe("⌘A+⌘C");
+  expect(copyAll.wouldExecute).toBe(true);
 
+  const spotlight = await Cue.predict({ text: "聚焦搜索" });
+  expect(spotlight.canonicalName).toBe("SPOTLIGHT");
+  expect(spotlight.wouldExecute).toBe(true);
+
+  // Disabling a capability pack blocks its commands cleanly
+  const packOff = await Cue.toggleVoicePack("window");
+  const windowPack = packOff.voicePacks.find((p) => p.id === "window");
+  expect(windowPack?.enabled).toBe(false);
+  const blockedTab = await Cue.predict({ text: "新建标签" });
+  expect(blockedTab.wouldExecute).toBe(false);
+  expect(blockedTab.ruleDisabled).toBe(true);
+  const packOn = await Cue.toggleVoicePack("window");
+  expect(packOn.voicePacks.find((p) => p.id === "window")?.enabled).toBe(true);
+
+  // Toggle global offline ASR config cleanly
+  const asrOn = await Cue.patchConfig({ enableRightPathAsr: true });
+  expect(asrOn.enableRightPathAsr).toBe(true);
+  const asrOff = await Cue.patchConfig({ enableRightPathAsr: false });
+  expect(asrOff.enableRightPathAsr).toBe(false);
+
+  // Existing neural & magnifier regression checks
   const paste = await Cue.predict({ text: "帮我贴一下" });
   expect(paste.canonicalName).toBe("PASTE");
   expect(paste.wouldExecute).toBe(true);
@@ -37,6 +184,11 @@ test("Cue native bridge boots cleanly, predicts intents, and toggles magnifier &
   const chat = await Cue.predict({ text: "今天晚上一起吃火锅" });
   expect(chat.canonicalName).toBe("PASS_DICTATION");
   expect(chat.wouldExecute).toBe(false);
+
+  const zoomed25 = await Cue.patchMagnifier({ zoomFactor: 2.5 });
+  expect(zoomed25.magnifier.zoomFactor).toBe(2.5);
+  const zoomedReset = await Cue.patchMagnifier({ zoomFactor: 1.25 });
+  expect(zoomedReset.magnifier.zoomFactor).toBe(1.25);
 
   const magOn = await Cue.toggleMagnifier();
   expect(magOn.magnifier.enabled).toBe(true);
@@ -48,50 +200,93 @@ test("Cue native bridge boots cleanly, predicts intents, and toggles magnifier &
   const orb = await Cue.setOrbMode("hidden");
   expect(orb.orbMode).toBe("hidden");
 
+  // Restore singleton fake backend state so subsequent UI harness tests start clean
+  const restoredPreset = await Cue.applyMagnifierPreset("balanced");
+  expect(restoredPreset.magnifier.lensWidth).toBe(960);
+  const restoredOrb = await Cue.setOrbMode("smartAuto");
+  expect(restoredOrb.orbMode).toBe("smartAuto");
+  const magOff = await Cue.toggleMagnifier();
+  expect(magOff.magnifier.enabled).toBe(false);
+
   await Cue.shutdown();
 });
 
-test("HubPanel renders all four tabs, runs instant sandbox, and never exposes TCP ports or VCM1 jargon", async () => {
+test("Twin Tactile Island enforces true Less-is-Most: 2 tactile tiles, zero tabs, contextual lens controls, and quiet preferences", async () => {
   const app = await open("./hub-harness.tsx");
 
-  await app.waitFor("即时试算");
+  await app.waitFor("语音");
   expect(app.shows("Cue")).toBe(true);
-  expect(app.shows("阅读视窗")).toBe(true);
-  const allText = app.texts().join(" ");
-  expect(allText).not.toContain("18775");
-  expect(allText).not.toContain("18765");
-  expect(allText).not.toContain("VCM1");
+  expect(app.shows("视窗")).toBe(true);
+  expect(app.shows("按住 Fn")).toBe(true);
+  expect(app.shows("待机")).toBe(true);
 
-  // Trigger quick sample in instant sandbox
-  await app.press("帮我贴一下");
-  await app.waitFor("粘贴  ⌘V");
+  // Silence is Golden: NO tabs, NO 47-count bragging, NO pixel numbers, NO idle pin button, NO dev jargon
+  const idleText = app.texts().join(" ");
+  expect(idleText).not.toContain("控制");
+  expect(idleText).not.toContain("总览");
+  expect(idleText).not.toContain("47");
+  expect(idleText).not.toContain("960×600");
+  expect(idleText).not.toContain("钉住");
+  expect(idleText).not.toContain("试说一句");
+  expect(idleText).not.toContain("VCM1");
+  expect(idleText).not.toContain("18765");
 
-  // Switch to Optics tab
-  await app.press("视界");
-  await app.waitFor("画幅预设");
-  await app.waitFor("交互模式");
-  expect(app.shows("定锚推墙")).toBe(true);
-  expect(app.shows("实时跟随")).toBe(true);
-  expect(app.shows("1.25×")).toBe(true);
-  expect(app.shows("2.0×")).toBe(true);
-  expect(app.shows("3.0×")).toBe(true);
-  await app.press("2.0×");
-  await app.waitFor("放大倍率 (2.0×)");
-  await app.press("1.25×");
-  await app.waitFor("放大倍率 (1.25×)");
-  await app.press("实时跟随");
-  await app.waitFor("实时就绪 · 实时跟随 · 1.25×");
-  expect(app.texts().join(" ")).toContain("零视差实时跟随");
-  await app.press("定锚推墙");
-  await app.waitFor("实时就绪 · 定锚推墙 · 1.25×");
-  expect(app.texts().join(" ")).toContain("安全区静止 · 顶边推墙");
-  await app.press("大屏");
-  await app.waitFor("1360×850 · 1.25×");
+  // Toggle Voice tile -> Paused & back
+  await app.press("id:tile-voice");
+  await app.waitFor("已暂停");
+  await app.press("id:tile-voice");
+  await app.waitFor("按住 Fn");
 
-  // Switch to Settings tab
-  await app.press("设置");
-  await app.waitFor("NSH 单进程 · 零 Sidecar · 零本地端口");
-  expect(app.shows("中键 100% 物理直通")).toBe(true);
+  // Toggle Lens tile -> contextual Pin + compact Zoom stepper appear!
+  await app.press("id:tile-lens");
+  await app.waitFor("1.25× · 开启");
+  expect(app.shows("钉住")).toBe(true);
+  await app.press("id:zoom-plus-btn");
+  await app.waitFor("1.5× · 开启");
+  await app.press("id:lens-pin-btn");
+  await app.waitFor("已钉住");
+  // Turn Lens off -> contextual strip vanishes completely
+  await app.press("id:tile-lens");
+  await app.waitFor("待机");
+  expect(app.texts().join(" ")).not.toContain("已钉住");
+
+  // Enter in-place Preferences (no tabs!)
+  await app.press("id:open-prefs-btn");
+  await app.waitFor("全局语音指令");
+  expect(app.shows("仅预览不执行")).toBe(true);
+  expect(app.shows("指令范围")).toBe(true);
+  expect(app.shows("默认画幅")).toBe(true);
+  expect(app.shows("小窗")).toBe(true);
+  expect(app.shows("稳锚防抖")).toBe(true);
+  expect(app.shows("桌面光球")).toBe(true);
+  expect(app.shows("试说与诊断")).toBe(true);
+
+  // Ensure zero pixel dimensions, zero legacy/broken toggles, zero dev jargon in Preferences
+  const prefsText = app.texts().join(" ");
+  expect(prefsText).not.toContain("560×350");
+  expect(prefsText).not.toContain("偏置避让");
+  expect(prefsText).not.toContain("准星显示");
+  expect(prefsText).not.toContain("上/下侧键互换");
+  expect(prefsText).not.toContain("CRC32");
+
+  // Navigate to Scope sub-view -> toggle window pack -> return and check summary
+  await app.press("id:open-scope-btn");
+  await app.waitFor("浏览与窗口");
+  await app.press("id:pack-window");
+  await app.press("id:subview-back-btn");
+  await app.waitFor("3 / 4 ›");
+  // Restore window pack
+  await app.press("id:open-scope-btn");
+  await app.press("id:pack-window");
+  await app.press("id:subview-back-btn");
+  await app.waitFor("全部 ›");
+
+  // Navigate to deepest Diagnostics drawer -> test both neural and extended voice intents
+  await app.press("id:open-diag-btn");
+  await app.waitFor("帮我贴一下");
+  await app.press("新建标签");
+  await app.waitFor("将执行：新建标签 ⌘T");
+  expect(app.shows("辅助功能")).toBe(true);
 
   await Cue.shutdown();
 });

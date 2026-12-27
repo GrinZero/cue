@@ -4,15 +4,18 @@ import { Cue } from "cue-native";
 import { HubPanel } from "./src/HubPanel";
 import {
   bootRuntime,
-  setOrbMode,
+  computeIslandSize,
+  panelView,
+  patchConfig,
   snapshot,
   subscribeRuntime,
   toggleMagnifier,
 } from "./src/store";
-import { HUB_PANEL_SIZE } from "./src/theme";
+import { ISLAND_HEIGHTS, ISLAND_WIDTH } from "./src/theme";
 import { resolveTrayIcon } from "./src/trayIcons";
 
 const GAP = 6;
+const DEFAULT_SIZE: Size = { width: ISLAND_WIDTH, height: ISLAND_HEIGHTS.mainIdle };
 
 function atIcon(icon: Bounds | null | undefined, size: Size): Point {
   const allDisplays = displays();
@@ -46,7 +49,7 @@ function atIcon(icon: Bounds | null | undefined, size: Size): Point {
 
 export function CueApp() {
   const hubOpen = signal(false);
-  const hubPosition = signal<Point>(atIcon(null, HUB_PANEL_SIZE));
+  const hubPosition = signal<Point>(atIcon(null, DEFAULT_SIZE));
   const hubActivate = signal(false);
 
   let lastBlurClosedAt = 0;
@@ -55,7 +58,9 @@ export function CueApp() {
 
   const openHubAt = (bounds?: Bounds | null) => {
     if (bounds) lastTrayBounds = bounds;
-    hubPosition.set(atIcon(bounds ?? lastTrayBounds, HUB_PANEL_SIZE));
+    panelView.set("main");
+    const targetSize = computeIslandSize(snapshot(), "main");
+    hubPosition.set(atIcon(bounds ?? lastTrayBounds, targetSize));
     hubActivate.set(false);
     hubOpen.set(true);
   };
@@ -63,6 +68,7 @@ export function CueApp() {
   const closeHub = () => {
     hubOpen.set(false);
     hubActivate.set(false);
+    panelView.set("main");
     Cue.reportHubOpen(false);
   };
 
@@ -110,8 +116,6 @@ export function CueApp() {
   });
 
   // Start idempotent single-process native runtime.
-  // Single-instance enforcement: if another Cue instance already holds /tmp/cue-app.lock,
-  // exit immediately without creating a duplicate menu-bar tray icon or zombie process!
   void bootRuntime().then((res) => {
     if (res.alreadyRunning) {
       quitting = true;
@@ -120,23 +124,37 @@ export function CueApp() {
     }
   });
 
-  // Keep macOS NSStatusItem icon & menu reactive to listening / magnifier / paused states.
-  // Never mount a tray icon until the native single-instance lock is confirmed acquired, and
-  // deduplicate Tray.set() updates so unrelated snapshot ticks never re-decode SVG or rebuild NSMenu!
+  // Keep the frameless popup window cleanly sized to the active Island state (152px / 214px / prefs).
+  let lastBoundsKey = "";
+  effect(() => {
+    if (!hubOpen()) {
+      lastBoundsKey = "";
+      return;
+    }
+    const targetSize = computeIslandSize(snapshot(), panelView());
+    const key = `${targetSize.width}x${targetSize.height}`;
+    if (key === lastBoundsKey) return;
+    lastBoundsKey = key;
+    const win = Window.get("hub");
+    if (win) {
+      win.setBounds({ size: targetSize, animated: true });
+    }
+  });
+
+  // Minimal 3-item Tray context menu (zero pixel constants, zero duplicate submenus).
   let lastTrayKey = "";
   effect(() => {
     const s = snapshot();
     if (!s.running) return;
-    const isOpen = hubOpen();
     const tooltip = s.isListening
       ? "Cue · 聆听中"
       : s.magnifier.enabled
-        ? `Cue · 阅读视窗 ${s.magnifier.formattedSize} · ${s.magnifier.formattedZoom}`
+        ? `Cue · 视窗 ${s.magnifier.formattedZoom}`
         : s.copilotEnabled
-          ? "Cue · 按住 Fn 开口即达"
-          : "Cue · 已静默暂停";
+          ? "Cue · 按住 Fn"
+          : "Cue · 已暂停";
 
-    const trayKey = `${s.isListening}|${s.magnifier.enabled}|${s.copilotEnabled}|${s.orbMode}|${isOpen}|${tooltip}`;
+    const trayKey = `${s.isListening}|${s.magnifier.enabled}|${s.copilotEnabled}|${tooltip}`;
     if (trayKey === lastTrayKey) return;
     lastTrayKey = trayKey;
 
@@ -152,35 +170,12 @@ export function CueApp() {
       onClick: toggleHubFromTray,
       menu: [
         {
-          label: isOpen ? "收起控制面板" : "打开控制面板",
-          onSelect: () => {
-            if (hubOpen()) closeHub();
-            else openHubAt(lastTrayBounds);
-          },
+          label: s.copilotEnabled ? "暂停语音指令" : "恢复语音指令",
+          onSelect: () => void patchConfig({ copilotEnabled: !s.copilotEnabled }),
         },
         {
           label: s.magnifier.enabled ? "关闭阅读视窗 (⌥⌘Z)" : "开启阅读视窗 (⌥⌘Z)",
           onSelect: () => void toggleMagnifier(),
-        },
-        {
-          label: "桌面 46pt 微光球",
-          submenu: [
-            {
-              label: "按需浮现",
-              checked: s.orbMode === "smartAuto",
-              onSelect: () => void setOrbMode("smartAuto"),
-            },
-            {
-              label: "极简常驻",
-              checked: s.orbMode === "alwaysCompact",
-              onSelect: () => void setOrbMode("alwaysCompact"),
-            },
-            {
-              label: "纯菜单栏",
-              checked: s.orbMode === "hidden",
-              onSelect: () => void setOrbMode("hidden"),
-            },
-          ],
         },
         { type: "separator" },
         {
@@ -198,7 +193,6 @@ export function CueApp() {
     Tray.set(null);
   });
 
-  // Zero visible main window on cold start: only this controlled frameless popup Window exists.
   return (
     <Window
       id="hub"
@@ -213,12 +207,13 @@ export function CueApp() {
       closeOnBlur={true}
       closeOnEscape={true}
       open={hubOpen()}
-      defaultSize={HUB_PANEL_SIZE}
+      defaultSize={DEFAULT_SIZE}
       defaultPosition={hubPosition()}
       onOpenChange={({ open, reason }) => {
         if (!open) {
           hubOpen.set(false);
           hubActivate.set(false);
+          panelView.set("main");
           Cue.reportHubOpen(false);
           if (reason === "blur") {
             lastBlurClosedAt = Date.now();
