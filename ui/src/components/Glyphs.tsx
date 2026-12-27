@@ -50,7 +50,7 @@ export function LensGlyph(props: { active: boolean }) {
 
 export function SlidersGlyph() {
   return (
-    <View style={{ width: 14, height: 12, justifyContent: "space-between", paddingVertical: 1.5 }}>
+    <View style={{ width: 14, height: 13, justifyContent: "space-between", paddingVertical: 2 }}>
       <View style={{ height: 1.5, borderRadius: 1, backgroundColor: theme.slate, justifyContent: "center" }}>
         <View
           style={{
@@ -84,20 +84,31 @@ export function PowerGlyph() {
     <View style={{ width: 13, height: 13, alignItems: "center", justifyContent: "center" }}>
       <View
         style={{
-          width: 10,
-          height: 10,
-          borderRadius: 5,
+          width: 10.5,
+          height: 10.5,
+          borderRadius: 5.25,
           borderWidth: 1.5,
           borderColor: theme.slate,
+          marginTop: 1.5,
+        }}
+      />
+      {/* Top gap cutout so the vertical power stem cleanly breaks the ring */}
+      <View
+        style={{
+          position: "absolute",
+          top: 0,
+          width: 4.5,
+          height: 5,
+          backgroundColor: theme.canvas,
         }}
       />
       <View
         style={{
           position: "absolute",
-          top: 0,
-          width: 2,
-          height: 6,
-          borderRadius: 1,
+          top: 0.5,
+          width: 1.7,
+          height: 5.5,
+          borderRadius: 0.85,
           backgroundColor: theme.slate,
         }}
       />

@@ -137,7 +137,11 @@ export function CueApp() {
     lastBoundsKey = key;
     const win = Window.get("hub");
     if (win) {
-      win.setBounds({ size: targetSize, animated: true });
+      win.setBounds({
+        origin: atIcon(lastTrayBounds, targetSize),
+        size: targetSize,
+        animated: true,
+      });
     }
   });
 
@@ -207,7 +211,7 @@ export function CueApp() {
       closeOnBlur={true}
       closeOnEscape={true}
       open={hubOpen()}
-      defaultSize={DEFAULT_SIZE}
+      defaultSize={computeIslandSize(snapshot(), panelView())}
       defaultPosition={hubPosition()}
       onOpenChange={({ open, reason }) => {
         if (!open) {

@@ -3,7 +3,7 @@ import { Input } from "nsh/base";
 import { GroupedBox, Hairline, HealthRow, SubViewNav } from "../components/Primitives";
 import { requestPermission, runPlayground } from "../state/actions";
 import { panelView, playgroundResult, playgroundText, snapshot } from "../state/runtime";
-import { theme } from "../theme";
+import { INTERACTIVE_TRANSITION, theme } from "../theme";
 
 const QUICK_SAMPLES = ["帮我贴一下", "新建标签", "打开放大镜"];
 
@@ -16,10 +16,15 @@ export function DiagnosticsView(props: { onFocusRequest: () => void }) {
   const res = () => playgroundResult();
 
   return (
-    <View style={{ flex: 1, gap: 9 }}>
+    <View style={{ flex: 1, minHeight: 0, gap: 8 }}>
       <SubViewNav title="试说与诊断" backLabel="偏好" onBack={() => panelView.set("prefs")} />
 
-      <Scroll contentStyle={{ gap: 9, paddingBottom: 2 }}>
+      <Scroll
+        testID="diag-scroll"
+        smoothWheel={true}
+        style={{ flex: 1, minHeight: 0 }}
+        contentStyle={{ gap: 8, paddingBottom: 4 }}
+      >
         {/* Clean Voice Simulation */}
         <View style={{ gap: 6 }}>
           <View
@@ -51,7 +56,9 @@ export function DiagnosticsView(props: { onFocusRequest: () => void }) {
                   playgroundText.set("");
                   playgroundResult.set(null);
                 }}
-                style={{ paddingHorizontal: 4, height: 20, justifyContent: "center" }}
+                style={{ ...INTERACTIVE_TRANSITION, paddingHorizontal: 5, height: 20, borderRadius: 5, justifyContent: "center" }}
+                hoverStyle={{ backgroundColor: theme.btnHover }}
+                activeStyle={{ backgroundColor: theme.btnPress, transform: [{ scale: 0.94 }] }}
               >
                 <Text style={{ fontSize: 10, color: theme.slate }}>清空</Text>
               </View>
@@ -66,6 +73,7 @@ export function DiagnosticsView(props: { onFocusRequest: () => void }) {
                 accessibilityLabel={phrase}
                 onPress={() => void runPlayground(phrase)}
                 style={{
+                  ...INTERACTIVE_TRANSITION,
                   flex: 1,
                   height: 22,
                   borderRadius: 11,
@@ -73,6 +81,8 @@ export function DiagnosticsView(props: { onFocusRequest: () => void }) {
                   justifyContent: "center",
                   backgroundColor: theme.subtleBtn,
                 }}
+                hoverStyle={{ backgroundColor: theme.btnHover }}
+                activeStyle={{ backgroundColor: theme.btnPress, transform: [{ scale: 0.95 }] }}
               >
                 <Text style={{ fontSize: 10, fontWeight: "500", color: theme.inkSoft }}>{phrase}</Text>
               </View>

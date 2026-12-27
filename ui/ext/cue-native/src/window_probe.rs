@@ -96,6 +96,7 @@ pub(crate) fn register(components: &nsh_platform_macos::Components) {
                     panel.setHidesOnDeactivate(false);
                 }
                 if bring_front && win.isVisible() {
+                    win.invalidateShadow();
                     win.orderFrontRegardless();
                 }
             }

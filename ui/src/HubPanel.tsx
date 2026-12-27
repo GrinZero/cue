@@ -1,7 +1,7 @@
 import { nativeComponent, View } from "nsh";
 import { panelView, snapshot } from "./state/runtime";
 import { computeIslandSize } from "./state/selectors";
-import { theme } from "./theme";
+import { ISLAND_PADDING, ISLAND_RADIUS, theme } from "./theme";
 import { DiagnosticsView } from "./views/DiagnosticsView";
 import { PrefsView } from "./views/PrefsView";
 import { ScopeView } from "./views/ScopeView";
@@ -36,13 +36,12 @@ export function HubPanel(props: {
       style={{
         width: size().width,
         height: size().height,
-        borderRadius: 22,
-        padding: 12,
+        borderRadius: ISLAND_RADIUS,
+        padding: ISLAND_PADDING,
         overflow: "hidden",
         backgroundColor: theme.canvas,
         borderWidth: 1,
         borderColor: borderColor(),
-        gap: 10,
       }}
     >
       {/* Hidden 0x0 native NSView probe: binds CGWindowID & enforces topmost popup level */}

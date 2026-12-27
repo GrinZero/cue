@@ -10,7 +10,7 @@ import {
 } from "../state/actions";
 import { panelView, snapshot } from "../state/runtime";
 import { hasMissingPermission } from "../state/selectors";
-import { theme } from "../theme";
+import { INTERACTIVE_TRANSITION, TILE_RADIUS, theme } from "../theme";
 
 /**
  * Primary View — "Twin Tactile Island"
@@ -35,7 +35,7 @@ export function TwinIslandView(props: { onQuit: () => void }) {
       <View
         style={{
           height: 24,
-          paddingHorizontal: 3,
+          paddingHorizontal: 2,
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
@@ -87,6 +87,7 @@ export function TwinIslandView(props: { onQuit: () => void }) {
               accessibilityLabel="偏好"
               onPress={() => panelView.set("prefs")}
               style={{
+                ...INTERACTIVE_TRANSITION,
                 width: 24,
                 height: 24,
                 borderRadius: 7,
@@ -94,6 +95,8 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                 justifyContent: "center",
                 backgroundColor: "transparent",
               }}
+              hoverStyle={{ backgroundColor: theme.btnHover }}
+              activeStyle={{ backgroundColor: theme.btnPress, transform: [{ scale: 0.91 }] }}
             >
               <SlidersGlyph />
             </View>
@@ -103,6 +106,7 @@ export function TwinIslandView(props: { onQuit: () => void }) {
               accessibilityLabel="退出 Cue"
               onPress={props.onQuit}
               style={{
+                ...INTERACTIVE_TRANSITION,
                 width: 24,
                 height: 24,
                 borderRadius: 7,
@@ -110,6 +114,8 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                 justifyContent: "center",
                 backgroundColor: "transparent",
               }}
+              hoverStyle={{ backgroundColor: theme.btnHover }}
+              activeStyle={{ backgroundColor: theme.btnPress, transform: [{ scale: 0.91 }] }}
             >
               <PowerGlyph />
             </View>
@@ -122,12 +128,12 @@ export function TwinIslandView(props: { onQuit: () => void }) {
         <View
           testID="permission-alert-bar"
           style={{
+            height: 32,
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
             paddingHorizontal: 9,
-            paddingVertical: 6,
-            borderRadius: 11,
+            borderRadius: 10,
             backgroundColor: theme.amberSoft,
             borderWidth: 1,
             borderColor: theme.amberRim,
@@ -143,6 +149,7 @@ export function TwinIslandView(props: { onQuit: () => void }) {
             accessibilityLabel="前往授权"
             onPress={() => void requestPermission(!s().permissions.accessibility ? "accessibility" : "screen")}
             style={{
+              ...INTERACTIVE_TRANSITION,
               paddingHorizontal: 8,
               height: 20,
               borderRadius: 10,
@@ -150,6 +157,8 @@ export function TwinIslandView(props: { onQuit: () => void }) {
               justifyContent: "center",
               backgroundColor: theme.amber,
             }}
+            hoverStyle={{ opacity: 0.92 }}
+            activeStyle={{ transform: [{ scale: 0.94 }], opacity: 0.80 }}
           >
             <Text style={{ fontSize: 10, fontWeight: "700", color: theme.voidInk }}>前往</Text>
           </View>
@@ -165,11 +174,12 @@ export function TwinIslandView(props: { onQuit: () => void }) {
           accessibilityLabel="切换语音指令"
           onPress={() => void patchConfig({ copilotEnabled: !s().copilotEnabled })}
           style={{
+            ...INTERACTIVE_TRANSITION,
             flex: 1,
             height: 98,
-            borderRadius: 16,
-            paddingHorizontal: 12,
-            paddingTop: 12,
+            borderRadius: TILE_RADIUS,
+            paddingHorizontal: 11,
+            paddingTop: 11,
             paddingBottom: 11,
             justifyContent: "space-between",
             backgroundColor: s().copilotEnabled ? "rgba(82, 224, 196, 0.08)" : theme.tileOff,
@@ -177,13 +187,21 @@ export function TwinIslandView(props: { onQuit: () => void }) {
             borderWidth: 1,
             borderColor: s().copilotEnabled ? theme.tileVoiceRim : theme.tileOffRim,
           }}
+          hoverStyle={{
+            backgroundColor: s().copilotEnabled ? "rgba(82, 224, 196, 0.13)" : theme.tileOffHover,
+            borderColor: s().copilotEnabled ? theme.tileVoiceRimHover : theme.tileOffRimHover,
+          }}
+          activeStyle={{
+            transform: [{ scale: 0.965 }],
+            opacity: 0.88,
+          }}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+          <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between" }}>
             <View
               style={{
                 width: 32,
                 height: 32,
-                borderRadius: 10,
+                borderRadius: 9,
                 alignItems: "center",
                 justifyContent: "center",
                 backgroundColor: s().copilotEnabled ? theme.mintSoft : theme.subtleBtn,
@@ -196,6 +214,8 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                 width: 6,
                 height: 6,
                 borderRadius: 3,
+                marginTop: 3,
+                marginRight: 1,
                 backgroundColor: s().copilotEnabled
                   ? s().isListening
                     ? theme.amber
@@ -234,11 +254,12 @@ export function TwinIslandView(props: { onQuit: () => void }) {
           accessibilityLabel="切换阅读视窗"
           onPress={() => void toggleMagnifier()}
           style={{
+            ...INTERACTIVE_TRANSITION,
             flex: 1,
             height: 98,
-            borderRadius: 16,
-            paddingHorizontal: 12,
-            paddingTop: 12,
+            borderRadius: TILE_RADIUS,
+            paddingHorizontal: 11,
+            paddingTop: 11,
             paddingBottom: 11,
             justifyContent: "space-between",
             backgroundColor: mag().enabled ? "rgba(79, 217, 223, 0.09)" : theme.tileOff,
@@ -246,13 +267,21 @@ export function TwinIslandView(props: { onQuit: () => void }) {
             borderWidth: 1,
             borderColor: mag().enabled ? theme.tileLensRim : theme.tileOffRim,
           }}
+          hoverStyle={{
+            backgroundColor: mag().enabled ? "rgba(79, 217, 223, 0.14)" : theme.tileOffHover,
+            borderColor: mag().enabled ? theme.tileLensRimHover : theme.tileOffRimHover,
+          }}
+          activeStyle={{
+            transform: [{ scale: 0.965 }],
+            opacity: 0.88,
+          }}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+          <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between" }}>
             <View
               style={{
                 width: 32,
                 height: 32,
-                borderRadius: 10,
+                borderRadius: 9,
                 alignItems: "center",
                 justifyContent: "center",
                 backgroundColor: mag().enabled ? theme.cyanSoft : theme.subtleBtn,
@@ -265,6 +294,8 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                 width: 6,
                 height: 6,
                 borderRadius: 3,
+                marginTop: 3,
+                marginRight: 1,
                 backgroundColor: mag().enabled
                   ? mag().pinned
                     ? theme.amber
@@ -307,6 +338,7 @@ export function TwinIslandView(props: { onQuit: () => void }) {
               accessibilityLabel={mag().pinned ? "取消钉住" : "钉住"}
               onPress={() => void toggleMagnifierPin()}
               style={{
+                ...INTERACTIVE_TRANSITION,
                 height: 34,
                 paddingHorizontal: 11,
                 borderRadius: 11,
@@ -316,6 +348,11 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                 borderWidth: 1,
                 borderColor: mag().pinned ? theme.amberRim : theme.tileOffRim,
               }}
+              hoverStyle={{
+                backgroundColor: mag().pinned ? "rgba(242, 180, 77, 0.22)" : theme.btnHover,
+                borderColor: mag().pinned ? "rgba(242, 180, 77, 0.45)" : theme.tileOffRimHover,
+              }}
+              activeStyle={{ transform: [{ scale: 0.95 }], opacity: 0.86 }}
             >
               <Text
                 style={{
@@ -348,6 +385,7 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                 accessibilityLabel="减小倍率"
                 onPress={() => void stepZoom(-0.25)}
                 style={{
+                  ...INTERACTIVE_TRANSITION,
                   width: 26,
                   height: 26,
                   borderRadius: 8,
@@ -355,6 +393,8 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                   justifyContent: "center",
                   backgroundColor: theme.subtleBtn,
                 }}
+                hoverStyle={{ backgroundColor: theme.btnHover }}
+                activeStyle={{ backgroundColor: theme.btnPress, transform: [{ scale: 0.90 }] }}
               >
                 <Text style={{ fontSize: 14, fontWeight: "500", color: theme.inkSoft }}>−</Text>
               </View>
@@ -367,6 +407,7 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                 accessibilityLabel="增大倍率"
                 onPress={() => void stepZoom(0.25)}
                 style={{
+                  ...INTERACTIVE_TRANSITION,
                   width: 26,
                   height: 26,
                   borderRadius: 8,
@@ -374,13 +415,15 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                   justifyContent: "center",
                   backgroundColor: theme.subtleBtn,
                 }}
+                hoverStyle={{ backgroundColor: theme.btnHover }}
+                activeStyle={{ backgroundColor: theme.btnPress, transform: [{ scale: 0.90 }] }}
               >
                 <Text style={{ fontSize: 14, fontWeight: "500", color: theme.inkSoft }}>+</Text>
               </View>
             </View>
           </View>
 
-          <Text style={{ fontSize: 9.5, color: theme.slateDim, textAlign: "center" }}>
+          <Text style={{ fontSize: 9.5, lineHeight: 14, height: 14, color: theme.slateDim, textAlign: "center" }}>
             Fn+滚轮 调画幅 · 加 ⌥ 调倍率 · ESC 秒关
           </Text>
         </View>

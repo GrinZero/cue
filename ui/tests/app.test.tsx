@@ -7,7 +7,7 @@ import {
   isAlreadyRunningError,
   scopeSummaryLabel,
 } from "../src/state/selectors";
-import { ISLAND_HEIGHTS, ISLAND_WIDTH } from "../src/theme";
+import { ISLAND_HEIGHTS, ISLAND_PADDING, ISLAND_RADIUS, ISLAND_WIDTH, TILE_RADIUS } from "../src/theme";
 
 function makeSnapshot(overrides?: Partial<CueSnapshot>): CueSnapshot {
   return {
@@ -80,7 +80,12 @@ test("selectors compute island sizes accurately across main, permission, lens, p
     height: ISLAND_HEIGHTS.mainLensActive + ISLAND_HEIGHTS.permissionExtra,
   });
 
-  // Prefs adds 38px only when global ASR is enabled, not in noTapMode, and mic or speech auth is missing
+  // Geometric concentricity & zero-overflow vertical pixel budget invariants
+  expect(ISLAND_RADIUS - ISLAND_PADDING).toBe(TILE_RADIUS);
+  expect(ISLAND_HEIGHTS.mainIdle).toBe(ISLAND_PADDING * 2 + 2 + 24 + 10 + 98);
+  expect(ISLAND_HEIGHTS.mainLensActive).toBe(ISLAND_HEIGHTS.mainIdle + 10 + 34 + 6 + 14);
+
+  // Prefs adds prefsAudioAuthExtra only when global ASR is enabled, not in noTapMode, and mic or speech auth is missing
   expect(computeIslandSize(ready, "prefs")).toEqual({
     width: ISLAND_WIDTH,
     height: ISLAND_HEIGHTS.prefs,
@@ -91,7 +96,7 @@ test("selectors compute island sizes accurately across main, permission, lens, p
   });
   expect(computeIslandSize(prefsNeedsMic, "prefs")).toEqual({
     width: ISLAND_WIDTH,
-    height: ISLAND_HEIGHTS.prefs + 38,
+    height: ISLAND_HEIGHTS.prefs + ISLAND_HEIGHTS.prefsAudioAuthExtra,
   });
   expect(computeIslandSize({ ...prefsNeedsMic, noTapMode: true }, "prefs")).toEqual({
     width: ISLAND_WIDTH,
@@ -280,6 +285,9 @@ test("Twin Tactile Island enforces true Less-is-Most: 2 tactile tiles, zero tabs
   await app.press("id:pack-window");
   await app.press("id:subview-back-btn");
   await app.waitFor("全部 ›");
+
+  // Verify Prefs scroll container actually scrolls cleanly to reveal bottom diagnostics entry
+  await app.scroll("id:prefs-scroll", 120);
 
   // Navigate to deepest Diagnostics drawer -> test both neural and extended voice intents
   await app.press("id:open-diag-btn");

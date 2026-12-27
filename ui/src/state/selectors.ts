@@ -28,7 +28,7 @@ export function computeIslandSize(s: CueSnapshot, view: PanelView): Size {
       (!s.permissions.microphone || !s.permissions.speechRecognition);
     return {
       width: ISLAND_WIDTH,
-      height: ISLAND_HEIGHTS.prefs + (needsAudioAuth ? 38 : 0),
+      height: ISLAND_HEIGHTS.prefs + (needsAudioAuth ? ISLAND_HEIGHTS.prefsAudioAuthExtra : 0),
     };
   }
   if (view === "scope") {

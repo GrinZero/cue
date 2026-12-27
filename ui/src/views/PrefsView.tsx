@@ -3,7 +3,7 @@ import { GroupedBox, Hairline, SegmentedRow, SubViewNav, ToggleRow } from "../co
 import { applyPreset, patchConfig, patchMagnifier, requestPermission, setOrbMode } from "../state/actions";
 import { panelView, snapshot } from "../state/runtime";
 import { scopeSummaryLabel } from "../state/selectors";
-import { theme } from "../theme";
+import { INTERACTIVE_TRANSITION, theme } from "../theme";
 
 const FOOTPRINT_PRESETS = [
   { id: "compact", label: "小窗" },
@@ -27,10 +27,15 @@ export function PrefsView() {
   const audioReady = () => s().permissions.microphone && s().permissions.speechRecognition;
 
   return (
-    <View style={{ flex: 1, gap: 9 }}>
+    <View style={{ flex: 1, minHeight: 0, gap: 8 }}>
       <SubViewNav title="偏好" backLabel="返回" onBack={() => panelView.set("main")} />
 
-      <Scroll contentStyle={{ gap: 9, paddingBottom: 2 }}>
+      <Scroll
+        testID="prefs-scroll"
+        smoothWheel={true}
+        style={{ flex: 1, minHeight: 0 }}
+        contentStyle={{ gap: 8, paddingBottom: 4 }}
+      >
         {/* Group 1: Voice */}
         <GroupedBox>
           <ToggleRow
@@ -60,6 +65,7 @@ export function PrefsView() {
                 accessibilityLabel="授权全局语音"
                 onPress={() => void requestPermission(!s().permissions.microphone ? "microphone" : "speech")}
                 style={{
+                  ...INTERACTIVE_TRANSITION,
                   paddingHorizontal: 8,
                   height: 19,
                   borderRadius: 9.5,
@@ -67,6 +73,8 @@ export function PrefsView() {
                   justifyContent: "center",
                   backgroundColor: theme.amber,
                 }}
+                hoverStyle={{ opacity: 0.92 }}
+                activeStyle={{ transform: [{ scale: 0.94 }], opacity: 0.80 }}
               >
                 <Text style={{ fontSize: 9.5, fontWeight: "700", color: theme.voidInk }}>授权</Text>
               </View>
@@ -91,12 +99,15 @@ export function PrefsView() {
             accessibilityLabel="指令范围"
             onPress={() => panelView.set("scope")}
             style={{
+              ...INTERACTIVE_TRANSITION,
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "space-between",
               paddingHorizontal: 11,
               paddingVertical: 9,
             }}
+            hoverStyle={{ backgroundColor: theme.rowHover }}
+            activeStyle={{ backgroundColor: theme.rowPress }}
           >
             <Text style={{ fontSize: 12, fontWeight: "500", color: theme.ink }}>指令范围</Text>
             <Text testID="scope-summary-label" style={{ fontSize: 11, color: theme.slate }}>
@@ -162,14 +173,17 @@ export function PrefsView() {
           accessibilityLabel="试说与诊断"
           onPress={() => panelView.set("diag")}
           style={{
+            ...INTERACTIVE_TRANSITION,
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
             paddingHorizontal: 11,
             paddingVertical: 8,
             borderRadius: 11,
-            backgroundColor: "rgba(255, 255, 255, 0.028)",
+            backgroundColor: "rgba(255, 255, 255, 0.032)",
           }}
+          hoverStyle={{ backgroundColor: theme.rowHover }}
+          activeStyle={{ backgroundColor: theme.rowPress, transform: [{ scale: 0.98 }] }}
         >
           <Text style={{ fontSize: 11, fontWeight: "500", color: theme.slate }}>试说与诊断</Text>
           <Text style={{ fontSize: 11, color: theme.slateDim }}>›</Text>

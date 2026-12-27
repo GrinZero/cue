@@ -1,5 +1,5 @@
 import { Text, View } from "nsh";
-import { theme } from "../theme";
+import { INTERACTIVE_TRANSITION, TILE_RADIUS, theme } from "../theme";
 
 export function SubViewNav(props: { title: string; backLabel: string; onBack: () => void }) {
   return (
@@ -18,11 +18,16 @@ export function SubViewNav(props: { title: string; backLabel: string; onBack: ()
         accessibilityLabel={props.backLabel}
         onPress={props.onBack}
         style={{
+          ...INTERACTIVE_TRANSITION,
           height: 24,
-          paddingRight: 8,
+          paddingHorizontal: 6,
+          marginLeft: -6,
+          borderRadius: 7,
           flexDirection: "row",
           alignItems: "center",
         }}
+        hoverStyle={{ backgroundColor: "rgba(82, 224, 196, 0.11)" }}
+        activeStyle={{ backgroundColor: "rgba(82, 224, 196, 0.20)", transform: [{ scale: 0.94 }] }}
       >
         <Text style={{ fontSize: 12, fontWeight: "600", color: theme.mint }}>{`‹ ${props.backLabel}`}</Text>
       </View>
@@ -36,7 +41,7 @@ export function GroupedBox(props: { children?: unknown }) {
   return (
     <View
       style={{
-        borderRadius: 13,
+        borderRadius: TILE_RADIUS,
         backgroundColor: theme.groupBg,
         borderWidth: 1,
         borderColor: theme.groupRim,
@@ -68,13 +73,16 @@ export function ToggleRow(props: {
       accessibilityLabel={props.label}
       onPress={props.onToggle}
       style={{
+        ...INTERACTIVE_TRANSITION,
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
         paddingHorizontal: 11,
-        paddingVertical: 8.5,
+        paddingVertical: 7.5,
         gap: 8,
       }}
+      hoverStyle={{ backgroundColor: theme.rowHover }}
+      activeStyle={{ backgroundColor: theme.rowPress }}
     >
       <View style={{ flex: 1, gap: 1.5 }}>
         <Text style={{ fontSize: 12, fontWeight: "500", color: theme.ink }}>{props.label}</Text>
@@ -92,6 +100,8 @@ export function ToggleRow(props: {
           alignItems: "center",
           justifyContent: props.on ? "flex-end" : "flex-start",
           backgroundColor: props.on ? activeBg : theme.switchOff,
+          transitionProperty: "background-color",
+          transitionDuration: 120,
         }}
       >
         <View
@@ -115,7 +125,7 @@ export function SegmentedRow(props: {
   onSelect: (id: string) => void;
 }) {
   return (
-    <View style={{ paddingHorizontal: 11, paddingTop: 8, paddingBottom: 9, gap: 6 }}>
+    <View style={{ paddingHorizontal: 11, paddingTop: 7, paddingBottom: 8, gap: 5 }}>
       <Text style={{ fontSize: 11.5, fontWeight: "500", color: theme.ink }}>{props.label}</Text>
       <View
         style={{
@@ -135,6 +145,7 @@ export function SegmentedRow(props: {
               accessibilityLabel={opt.label}
               onPress={() => props.onSelect(opt.id)}
               style={{
+                ...INTERACTIVE_TRANSITION,
                 flex: 1,
                 height: 22,
                 borderRadius: 6.5,
@@ -142,6 +153,8 @@ export function SegmentedRow(props: {
                 justifyContent: "center",
                 backgroundColor: active ? theme.thumb : "transparent",
               }}
+              hoverStyle={active ? undefined : { backgroundColor: theme.rowHover }}
+              activeStyle={{ transform: [{ scale: 0.94 }], opacity: 0.85 }}
             >
               <Text
                 style={{
@@ -196,6 +209,7 @@ export function HealthRow(props: {
           accessibilityLabel={`设置 ${props.title}`}
           onPress={props.onAction}
           style={{
+            ...INTERACTIVE_TRANSITION,
             paddingHorizontal: 8,
             height: 20,
             borderRadius: 10,
@@ -203,6 +217,8 @@ export function HealthRow(props: {
             justifyContent: "center",
             backgroundColor: theme.amberSoft,
           }}
+          hoverStyle={{ backgroundColor: "rgba(242, 180, 77, 0.24)" }}
+          activeStyle={{ transform: [{ scale: 0.94 }], opacity: 0.84 }}
         >
           <Text style={{ fontSize: 10, fontWeight: "600", color: theme.amber }}>前往</Text>
         </View>
