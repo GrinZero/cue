@@ -1,4 +1,4 @@
-# voice-mouse 仓库开发红线
+# cue 仓库开发红线
 
 1. **严禁中断线上鼠标守护进程**：
    用户本机正实时依赖 `~/.local/bin/m575-voice-helper` 进行单手语音输入与按键操作。**任何代理在开发、编译、重构或跑单元测试时，严禁 `kill`、停止或覆盖 `~/.local/bin/m575-voice-helper`，也严禁传 `--replace` 直接启动测试版抢占线上锁（`/tmp/m575-voice-helper.lock`）！**

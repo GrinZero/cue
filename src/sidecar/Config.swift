@@ -85,7 +85,7 @@ struct L1DecisionConfig: Codable, Equatable, Sendable {
     var endpoint: String = "https://api.openai.com/v1/chat/completions"
     var model: String = "gpt-4o-mini"
     var apiKey: String = ""
-    var apiKeyEnv: String = "VOICE_MOUSE_L1_API_KEY"
+    var apiKeyEnv: String = "CUE_L1_API_KEY"
     var timeoutMs: Int = 550
     var minProbToQuery: Float = 0.35
     var maxProbToQuery: Float = 0.88
@@ -102,7 +102,7 @@ struct L1DecisionConfig: Codable, Equatable, Sendable {
         endpoint = try c.decodeIfPresent(String.self, forKey: .endpoint) ?? "https://api.openai.com/v1/chat/completions"
         model = try c.decodeIfPresent(String.self, forKey: .model) ?? "gpt-4o-mini"
         apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? ""
-        apiKeyEnv = try c.decodeIfPresent(String.self, forKey: .apiKeyEnv) ?? "VOICE_MOUSE_L1_API_KEY"
+        apiKeyEnv = try c.decodeIfPresent(String.self, forKey: .apiKeyEnv) ?? "CUE_L1_API_KEY"
         timeoutMs = try c.decodeIfPresent(Int.self, forKey: .timeoutMs) ?? 550
         minProbToQuery = try c.decodeIfPresent(Float.self, forKey: .minProbToQuery) ?? 0.35
         maxProbToQuery = try c.decodeIfPresent(Float.self, forKey: .maxProbToQuery) ?? 0.88
@@ -114,6 +114,11 @@ struct L1DecisionConfig: Codable, Equatable, Sendable {
         if let envKey = ProcessInfo.processInfo.environment[apiKeyEnv]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !envKey.isEmpty {
             return envKey
+        }
+        if apiKeyEnv == "CUE_L1_API_KEY",
+           let legacyKey = ProcessInfo.processInfo.environment["VOICE_MOUSE_L1_API_KEY"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !legacyKey.isEmpty {
+            return legacyKey
         }
         return nil
     }
@@ -238,15 +243,15 @@ struct SidecarConfig: Codable, Equatable, Sendable {
     }
 
     static var defaultPath: String {
-        NSHomeDirectory() + "/.config/voice-mouse/config.json"
+        NSHomeDirectory() + "/.config/cue/config.json"
     }
 
     static var grayZoneLogPath: String {
-        NSHomeDirectory() + "/.config/voice-mouse/gray_zone_log.json"
+        NSHomeDirectory() + "/.config/cue/gray_zone_log.json"
     }
 
     static var trainingCandidatesPath: String {
-        NSHomeDirectory() + "/.config/voice-mouse/training_candidates.jsonl"
+        NSHomeDirectory() + "/.config/cue/training_candidates.jsonl"
     }
 
     static func load(from path: String = SidecarConfig.defaultPath) -> SidecarConfig {

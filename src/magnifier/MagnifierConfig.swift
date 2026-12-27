@@ -386,7 +386,7 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
     }
 
     public static var defaultPath: String {
-        NSHomeDirectory() + "/.config/voice-mouse/magnifier.json"
+        NSHomeDirectory() + "/.config/cue/magnifier.json"
     }
 
     public static func load(from path: String = MagnifierConfig.defaultPath) -> MagnifierConfig {

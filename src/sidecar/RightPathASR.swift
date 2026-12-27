@@ -10,7 +10,7 @@ import Foundation
 /// - `recognitionTask` completion/error callbacks also immediately stop the audio engine.
 /// - `cancelAllSessions()` provides idempotent teardown for `tapDisabled`, watchdog timeout, and exit.
 final class RightPathASR: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "com.yuanxinsuo.VoiceCommandSidecar.asr")
+    private let queue = DispatchQueue(label: "io.pocketlake.cue.sidecar.asr")
     private let audioEngine = AVAudioEngine()
     private var speechRecognizer: SFSpeechRecognizer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?

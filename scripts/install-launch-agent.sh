@@ -2,10 +2,9 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-LABEL="io.grinzero.cue"
-LEGACY_LABEL="com.yuanxinsuo.SuperFn"
+LABEL="io.pocketlake.cue"
+LEGACY_LABELS=("io.grinzero.cue" "com.yuanxinsuo.SuperFn")
 PLIST_PATH="$HOME/Library/LaunchAgents/${LABEL}.plist"
-LEGACY_PLIST_PATH="$HOME/Library/LaunchAgents/${LEGACY_LABEL}.plist"
 LOG_PATH="$HOME/Library/Logs/cue.log"
 PORT="${CUE_PORT:-${SUPERFN_PORT:-18775}}"
 INSTALL_DEST="${CUE_APP_PATH:-${SUPERFN_APP_PATH:-$ROOT_DIR/build/Cue.app}}"
@@ -19,12 +18,15 @@ fi
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 UID_NUM="$(id -u)"
 
-# Cleanly retire legacy SuperFn LaunchAgent if present so old/new never collide on login
-if [ -f "$LEGACY_PLIST_PATH" ]; then
-    launchctl bootout "gui/${UID_NUM}" "$LEGACY_PLIST_PATH" 2>/dev/null || true
-    rm -f "$LEGACY_PLIST_PATH"
-    echo "[install-launch-agent] Removed legacy LaunchAgent $LEGACY_PLIST_PATH"
-fi
+# Cleanly retire legacy Cue / SuperFn LaunchAgents if present so old/new never collide on login
+for LEGACY_LABEL in "${LEGACY_LABELS[@]}"; do
+    LEGACY_PLIST_PATH="$HOME/Library/LaunchAgents/${LEGACY_LABEL}.plist"
+    if [ -f "$LEGACY_PLIST_PATH" ]; then
+        launchctl bootout "gui/${UID_NUM}" "$LEGACY_PLIST_PATH" 2>/dev/null || true
+        rm -f "$LEGACY_PLIST_PATH"
+        echo "[install-launch-agent] Removed legacy LaunchAgent $LEGACY_PLIST_PATH"
+    fi
+done
 
 cat > "$PLIST_PATH" << EOF
 <?xml version="1.0" encoding="UTF-8"?>

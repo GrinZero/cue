@@ -8,7 +8,7 @@ struct L1ConnectivityTestResult: Codable, Equatable, Sendable {
     let replyPreview: String?
 }
 
-/// Optional L1 AI Decision API client configured via `~/.config/voice-mouse/config.json`.
+/// Optional L1 AI Decision API client configured via `~/.config/cue/config.json`.
 /// Disabled by default (0 network calls). When enabled and the local neural model falls in the
 /// ambiguous probability band, sends a strict low-timeout classification request and validates
 /// the returned action against the closed `VoiceCommand` allowlist.

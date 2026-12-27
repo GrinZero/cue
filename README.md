@@ -70,7 +70,7 @@ make package VERSION=0.1.0  # Override bundle & archive version
 Start Cue automatically at login via macOS `LaunchAgent`:
 
 ```bash
-make install-agent    # Writes & loads ~/Library/LaunchAgents/io.grinzero.cue.plist
+make install-agent    # Writes & loads ~/Library/LaunchAgents/io.pocketlake.cue.plist
 make uninstall-agent  # Removes the LaunchAgent cleanly
 ```
 
@@ -86,7 +86,7 @@ Cue works with keyboard `Fn` alone. When a Logitech **ERGO M575** is paired with
 
 ## Caveats
 
-- **Isolation & Seamless Upgrade**: `Cue.app` (`io.grinzero.cue`) uses lock `/tmp/cue-app.lock`, port `18775`, and config `~/.config/cue/`. On first launch, if `~/.config/cue/` does not exist yet and legacy `~/.config/superfn-boundless/` is present, `config.json`, `magnifier.json`, and `ui.json` are migrated losslessly; `--replace` also gracefully takes over any legacy `/tmp/superfn-boundless.lock` instance so two listeners never overlap. It never touches `/tmp/m575-voice-helper.lock` or modifies mouse hardware DPI.
+- **Isolation & Seamless Upgrade**: `Cue.app` (`io.pocketlake.cue`) uses lock `/tmp/cue-app.lock`, port `18775`, and config `~/.config/cue/`. On first launch, if `~/.config/cue/` does not exist yet and legacy `~/.config/superfn-boundless/` is present, `config.json`, `magnifier.json`, and `ui.json` are migrated losslessly; `--replace` also gracefully takes over any legacy `/tmp/superfn-boundless.lock` instance so two listeners never overlap. It never touches `/tmp/m575-voice-helper.lock` or modifies mouse hardware DPI.
 - **No bare `ESC` injection**: Cue never posts global bare `ESC` (`keyCode 53`).
 - **Electron/Chromium empty boxes**: `contenteditable` fields that expose placeholder text in `AXValue` (via `AXPlaceholderValue` or `AXDescription`) are handled automatically without weakening strict surrounding-text checks.
 - **Clipboard protection**: On `Fn Down` (`t=0ms`), a bounded multi-UTI clipboard snapshot (`≤ 8 MB`) is captured and automatically restored if WeType modifies the clipboard before a command fires.
@@ -98,6 +98,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for repository layout, safety guardrails,
 
 ## License
 
-Copyright (C) 2026 GrinZero.
+Copyright (C) 2026 PocketLake.
 
 Cue is licensed under the [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE) (`SPDX-License-Identifier: AGPL-3.0-only`).

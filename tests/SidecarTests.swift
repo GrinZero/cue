@@ -928,7 +928,7 @@ private func testP1_2WatchdogAndImmediateStop() {
 private func testConfigAndL1() {
     print("--- [6/6] Testing SidecarConfig (P1-3 defaults) & L1DecisionClient ---")
 
-    let defCfg = SidecarConfig.load(from: "/tmp/nonexistent-voice-mouse-config-99999.json")
+    let defCfg = SidecarConfig.load(from: "/tmp/nonexistent-cue-config-99999.json")
     checkEqual(defCfg.confidenceThreshold, 0.88, "default threshold")
     checkEqual(defCfg.l1Decision.enabled, false, "L1 disabled by default")
     checkEqual(defCfg.maxFnHoldSec, 30, "P1-2 default watchdog 30s")
@@ -955,7 +955,7 @@ private func testCoordinatorAndConfigPersistence(modelPath: String) {
         return
     }
 
-    let tmpCfgPath = NSTemporaryDirectory() + "voice-mouse-test-cfg-\(UUID().uuidString).json"
+    let tmpCfgPath = NSTemporaryDirectory() + "cue-test-cfg-\(UUID().uuidString).json"
     defer { try? FileManager.default.removeItem(atPath: tmpCfgPath) }
 
     var cfg = SidecarConfig()

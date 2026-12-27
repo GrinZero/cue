@@ -28,7 +28,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
     public typealias StatusHandler = @Sendable (CapturePermissionState, Int, String?) -> Void
 
     private let sampleQueue = DispatchQueue(
-        label: "com.yuanxinsuo.CursorMagnifier.capture",
+        label: "io.pocketlake.cue.magnifier.capture",
         qos: .userInteractive
     )
     private let stateLock = NSLock()

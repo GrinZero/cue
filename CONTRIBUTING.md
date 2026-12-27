@@ -24,8 +24,8 @@ Read [AGENTS.md](AGENTS.md) before touching live daemons or event taps:
 2. **Middle mouse button passthrough**: `CGEvent` `buttonNumber == 2` must pass through untouched on the first line of every `CGEventTap` callback.
 3. **No global bare `ESC` (`keyCode 53`) and no hardware DPI writes**.
 4. **Strict process, port, and config isolation**:
-   - `Cue.app` (`io.grinzero.cue`): lock `/tmp/cue-app.lock` (gracefully replaces legacy `/tmp/superfn-boundless.lock`), port `18775`, config `~/.config/cue/` (auto-migrated losslessly from `~/.config/superfn-boundless/` on first run).
-   - `VoiceCommandSidecar.app` (headless optional target): lock `/tmp/voice-command-sidecar.lock`, port `18765`, config `~/.config/voice-mouse/`.
+   - `Cue.app` (`io.pocketlake.cue`): lock `/tmp/cue-app.lock` (gracefully replaces legacy `/tmp/superfn-boundless.lock`), port `18775`, config `~/.config/cue/` (auto-migrated losslessly from `~/.config/superfn-boundless/` on first run).
+   - `VoiceCommandSidecar.app` (headless optional target): lock `/tmp/voice-command-sidecar.lock`, port `18765`, config `~/.config/cue/`.
    - `m575-voice-helper`: lock `/tmp/m575-voice-helper.lock`, binary `~/.local/bin/m575-voice-helper`.
 
 ## Key Safety Mechanisms

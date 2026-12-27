@@ -591,8 +591,8 @@ final class SidecarCoordinator: @unchecked Sendable {
     private let hud: HudOverlayController
 
     private let sessionLock = NSLock()
-    private let workQueue = DispatchQueue(label: "com.yuanxinsuo.VoiceCommandSidecar.worker", qos: .userInteractive)
-    private let prewarmQueue = DispatchQueue(label: "com.yuanxinsuo.VoiceCommandSidecar.axprewarm", qos: .utility)
+    private let workQueue = DispatchQueue(label: "io.pocketlake.cue.sidecar.worker", qos: .userInteractive)
+    private let prewarmQueue = DispatchQueue(label: "io.pocketlake.cue.sidecar.axprewarm", qos: .utility)
 
     private var activeSessions: [UInt64: ActiveSession] = [:]
     private let wheelGestureState = FnWheelGestureState()

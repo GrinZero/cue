@@ -256,8 +256,8 @@ public final class CueRuntime: @unchecked Sendable {
     /// Native -> Rust event sink (receives owned JSON UTF-8 data).
     public var onEventJSON: ((Data) -> Void)?
 
-    private let inferQueue = DispatchQueue(label: "io.grinzero.cue.native.infer", qos: .userInitiated)
-    private let healthQueue = DispatchQueue(label: "io.grinzero.cue.native.health", qos: .utility)
+    private let inferQueue = DispatchQueue(label: "io.pocketlake.cue.native.infer", qos: .userInitiated)
+    private let healthQueue = DispatchQueue(label: "io.pocketlake.cue.native.health", qos: .utility)
 
     private init() {}
 
@@ -856,7 +856,7 @@ public final class CueRuntime: @unchecked Sendable {
             struct PresetReq: Codable { let preset: String }
             let req = try decoder.decode(PresetReq.self, from: payload)
             guard let preset = LensSizePreset(rawValue: req.preset) else {
-                throw NSError(domain: "io.grinzero.cue", code: 400, userInfo: [NSLocalizedDescriptionKey: "Unknown preset \(req.preset)"])
+                throw NSError(domain: "io.pocketlake.cue", code: 400, userInfo: [NSLocalizedDescriptionKey: "Unknown preset \(req.preset)"])
             }
             let snap = runOnMainSync { () -> CueRuntimeSnapshotDTO in
                 if let mag = self.magnifierEngine {
@@ -921,7 +921,7 @@ public final class CueRuntime: @unchecked Sendable {
             struct OrbReq: Codable { let mode: String }
             let req = try decoder.decode(OrbReq.self, from: payload)
             guard let mode = OrbDisplayMode(rawValue: req.mode) else {
-                throw NSError(domain: "io.grinzero.cue", code: 400, userInfo: [NSLocalizedDescriptionKey: "Unknown orb mode \(req.mode)"])
+                throw NSError(domain: "io.pocketlake.cue", code: 400, userInfo: [NSLocalizedDescriptionKey: "Unknown orb mode \(req.mode)"])
             }
             let snap = runOnMainSync { () -> CueRuntimeSnapshotDTO in
                 self.stateLock.lock()
@@ -1014,7 +1014,7 @@ public final class CueRuntime: @unchecked Sendable {
             struct PackReq: Codable { let packId: String }
             let req = try decoder.decode(PackReq.self, from: payload)
             guard let pack = VoiceIntentPack(rawValue: req.packId) else {
-                throw NSError(domain: "io.grinzero.cue", code: 400, userInfo: [NSLocalizedDescriptionKey: "Unknown voice pack \(req.packId)"])
+                throw NSError(domain: "io.pocketlake.cue", code: 400, userInfo: [NSLocalizedDescriptionKey: "Unknown voice pack \(req.packId)"])
             }
             let snap = runOnMainSync { () -> CueRuntimeSnapshotDTO in
                 if let coord = self.coordinator {
@@ -1038,7 +1038,7 @@ public final class CueRuntime: @unchecked Sendable {
             struct RuleReq: Codable { let canonicalName: String }
             let req = try decoder.decode(RuleReq.self, from: payload)
             guard let cmd = VoiceCommand.fromCanonicalName(req.canonicalName), cmd != .passDictation else {
-                throw NSError(domain: "io.grinzero.cue", code: 400, userInfo: [NSLocalizedDescriptionKey: "Unknown command \(req.canonicalName)"])
+                throw NSError(domain: "io.pocketlake.cue", code: 400, userInfo: [NSLocalizedDescriptionKey: "Unknown command \(req.canonicalName)"])
             }
             let snap = runOnMainSync { () -> CueRuntimeSnapshotDTO in
                 if let coord = self.coordinator {
@@ -1090,7 +1090,7 @@ public final class CueRuntime: @unchecked Sendable {
             return try encoder.encode(snap)
 
         default:
-            throw NSError(domain: "io.grinzero.cue", code: 404, userInfo: [NSLocalizedDescriptionKey: "Unknown op: \(op)"])
+            throw NSError(domain: "io.pocketlake.cue", code: 404, userInfo: [NSLocalizedDescriptionKey: "Unknown op: \(op)"])
         }
     }
 

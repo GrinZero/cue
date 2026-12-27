@@ -11,7 +11,7 @@ final class SidecarLogger: @unchecked Sendable {
         return NSHomeDirectory() + "/Library/Logs/cue.log"
     }
 
-    private let queue = DispatchQueue(label: "com.yuanxinsuo.VoiceCommandSidecar.logger")
+    private let queue = DispatchQueue(label: "io.pocketlake.cue.sidecar.logger")
     let fileURL: URL
     private let dateFormatter: DateFormatter
     private var fileHandle: FileHandle?

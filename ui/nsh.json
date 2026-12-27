@@ -1,6 +1,6 @@
 {
   "name": "Cue",
-  "id": "io.grinzero.cue",
+  "id": "io.pocketlake.cue",
   "icon": "assets/icons/AppIcon.png",
   "version": "2.0.0",
   "build": 1,
@@ -10,7 +10,7 @@
     "infoPlist": {
       "CFBundleDevelopmentRegion": "zh_CN",
       "LSMinimumSystemVersion": "14.0",
-      "NSHumanReadableCopyright": "Copyright © 2026 GrinZero. Licensed under GNU AGPL v3.0.",
+      "NSHumanReadableCopyright": "Copyright © 2026 PocketLake. Licensed under GNU AGPL v3.0.",
       "NSMicrophoneUsageDescription": "Cue 需要访问麦克风以在桌面/非输入框场景下识别语音意图。",
       "NSSpeechRecognitionUsageDescription": "Cue 使用本地语音识别器执行快捷意图，语音仅在本机处理。",
       "NSScreenCaptureUsageDescription": "Cue 使用 ScreenCaptureKit 在光标周围实时局部放大屏幕细节，不保存或上传任何画面。"
