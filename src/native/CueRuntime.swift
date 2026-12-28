@@ -253,6 +253,10 @@ public final class CueRuntime: @unchecked Sendable {
     private var signalSources: [DispatchSourceSignal] = []
     private var isRefreshingHealth: Bool = false
     private var lastHealthRefreshUptime: TimeInterval = 0
+    private var permissionBoostUntil: TimeInterval = 0
+    private var lastReportedMicAuth: Bool = false
+    private var lastReportedSpeechAuth: Bool = false
+    private var permissionBoostTimer: DispatchSourceTimer?
 
     /// Native -> Rust event sink (receives owned JSON UTF-8 data).
     public var onEventJSON: ((Data) -> Void)?
@@ -697,6 +701,8 @@ public final class CueRuntime: @unchecked Sendable {
             guard wasStarted else { return }
             self.permissionRetryTimer?.cancel()
             self.permissionRetryTimer = nil
+            self.permissionBoostTimer?.cancel()
+            self.permissionBoostTimer = nil
             self.healthRefreshTimer?.cancel()
             self.healthRefreshTimer = nil
             for src in self.signalSources {
@@ -1096,26 +1102,44 @@ public final class CueRuntime: @unchecked Sendable {
             struct PermReq: Codable { let kind: String }
             let req = try decoder.decode(PermReq.self, from: payload)
             let snap = runOnMainSync { () -> CueRuntimeSnapshotDTO in
-                switch req.kind {
-                case "screen":
-                    self.magnifierEngine?.requestScreenPermission()
-                case "microphone":
-                    if !self.noTapMode {
-                        self.coordinator?.requestRightPathPermissions()
-                    }
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
-                        NSWorkspace.shared.open(url)
-                    }
-                case "speech":
-                    if !self.noTapMode {
-                        self.coordinator?.requestRightPathPermissions()
-                    }
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition") {
-                        NSWorkspace.shared.open(url)
-                    }
-                default:
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                        NSWorkspace.shared.open(url)
+                let plan = CuePermissionRequestPlan.resolve(for: req.kind)
+                if !self.noTapMode {
+                    self.notePermissionInteractionStarted()
+                    switch plan.kind {
+                    case .screen:
+                        self.magnifierEngine?.requestScreenPermission()
+                    case .microphone:
+                        let prompted = RightPathASR.requestMicrophoneAccessAndNotify { [weak self] granted in
+                            DispatchQueue.main.async {
+                                self?.refreshHealthAsync(force: true)
+                                if !granted, let url = URL(string: plan.settingsURLString) {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+                        }
+                        if !prompted, let url = URL(string: plan.settingsURLString) {
+                            NSWorkspace.shared.open(url)
+                        }
+                    case .speech:
+                        let prompted = RightPathASR.requestSpeechAccessAndNotify { [weak self] granted in
+                            DispatchQueue.main.async {
+                                self?.refreshHealthAsync(force: true)
+                                if !granted, let url = URL(string: plan.settingsURLString) {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+                        }
+                        if !prompted, let url = URL(string: plan.settingsURLString) {
+                            NSWorkspace.shared.open(url)
+                        }
+                    case .accessibility:
+                        if !AXIsProcessTrusted() {
+                            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+                            _ = AXIsProcessTrustedWithOptions(opts)
+                        }
+                        if let url = URL(string: plan.settingsURLString) {
+                            NSWorkspace.shared.open(url)
+                        }
                     }
                 }
                 return self.buildSnapshotDTO()
@@ -1450,6 +1474,72 @@ public final class CueRuntime: @unchecked Sendable {
         }
     }
 
+    /// Boosts permission detection responsiveness for 45 seconds after a permission click or app drag,
+    /// so granting permission in System Settings causes Cue's permission dock to disappear almost instantly.
+    public func notePermissionInteractionStarted() {
+        let work = { [weak self] in
+            guard let self = self else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            self.stateLock.lock()
+            let running = self.started
+            let isNoTap = self.noTapMode
+            self.permissionBoostUntil = max(self.permissionBoostUntil, now + 45.0)
+            self.stateLock.unlock()
+
+            guard running, !isNoTap else { return }
+            self.startPermissionBoostPollingOnMain()
+        }
+        if Thread.isMainThread {
+            work()
+        } else {
+            DispatchQueue.main.async(execute: work)
+        }
+    }
+
+    private func startPermissionBoostPollingOnMain() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        if permissionBoostTimer != nil { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 0.9, repeating: 0.9, leeway: .milliseconds(120))
+        timer.setEventHandler { [weak self] in
+            guard let self = self else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            self.stateLock.lock()
+            let running = self.started
+            let boostUntil = self.permissionBoostUntil
+            let coord = self.coordinator
+            self.stateLock.unlock()
+
+            guard running else {
+                self.permissionBoostTimer?.cancel()
+                self.permissionBoostTimer = nil
+                return
+            }
+
+            if let c = coord, AXIsProcessTrusted(), !c.isEventTapActive {
+                if c.start() {
+                    SidecarLogger.shared.info("Accessibility granted during permission boost; CueRuntime CGEventTap now active.")
+                    self.permissionRetryTimer?.cancel()
+                    self.permissionRetryTimer = nil
+                }
+            }
+
+            self.refreshHealthAsync(force: true)
+
+            self.stateLock.lock()
+            let allReady = (self.cachedHealth?.accessibilityGranted ?? false)
+                && (self.cachedMagnifier?.permissionGranted ?? false)
+            self.stateLock.unlock()
+
+            if now >= boostUntil || allReady {
+                self.permissionBoostTimer?.cancel()
+                self.permissionBoostTimer = nil
+            }
+        }
+        permissionBoostTimer = timer
+        timer.resume()
+    }
+
     private func refreshHealthAsync(force: Bool = false) {
         let now = ProcessInfo.processInfo.systemUptime
         hubWindowLock.lock()
@@ -1461,9 +1551,12 @@ public final class CueRuntime: @unchecked Sendable {
             stateLock.unlock()
             return
         }
+        let mag = magnifierEngine
+        let isNoTap = noTapMode
         let magFeatureOn = cachedMagnifier?.config.featureEnabled ?? true
         let missingPerm = !(cachedHealth?.accessibilityGranted ?? false) || (magFeatureOn && !(cachedMagnifier?.permissionGranted ?? false))
-        let minInterval: TimeInterval = (hubOpen || missingPerm) ? 4.5 : 30.0
+        let inBoost = now < permissionBoostUntil
+        let minInterval: TimeInterval = inBoost ? 0.8 : ((hubOpen || missingPerm) ? 4.5 : 30.0)
         if !force && (now - lastHealthRefreshUptime) < minInterval {
             stateLock.unlock()
             return
@@ -1474,20 +1567,30 @@ public final class CueRuntime: @unchecked Sendable {
 
         healthQueue.async { [weak self] in
             let nextHealth = coord.buildHealthSnapshot(port: 0)
+            let screenGranted = (!isNoTap) ? (mag?.refreshPermissionStateFromBackground() ?? ScreenCaptureEngine.isPermissionGranted()) : true
+            let micAuth = RightPathASR.isMicrophoneAuthorized
+            let speechAuth = RightPathASR.isSpeechAuthorized
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.stateLock.lock()
                 self.isRefreshingHealth = false
-                let changed: Bool
+                let healthChanged: Bool
                 if let prev = self.cachedHealth {
-                    changed = !prev.hasSameOperationalState(as: nextHealth)
+                    healthChanged = !prev.hasSameOperationalState(as: nextHealth)
                 } else {
-                    changed = true
+                    healthChanged = true
                 }
+                let audioAuthChanged = (self.lastReportedMicAuth != micAuth) || (self.lastReportedSpeechAuth != speechAuth)
+                let screenChanged = (self.cachedMagnifier?.permissionGranted != screenGranted)
                 self.cachedHealth = nextHealth
+                self.lastReportedMicAuth = micAuth
+                self.lastReportedSpeechAuth = speechAuth
+                if screenChanged, let mag = self.magnifierEngine {
+                    self.cachedMagnifier = mag.buildSnapshot()
+                }
                 let stillRunning = self.started
                 self.stateLock.unlock()
-                if stillRunning && changed {
+                if stillRunning && (healthChanged || audioAuthChanged || screenChanged) {
                     self.emitSnapshotNow()
                 }
             }

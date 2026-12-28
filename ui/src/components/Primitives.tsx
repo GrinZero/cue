@@ -27,8 +27,8 @@ export function SubViewNav(props: { title: string; backLabel: string; onBack: ()
           flexDirection: "row",
           alignItems: "center",
         }}
-        hoverStyle={{ backgroundColor: t().backHover }}
-        activeStyle={{ backgroundColor: t().backPress, transform: [{ scale: 0.94 }] }}
+        hoverStyle={{ backgroundColor: t().mintHover }}
+        activeStyle={{ backgroundColor: t().mintPress, transform: [{ scale: 0.94 }] }}
       >
         <Text style={{ fontSize: 12, fontWeight: "600", color: t().mint }}>{`‹ ${props.backLabel}`}</Text>
       </View>
@@ -157,6 +157,8 @@ export function SegmentedRow(props: {
                 alignItems: "center",
                 justifyContent: "center",
                 backgroundColor: active ? t().thumb : "transparent",
+                borderWidth: active ? 1 : 0,
+                borderColor: active ? t().thumbBorder : "transparent",
               }}
               hoverStyle={active ? undefined : { backgroundColor: t().rowHover }}
               activeStyle={{ transform: [{ scale: 0.94 }], opacity: 0.85 }}
@@ -226,7 +228,7 @@ export function HealthRow(props: {
           hoverStyle={{ backgroundColor: t().amberSoftHover }}
           activeStyle={{ transform: [{ scale: 0.94 }], opacity: 0.84 }}
         >
-          <Text style={{ fontSize: 10, fontWeight: "600", color: t().amber }}>前往</Text>
+          <Text style={{ fontSize: 10, fontWeight: "600", color: t().amber }}>打开设置</Text>
         </View>
       ) : (
         <Text style={{ fontSize: 10.5, color: t().amber }}>未运行</Text>

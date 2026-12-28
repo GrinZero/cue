@@ -1,6 +1,7 @@
 import { Image, Text, View } from "nsh";
 import appIcon from "../../assets/icons/AppIcon.png";
 import { LensGlyph, PowerGlyph, SlidersGlyph, WaveformGlyph } from "../components/Glyphs";
+import { PermissionDock } from "../components/PermissionDock";
 import {
   patchConfig,
   requestPermission,
@@ -9,7 +10,7 @@ import {
   toggleMagnifierPin,
 } from "../state/actions";
 import { panelView, snapshot } from "../state/runtime";
-import { hasMissingPermission } from "../state/selectors";
+import { activeMissingPermissionKind, shouldShowPermissionDock } from "../state/selectors";
 import { INTERACTIVE_TRANSITION, TILE_RADIUS, useTheme } from "../theme";
 
 /**
@@ -18,6 +19,7 @@ import { INTERACTIVE_TRANSITION, TILE_RADIUS, useTheme } from "../theme";
  * - Magnifier enabled (idle): 248×154 (Voice + Lens tactile tiles)
  * - Magnifier enabled (active): 248×218 (contextual Pin + compact Zoom stepper)
  * - Magnifier disabled: 248×124 (single horizontal Voice acoustic card, zero dead controls)
+ * - Stacks compact 76px PermissionDock (with native Cue.app drag capsule) ONLY while an enabled feature lacks permission.
  */
 export function TwinIslandView(props: { onQuit: () => void }) {
   const s = () => snapshot();
@@ -25,7 +27,7 @@ export function TwinIslandView(props: { onQuit: () => void }) {
   const mag = () => s().magnifier;
   const magFeatureOn = () => mag().featureEnabled;
   const magActive = () => magFeatureOn() && mag().enabled;
-  const missingPerm = () => hasMissingPermission(s()) && !s().noTapMode;
+  const missingKind = () => (shouldShowPermissionDock(s()) ? activeMissingPermissionKind(s()) : null);
   const voiceSub = () => {
     if (!s().model.ready) return "暂不可用";
     if (!s().copilotEnabled) return "已暂停";
@@ -128,46 +130,12 @@ export function TwinIslandView(props: { onQuit: () => void }) {
         )}
       </View>
 
-      {/* Silence is Golden: Permission bar only renders when an enabled feature needs attention */}
-      {missingPerm() ? (
-        <View
-          testID="permission-alert-bar"
-          style={{
-            height: 32,
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            paddingHorizontal: 9,
-            borderRadius: 10,
-            backgroundColor: t().amberSoft,
-            borderWidth: 1,
-            borderColor: t().amberRim,
-            gap: 6,
-          }}
-        >
-          <Text style={{ flex: 1, fontSize: 10.5, fontWeight: "500", color: t().amberText, numberOfLines: 1 }}>
-            {!s().permissions.accessibility ? "开启辅助功能以监听 Fn" : "开启屏幕录制以启用视窗"}
-          </Text>
-          <View
-            testID="permission-alert-cta"
-            role="button"
-            accessibilityLabel="前往授权"
-            onPress={() => void requestPermission(!s().permissions.accessibility ? "accessibility" : "screen")}
-            style={{
-              ...INTERACTIVE_TRANSITION,
-              paddingHorizontal: 8,
-              height: 20,
-              borderRadius: 10,
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: t().amber,
-            }}
-            hoverStyle={{ opacity: 0.92 }}
-            activeStyle={{ transform: [{ scale: 0.94 }], opacity: 0.80 }}
-          >
-            <Text style={{ fontSize: 10, fontWeight: "700", color: t().voidInk }}>前往</Text>
-          </View>
-        </View>
+      {/* Silence is Golden: Permission Dock (with native Cue.app drag capsule) only renders when an enabled feature needs permission */}
+      {missingKind() ? (
+        <PermissionDock
+          kind={missingKind()!}
+          onOpenSettings={() => void requestPermission(missingKind()!)}
+        />
       ) : null}
 
       {magFeatureOn() ? (

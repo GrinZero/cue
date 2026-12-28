@@ -654,6 +654,13 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
 
     public func requestScreenPermission() {
         ScreenCaptureEngine.requestPermissionAndOpenSettings()
+        captureEngine.beginPermissionWatch()
+    }
+
+    /// Re-checks macOS Screen Recording TCC state off the main thread so permission UI auto-clears once granted.
+    @discardableResult
+    public func refreshPermissionStateFromBackground() -> Bool {
+        captureEngine.refreshPermissionState()
     }
 
     public func refreshExclusionNow() {

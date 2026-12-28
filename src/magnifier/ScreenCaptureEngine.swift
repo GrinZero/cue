@@ -82,6 +82,49 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable {
         }
     }
 
+    /// Starts lightweight background polling so Screen Recording permission flips are detected
+    /// even when the reading magnifier is currently turned off.
+    public func beginPermissionWatch() {
+        if !refreshPermissionState() {
+            startPermissionPolling()
+        }
+    }
+
+    /// Re-checks `CGPreflightScreenCaptureAccess()` (call from a background queue) and notifies listeners on change.
+    @discardableResult
+    public func refreshPermissionState() -> Bool {
+        let granted = CGPreflightScreenCaptureAccess()
+        stateLock.lock()
+        let prev = cachedPermissionGranted
+        let enabled = desiredEnabled
+        let disp = desiredDisplayID
+        let scale = desiredBackingScale
+        let fps = max(1, desiredFPS)
+        if prev != granted {
+            cachedPermissionGranted = granted
+            if granted {
+                lastErrorMessage = nil
+            }
+        }
+        stateLock.unlock()
+
+        if granted {
+            stopPermissionPolling()
+            if !prev {
+                updateStatus(.granted, excludedCount: 0, error: nil)
+                if enabled {
+                    startOrRestartStream(displayID: disp, backingScale: scale, targetFPS: fps)
+                }
+            }
+        } else if prev {
+            updateStatus(.deniedWaiting, excludedCount: 0, error: nil)
+            if enabled {
+                startPermissionPolling()
+            }
+        }
+        return granted
+    }
+
     /// Lock-protected, ZERO-IPC status snapshot (reads cached permission state in ~0.05 us instead of ~6 ms TCC IPC).
     public func currentSnapshot() -> (state: CapturePermissionState, granted: Bool, excludedCount: Int, lastError: String?) {
         stateLock.lock()

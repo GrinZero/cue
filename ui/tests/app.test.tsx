@@ -2,10 +2,12 @@ import { expect, open, test } from "nsh/test";
 import { Cue, type CueSnapshot } from "cue-native";
 import { INITIAL_SNAPSHOT } from "../src/state/defaults";
 import {
+  activeMissingPermissionKind,
   computeIslandSize,
   hasMissingPermission,
   isAlreadyRunningError,
   scopeSummaryLabel,
+  shouldPinHubWindow,
   visibleVoicePacks,
 } from "../src/state/selectors";
 import {
@@ -93,6 +95,15 @@ test("selectors compute island sizes accurately across main, permission, lens, p
   expect(ISLAND_RADIUS - ISLAND_PADDING).toBe(TILE_RADIUS);
   expect(ISLAND_HEIGHTS.mainIdle).toBe(ISLAND_PADDING * 2 + 2 + 24 + 10 + 98);
   expect(ISLAND_HEIGHTS.mainLensActive).toBe(ISLAND_HEIGHTS.mainIdle + 10 + 34 + 6 + 14);
+  expect(ISLAND_HEIGHTS.permissionExtra).toBe(76 + 10);
+
+  // Hub pinning & active missing permission kind invariants
+  expect(activeMissingPermissionKind(ready)).toBe(null);
+  expect(activeMissingPermissionKind(missingAx)).toBe("accessibility");
+  expect(activeMissingPermissionKind(lensOnMissingScreen)).toBe("screen");
+  expect(shouldPinHubWindow(ready)).toBe(false);
+  expect(shouldPinHubWindow(missingAx)).toBe(true);
+  expect(shouldPinHubWindow({ ...missingAx, noTapMode: true })).toBe(false);
 
   // Prefs adds prefsAudioAuthExtra only when global ASR is enabled, not in noTapMode, and mic or speech auth is missing
   expect(computeIslandSize(ready, "prefs")).toEqual({
@@ -132,6 +143,8 @@ test("selectors compute island sizes accurately across main, permission, lens, p
     magnifier: { ...ready.magnifier, featureEnabled: false, enabled: false, permissionGranted: false },
   });
   expect(hasMissingPermission(magFeatureOff)).toBe(false);
+  expect(activeMissingPermissionKind(magFeatureOff)).toBe(null);
+  expect(shouldPinHubWindow(magFeatureOff)).toBe(false);
   expect(computeIslandSize(magFeatureOff, "main")).toEqual({
     width: ISLAND_WIDTH,
     height: ISLAND_HEIGHTS.mainVoiceOnly,
@@ -372,4 +385,50 @@ test("Twin Tactile Island enforces true Less-is-Most: 2 tactile tiles, zero tabs
   await app.waitFor("视窗");
 
   await Cue.shutdown();
+});
+
+test("PermissionDock shows native Cue.app drag capsule, supports dark/light schemes, auto-vanishes when granted, and contains zero legacy VoiceMouse copy", async () => {
+  const app = await open("./permission-harness.tsx", { colorScheme: "dark" });
+
+  // 1. Missing Accessibility -> PermissionDock shows concise title, Open Settings CTA, and tactile Cue.app drag capsule
+  await app.waitFor("开启辅助功能");
+  expect(app.shows("打开设置")).toBe(true);
+  expect(app.shows("Cue.app")).toBe(true);
+  expect(app.shows("拖入列表 ↗")).toBe(true);
+
+  const axTexts = app.texts().join(" ");
+  expect(axTexts).not.toContain("VoiceMouse");
+  expect(axTexts).not.toContain("SuperFn");
+
+  // 2. Switch dynamically between Light and Dark modes (dual-mode theme reactivity)
+  await app.setColorScheme("light");
+  expect(app.shows("Cue.app")).toBe(true);
+  expect(app.shows("开启辅助功能")).toBe(true);
+  await app.setColorScheme("dark");
+  expect(app.shows("Cue.app")).toBe(true);
+
+  // 3. Grant Accessibility -> smoothly advances to Screen Recording (still offering Cue.app drag capsule)
+  await app.press("id:sim-grant-ax");
+  await app.waitFor("开启屏幕录制");
+  expect(app.shows("Cue.app")).toBe(true);
+
+  // Check Diagnostics drawer also provides the drag capsule while permission is missing
+  await app.press("id:open-prefs-btn");
+  await app.waitFor("试说与诊断");
+  await app.press("id:open-diag-btn");
+  await app.waitFor("屏幕录制");
+  expect(app.shows("Cue.app")).toBe(true);
+  await app.press("id:subview-back-btn");
+  await app.waitFor("偏好");
+  await app.press("id:subview-back-btn");
+  await app.waitFor("开启屏幕录制");
+
+  // 4. Grant all permissions -> PermissionDock & drag capsule vanish automatically (Silence is Golden)
+  await app.press("id:sim-grant-all");
+  await app.waitFor("按住 Fn");
+  const readyTexts = app.texts().join(" ");
+  expect(readyTexts).not.toContain("开启辅助功能");
+  expect(readyTexts).not.toContain("开启屏幕录制");
+  expect(readyTexts).not.toContain("Cue.app");
+  expect(readyTexts).not.toContain("拖入列表");
 });

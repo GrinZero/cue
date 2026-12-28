@@ -8,6 +8,8 @@ import {
   type PanelView,
   panelView,
   patchConfig,
+  previewMissingPermission,
+  shouldPinHubWindow,
   snapshot,
   subscribeRuntime,
   toggleMagnifier,
@@ -53,6 +55,23 @@ export function CueApp() {
   const hubPosition = signal<Point>(atIcon(null, DEFAULT_SIZE));
   const hubActivate = signal(false);
 
+  // Isolated visual preview overrides (active ONLY when CUE_NO_TAP=1 / CUE_TEST_MODE=1; empty in production).
+  const overrides = Cue.previewOverrides();
+  if (overrides.appearance === "light" || overrides.appearance === "dark") {
+    setColorScheme(overrides.appearance);
+  }
+  if (
+    overrides.missingPermission === "accessibility" ||
+    overrides.missingPermission === "screen" ||
+    overrides.missingPermission === "both"
+  ) {
+    previewMissingPermission.set(overrides.missingPermission);
+  }
+  const initialPreviewView =
+    overrides.view === "prefs" || overrides.view === "scope" || overrides.view === "diag"
+      ? overrides.view
+      : "main";
+
   let lastBlurClosedAt = 0;
   let lastTrayBounds: Bounds | null = null;
   let quitting = false;
@@ -60,7 +79,7 @@ export function CueApp() {
 
   const openHubAt = (bounds?: Bounds | null) => {
     if (bounds) lastTrayBounds = bounds;
-    const initialView: PanelView = qaViewOverride ?? "main";
+    const initialView: PanelView = qaViewOverride ?? initialPreviewView;
     panelView.set(initialView);
     const targetSize = computeIslandSize(snapshot(), initialView);
     hubPosition.set(atIcon(bounds ?? lastTrayBounds, targetSize));
@@ -228,7 +247,7 @@ export function CueApp() {
       shadow={true}
       activate={hubActivate()}
       focusable={true}
-      closeOnBlur={true}
+      closeOnBlur={!shouldPinHubWindow(snapshot())}
       closeOnEscape={true}
       open={hubOpen()}
       defaultSize={computeIslandSize(snapshot(), panelView())}

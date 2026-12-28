@@ -1,8 +1,10 @@
 import { Scroll, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import { CueAppDragCapsule } from "../components/PermissionDock";
 import { GroupedBox, Hairline, HealthRow, SubViewNav } from "../components/Primitives";
 import { requestPermission, runPlayground } from "../state/actions";
 import { panelView, playgroundResult, playgroundText, snapshot } from "../state/runtime";
+import { activeMissingPermissionKind, shouldShowPermissionDock } from "../state/selectors";
 import { INTERACTIVE_TRANSITION, useTheme } from "../theme";
 
 /**
@@ -153,6 +155,17 @@ export function DiagnosticsView(props: { onFocusRequest: () => void }) {
             readyText="运行中"
           />
         </GroupedBox>
+
+        {/* Tactile Cue.app drag capsule appears inside Diagnostics whenever Accessibility or Screen Recording needs attention */}
+        {shouldShowPermissionDock(s()) ? (
+          <CueAppDragCapsule
+            testID="diag-permission-drag-capsule"
+            onTap={() => {
+              const kind = activeMissingPermissionKind(s());
+              if (kind) void requestPermission(kind);
+            }}
+          />
+        ) : null}
 
         {/* Desensitized Recent Sessions */}
         {s().recentSessions.length > 0 ? (
