@@ -2,7 +2,7 @@
   "name": "Cue",
   "id": "io.pocketlake.cue",
   "icon": "assets/icons/AppIcon.png",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "build": 1,
   "rust": "ext/cue-native",
   "macos": {
