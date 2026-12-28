@@ -107,10 +107,17 @@ enum AXHelper {
 
     /// Silently enables `AXManualAccessibility = true` on `pid` so Electron/Chromium apps
     /// (such as Orca, VSCode, Slack, Feishu) construct their full AX tree ahead of time.
+    /// Never touches Input Method processes (WeType / 微信输入法) or Cue itself.
     /// Benign errors (like `kAXErrorAttributeUnsupported` on native Cocoa/Chrome) are ignored.
     @discardableResult
-    static func prewarmManualAccessibility(for pid: pid_t, appName: String = "") -> AXError {
+    static func prewarmManualAccessibility(for pid: pid_t, appName: String = "", bundleId: String = "") -> AXError {
         guard pid > 0, pid != getpid() else { return .invalidUIElement }
+        if bundleId.localizedCaseInsensitiveContains("wetype")
+            || weTypeOwnerNames.contains(appName)
+            || appName.localizedCaseInsensitiveContains("WeType")
+            || bundleId == "io.pocketlake.cue" {
+            return .success
+        }
         let appEl = AXUIElementCreateApplication(pid)
         let err = AXUIElementSetAttributeValue(appEl, manualAccessibilityAttr, kCFBooleanTrue)
         if err == .success {

@@ -574,9 +574,449 @@ final class FnSessionWatchdogState: @unchecked Sendable {
     }
 }
 
-/// Coordinates the full Dual-Signal (Mouse btn 3/4 + Fn keyCode 63) lossless observation,
+/// Magic `eventSourceUserData` tag attached to Cue's own synthetic `Fn` (`keyCode 63`) events.
+/// WeType 3.0.5 only bypasses its own `"WTYPE..."` replay tag, so WeType accepts Cue's synthetic
+/// `Fn` events normally while Cue's own `CGEventTap` skips self-echo without double-triggering `fnState`.
+let cueSyntheticFnEventTag: Int64 = 0x4355_455F_5359_4E54 // "CUE_SYNT"
+
+/// Injectable key-synthesis sink for the built-in ERGO M575 3×2 side-button engine.
+protocol MouseButtonActionSink: AnyObject, Sendable {
+    func postKeyTap(keyCode: CGKeyCode, preserveModifiers: Bool, isFunctionKey: Bool, isAutorepeat: Bool)
+    func postFnState(down isDown: Bool)
+}
+
+/// Production macOS HID key-synthesis sink (mirrors proven `m575-voice-helper` / `VoiceMouse --legacy-fn` behavior).
+final class SystemMouseButtonActionSink: MouseButtonActionSink, @unchecked Sendable {
+    private let eventSource = CGEventSource(stateID: .hidSystemState)
+    private let keyCodeFunction: CGKeyCode = 63
+
+    private func currentUserModifiers() -> CGEventFlags {
+        let raw = CGEventSource.flagsState(.combinedSessionState)
+        return raw.intersection([.maskShift, .maskControl, .maskAlternate, .maskCommand])
+    }
+
+    func postKeyTap(keyCode: CGKeyCode, preserveModifiers: Bool, isFunctionKey: Bool, isAutorepeat: Bool) {
+        guard let down = CGEvent(keyboardEventSource: eventSource, virtualKey: keyCode, keyDown: true),
+              let up = CGEvent(keyboardEventSource: eventSource, virtualKey: keyCode, keyDown: false) else {
+            return
+        }
+        var flags: CGEventFlags = preserveModifiers ? currentUserModifiers() : []
+        if isFunctionKey {
+            flags.insert(.maskSecondaryFn)
+        }
+        down.flags = flags
+        up.flags = flags
+        if isAutorepeat {
+            down.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        }
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+    }
+
+    func postFnState(down isDown: Bool) {
+        guard let ev = CGEvent(keyboardEventSource: eventSource, virtualKey: keyCodeFunction, keyDown: isDown) else {
+            return
+        }
+        var flags = currentUserModifiers()
+        if isDown {
+            flags.insert(.maskSecondaryFn)
+        } else {
+            flags.remove(.maskSecondaryFn)
+        }
+        ev.flags = flags
+        ev.setIntegerValueField(.eventSourceUserData, value: cueSyntheticFnEventTag)
+        ev.post(tap: .cghidEventTap)
+    }
+}
+
+/// Built-in ERGO M575 3×2 side-button synthesis engine for standalone `Cue.app`.
+/// - ▲ (`btn 4`): Tap -> Return (36), Hold >= `upHoldFnMs` -> Fn DOWN/UP (63) for WeType + Cue voice commands
+/// - ▼ (`btn 3`): Tap -> Delete (51), Hold >= `downHoldDeleteMs` -> Fast Delete repeat (`deleteRepeatMs`)
+/// - ▲ + ▼ Chord: Tap -> F1 (122), Hold >= `chordHoldEscMs` -> ESC (53)
+/// - Integrates cleanly with `btn 4 + wheel/right-click` magnifier gestures so zero stray Fn or Enter leaks.
+/// - Middle button (`buttonNumber == 2`) NEVER enters this controller.
+final class MouseSideButtonController: @unchecked Sendable {
+    private static let keyCodeReturn: CGKeyCode = 36
+    private static let keyCodeDelete: CGKeyCode = 51
+    private static let keyCodeEscape: CGKeyCode = 53
+    private static let keyCodeF1: CGKeyCode = 122
+
+    private let lock = NSLock()
+    private let timerQueue: DispatchQueue
+    private let actionSink: MouseButtonActionSink
+    private let configProvider: () -> MouseButtonConfig
+
+    var onFnHoldStarted: (() -> Void)?
+    var onFnHoldEnded: ((_ cancelledByGesture: Bool) -> Void)?
+
+    private var isUpPressed = false
+    private var isDownPressed = false
+    private var fnIsActive = false
+    private var deleteRepeatActive = false
+    private var chordActive = false
+    private var chordActionFired = false
+    private var gestureConsumedHold = false
+    private var cycleGeneration: UInt64 = 0
+
+    private var upHoldTimer: DispatchSourceTimer?
+    private var downHoldTimer: DispatchSourceTimer?
+    private var deleteRepeatTimer: DispatchSourceTimer?
+    private var chordHoldTimer: DispatchSourceTimer?
+
+    init(
+        actionSink: MouseButtonActionSink = SystemMouseButtonActionSink(),
+        timerQueue: DispatchQueue = .main,
+        configProvider: @escaping () -> MouseButtonConfig
+    ) {
+        self.actionSink = actionSink
+        self.timerQueue = timerQueue
+        self.configProvider = configProvider
+    }
+
+    var isAnyButtonPressed: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isUpPressed || isDownPressed
+    }
+
+    var isFnHoldActive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return fnIsActive
+    }
+
+    func handleMouseDown(isUpButton: Bool) {
+        let cfg = configProvider()
+        var startChord = false
+        var armUpDelayMs: Int?
+        var armDownDelayMs: Int?
+        var gen: UInt64 = 0
+
+        lock.lock()
+        if isUpButton {
+            guard !isUpPressed else {
+                lock.unlock()
+                return
+            }
+            isUpPressed = true
+            if !isDownPressed {
+                gestureConsumedHold = false
+            }
+            if isDownPressed && !deleteRepeatActive && !fnIsActive && !chordActive {
+                enterChordLocked()
+                startChord = true
+                gen = cycleGeneration
+            } else if !chordActive {
+                cancelUpTimerLocked()
+                armUpDelayMs = max(80, cfg.upHoldFnMs)
+                gen = cycleGeneration
+            }
+        } else {
+            guard !isDownPressed else {
+                lock.unlock()
+                return
+            }
+            isDownPressed = true
+            if isUpPressed && !fnIsActive && !deleteRepeatActive && !chordActive {
+                enterChordLocked()
+                startChord = true
+                gen = cycleGeneration
+            } else if !chordActive && !fnIsActive {
+                cancelDownTimersLocked()
+                armDownDelayMs = max(100, cfg.downHoldDeleteMs)
+                gen = cycleGeneration
+            }
+        }
+
+        if startChord {
+            scheduleChordTimerLocked(delayMs: max(120, cfg.chordHoldEscMs), expectedGen: gen)
+        } else if let ms = armUpDelayMs {
+            scheduleUpHoldTimerLocked(delayMs: ms, expectedGen: gen)
+        } else if let ms = armDownDelayMs {
+            scheduleDownHoldTimerLocked(delayMs: ms, repeatMs: max(25, cfg.deleteRepeatMs), expectedGen: gen)
+        }
+        lock.unlock()
+    }
+
+    func handleMouseUp(isUpButton: Bool) {
+        enum ReleaseAction {
+            case none
+            case tapReturn
+            case tapDelete
+            case tapF1
+            case releaseFn
+        }
+
+        var action: ReleaseAction = .none
+
+        lock.lock()
+        if isUpButton {
+            guard isUpPressed else {
+                lock.unlock()
+                return
+            }
+            isUpPressed = false
+            cancelUpTimerLocked()
+
+            if chordActive {
+                cancelChordTimerLocked()
+                if !chordActionFired {
+                    chordActionFired = true
+                    action = .tapF1
+                }
+            } else if fnIsActive {
+                fnIsActive = false
+                action = .releaseFn
+            } else if !gestureConsumedHold {
+                action = .tapReturn
+            }
+
+            if !isUpPressed && !isDownPressed {
+                chordActive = false
+                chordActionFired = false
+                gestureConsumedHold = false
+            }
+        } else {
+            guard isDownPressed else {
+                lock.unlock()
+                return
+            }
+            isDownPressed = false
+            let wasRepeating = deleteRepeatActive
+            cancelDownTimersLocked()
+
+            if chordActive {
+                cancelChordTimerLocked()
+                if !chordActionFired {
+                    chordActionFired = true
+                    action = .tapF1
+                }
+            } else if wasRepeating {
+                action = .none
+            } else if !fnIsActive {
+                action = .tapDelete
+            }
+
+            if !isUpPressed && !isDownPressed {
+                chordActive = false
+                chordActionFired = false
+                gestureConsumedHold = false
+            }
+        }
+        lock.unlock()
+
+        switch action {
+        case .none:
+            break
+        case .tapReturn:
+            actionSink.postKeyTap(keyCode: Self.keyCodeReturn, preserveModifiers: true, isFunctionKey: false, isAutorepeat: false)
+        case .tapDelete:
+            actionSink.postKeyTap(keyCode: Self.keyCodeDelete, preserveModifiers: true, isFunctionKey: false, isAutorepeat: false)
+        case .tapF1:
+            actionSink.postKeyTap(keyCode: Self.keyCodeF1, preserveModifiers: true, isFunctionKey: true, isAutorepeat: false)
+        case .releaseFn:
+            actionSink.postFnState(down: false)
+            onFnHoldEnded?(false)
+        }
+    }
+
+    /// Cancels a pending `btn 4 -> Fn` hold (or releases an active synthetic `Fn`) when the user pivots
+    /// into a `btn 4 + scrollWheel` or `btn 4 + rightClick` magnifier gesture, and suppresses Tap Enter on release.
+    func cancelActiveHoldForGesture() {
+        var shouldReleaseFn = false
+        lock.lock()
+        if isUpPressed {
+            gestureConsumedHold = true
+            cancelUpTimerLocked()
+            if fnIsActive {
+                fnIsActive = false
+                shouldReleaseFn = true
+            }
+        }
+        lock.unlock()
+
+        if shouldReleaseFn {
+            actionSink.postFnState(down: false)
+            onFnHoldEnded?(true)
+        }
+    }
+
+    func resetAll(reason: String) {
+        var shouldReleaseFn = false
+        lock.lock()
+        cycleGeneration &+= 1
+        cancelUpTimerLocked()
+        cancelDownTimersLocked()
+        cancelChordTimerLocked()
+        if fnIsActive {
+            fnIsActive = false
+            shouldReleaseFn = true
+        }
+        isUpPressed = false
+        isDownPressed = false
+        chordActive = false
+        chordActionFired = false
+        gestureConsumedHold = false
+        lock.unlock()
+
+        if shouldReleaseFn {
+            actionSink.postFnState(down: false)
+            onFnHoldEnded?(true)
+            SidecarLogger.shared.warn("Released active synthetic Fn on MouseSideButtonController reset (\(reason))")
+        }
+    }
+
+    // MARK: - Private Timers (must be called under `lock`)
+
+    private func enterChordLocked() {
+        cancelUpTimerLocked()
+        cancelDownTimersLocked()
+        cancelChordTimerLocked()
+        chordActive = true
+        chordActionFired = false
+    }
+
+    private func cancelUpTimerLocked() {
+        upHoldTimer?.cancel()
+        upHoldTimer = nil
+    }
+
+    private func cancelDownTimersLocked() {
+        downHoldTimer?.cancel()
+        downHoldTimer = nil
+        deleteRepeatTimer?.cancel()
+        deleteRepeatTimer = nil
+        deleteRepeatActive = false
+    }
+
+    private func cancelChordTimerLocked() {
+        chordHoldTimer?.cancel()
+        chordHoldTimer = nil
+    }
+
+    private func scheduleUpHoldTimerLocked(delayMs: Int, expectedGen: UInt64) {
+        cancelUpTimerLocked()
+        let timer = DispatchSource.makeTimerSource(queue: timerQueue)
+        timer.schedule(deadline: .now() + .milliseconds(delayMs))
+        timer.setEventHandler { [weak self] in
+            guard let self = self else { return }
+            var shouldFireFn = false
+            self.lock.lock()
+            self.upHoldTimer = nil
+            if self.cycleGeneration == expectedGen
+                && self.isUpPressed
+                && !self.isDownPressed
+                && !self.chordActive
+                && !self.gestureConsumedHold
+                && !self.fnIsActive {
+                self.fnIsActive = true
+                shouldFireFn = true
+            }
+            self.lock.unlock()
+
+            if shouldFireFn {
+                self.onFnHoldStarted?()
+                self.actionSink.postFnState(down: true)
+            }
+        }
+        upHoldTimer = timer
+        timer.resume()
+    }
+
+    private func scheduleDownHoldTimerLocked(delayMs: Int, repeatMs: Int, expectedGen: UInt64) {
+        cancelDownTimersLocked()
+        let timer = DispatchSource.makeTimerSource(queue: timerQueue)
+        timer.schedule(deadline: .now() + .milliseconds(delayMs))
+        timer.setEventHandler { [weak self] in
+            guard let self = self else { return }
+            var shouldStart = false
+            self.lock.lock()
+            self.downHoldTimer = nil
+            if self.cycleGeneration == expectedGen
+                && self.isDownPressed
+                && !self.isUpPressed
+                && !self.chordActive {
+                self.deleteRepeatActive = true
+                shouldStart = true
+                let rep = DispatchSource.makeTimerSource(queue: self.timerQueue)
+                rep.schedule(deadline: .now() + .milliseconds(repeatMs), repeating: .milliseconds(repeatMs))
+                rep.setEventHandler { [weak self] in
+                    guard let self = self else { return }
+                    self.lock.lock()
+                    let active = (self.cycleGeneration == expectedGen) && self.isDownPressed && self.deleteRepeatActive
+                    self.lock.unlock()
+                    if active {
+                        self.actionSink.postKeyTap(keyCode: Self.keyCodeDelete, preserveModifiers: true, isFunctionKey: false, isAutorepeat: true)
+                    }
+                }
+                self.deleteRepeatTimer = rep
+                rep.resume()
+            }
+            self.lock.unlock()
+
+            if shouldStart {
+                self.actionSink.postKeyTap(keyCode: Self.keyCodeDelete, preserveModifiers: true, isFunctionKey: false, isAutorepeat: false)
+            }
+        }
+        downHoldTimer = timer
+        timer.resume()
+    }
+
+    private func scheduleChordTimerLocked(delayMs: Int, expectedGen: UInt64) {
+        cancelChordTimerLocked()
+        let timer = DispatchSource.makeTimerSource(queue: timerQueue)
+        timer.schedule(deadline: .now() + .milliseconds(delayMs))
+        timer.setEventHandler { [weak self] in
+            guard let self = self else { return }
+            var shouldFireEsc = false
+            self.lock.lock()
+            self.chordHoldTimer = nil
+            if self.cycleGeneration == expectedGen
+                && self.chordActive
+                && !self.chordActionFired
+                && self.isUpPressed
+                && self.isDownPressed {
+                self.chordActionFired = true
+                shouldFireEsc = true
+            }
+            self.lock.unlock()
+
+            if shouldFireEsc {
+                self.actionSink.postKeyTap(keyCode: Self.keyCodeEscape, preserveModifiers: true, isFunctionKey: false, isAutorepeat: false)
+            }
+        }
+        chordHoldTimer = timer
+        timer.resume()
+    }
+}
+
+/// Coordinates the full Dual-Signal (Mouse btn 3/4 + Fn keyCode 63) observation & built-in 3×2 synthesis,
 /// neural classification, preview/live execution, and real-time telemetry streaming to the NSH Workbench.
 final class SidecarCoordinator: @unchecked Sendable {
+    /// Event types subscribed by Cue's `CGEventTap`.
+    /// CRITICAL (WeType 3.0.5 coexistence): MUST NOT include `.flagsChanged` (`1 << 12 = 0x1000`)!
+    /// WeType's `ShortcutKeyMonitor.checkForFlagsChangedCompetitors` scans `CGGetEventTapList()` for any
+    /// non-WeType EventTap containing `.flagsChanged` and triggers competitor priority wars & conflict UI.
+    static let eventTapEventTypes: [CGEventType] = [
+        .keyDown,
+        .keyUp,
+        .leftMouseDown,
+        .leftMouseUp,
+        .mouseMoved,
+        .leftMouseDragged,
+        .rightMouseDragged,
+        .otherMouseDragged,
+        .rightMouseDown,
+        .rightMouseUp,
+        .otherMouseDown,
+        .otherMouseUp,
+        .scrollWheel,
+    ]
+
+    static let eventTapMask: CGEventMask = eventTapEventTypes.reduce(0) { acc, eventType in
+        acc | (CGEventMask(1) << CGEventMask(eventType.rawValue))
+    }
+
     private let configLock = NSLock()
     private var config: SidecarConfig
     private let configPath: String
@@ -589,6 +1029,15 @@ final class SidecarCoordinator: @unchecked Sendable {
     private let clipboard: PasteboardControlling
     private let rewriter: PostCommitRewriter
     private let hud: HudOverlayController
+    private let isExternalMouseDaemonActiveProvider: () -> Bool
+    private let hidFnFlagProvider: () -> Bool
+    private lazy var mouseButtonController = MouseSideButtonController(
+        actionSink: mouseActionSink,
+        configProvider: { [weak self] in self?.currentConfig().mouse ?? MouseButtonConfig() }
+    )
+    private let mouseActionSink: MouseButtonActionSink
+    private var owningSideButtonCycle = false
+    private var flagsGlobalMonitor: Any?
 
     private let sessionLock = NSLock()
     private let workQueue = DispatchQueue(label: "io.pocketlake.cue.sidecar.worker", qos: .userInteractive)
@@ -661,7 +1110,10 @@ final class SidecarCoordinator: @unchecked Sendable {
         modelError: String? = nil,
         configPath: String = SidecarConfig.defaultPath,
         rightPathASR: RightPathASRControlling = RightPathASR(),
-        enforceL1Disabled: Bool = false
+        enforceL1Disabled: Bool = false,
+        mouseActionSink: MouseButtonActionSink = SystemMouseButtonActionSink(),
+        isExternalMouseDaemonActiveProvider: @escaping () -> Bool = { HardwareProbe.probeLegacyDaemon().running },
+        hidFnFlagProvider: @escaping () -> Bool = { CGEventSource.flagsState(.hidSystemState).contains(.maskSecondaryFn) }
     ) {
         var effectiveConfig = config
         if enforceL1Disabled {
@@ -706,7 +1158,32 @@ final class SidecarCoordinator: @unchecked Sendable {
             postBackspaceSettleMs: effectiveConfig.postBackspaceSettleMs
         )
         self.hud = HudOverlayController()
+        self.mouseActionSink = mouseActionSink
+        self.isExternalMouseDaemonActiveProvider = isExternalMouseDaemonActiveProvider
+        self.hidFnFlagProvider = hidFnFlagProvider
         self.grayZoneEntries = Self.loadGrayZoneLog()
+
+        self.mouseButtonController.onFnHoldStarted = { [weak self] in
+            guard let self = self else { return }
+            self.updateFnKeyTelemetry(isDown: true)
+            guard !self.wheelGestureState.wasWheelUsedInCurrentHold else { return }
+            if let newId = self.fnState.handleFnDown() {
+                SidecarLogger.shared.info(
+                    "[Session #\(newId)] Synthesized Mouse ▲ hold (>=\(self.currentConfig().mouse.upHoldFnMs)ms) -> Fn DOWN"
+                )
+                self.onSessionDown(sessionId: newId, triggerSource: "mouse_up_hold")
+            }
+        }
+        self.mouseButtonController.onFnHoldEnded = { [weak self] cancelledByGesture in
+            guard let self = self else { return }
+            self.updateFnKeyTelemetry(isDown: false)
+            if let endedId = self.fnState.handleFnUp() {
+                SidecarLogger.shared.info(
+                    "[Session #\(endedId)] Synthesized Mouse ▲ UP -> Fn UP (gestureCancelled=\(cancelledByGesture))"
+                )
+                self.onSessionUp(sessionId: endedId, wheelGestureUsedHint: cancelledByGesture)
+            }
+        }
     }
 
     // MARK: - Live Config Access & Persistence
@@ -977,29 +1454,12 @@ final class SidecarCoordinator: @unchecked Sendable {
     func start() -> Bool {
         if eventTap != nil { return true }
 
-        // Install `.defaultTap` CGEventTap with 100% lossless pass-through (`return Unmanaged.passUnretained(event)`)
-        // Listens to BOTH mouse side buttons (`otherMouseDown` / `otherMouseUp`, btn 3 & 4)
-        // AND keyboard/synthetic `Fn` (`flagsChanged` / `keyDown` / `keyUp`, keyCode == 63).
+        // Install `.defaultTap` CGEventTap WITHOUT `.flagsChanged` (`0x1000`) so WeType 3.0.5's
+        // `ShortcutKeyMonitor.checkForFlagsChangedCompetitors` NEVER flags Cue as a competitor.
+        // Physical Fn modifier edges are observed passively via `NSEvent.addGlobalMonitorForEvents(.flagsChanged)`
+        // (which does NOT register a CGEventTap in `CGGetEventTapList`) plus `CGEventSource.flagsState(.hidSystemState)`.
         // Middle button (`buttonNumber == 2`) is passed through immediately on line 1 with zero work!
-        let eventTypes: [CGEventType] = [
-            .flagsChanged,
-            .keyDown,
-            .keyUp,
-            .leftMouseDown,
-            .leftMouseUp,
-            .mouseMoved,
-            .leftMouseDragged,
-            .rightMouseDragged,
-            .otherMouseDragged,
-            .rightMouseDown,
-            .rightMouseUp,
-            .otherMouseDown,
-            .otherMouseUp,
-            .scrollWheel,
-        ]
-        let mask: CGEventMask = eventTypes.reduce(0) { acc, eventType in
-            acc | (CGEventMask(1) << CGEventMask(eventType.rawValue))
-        }
+        let mask = Self.eventTapMask
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
 
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
@@ -1023,12 +1483,13 @@ final class SidecarCoordinator: @unchecked Sendable {
             return false
         }
 
-        // Pre-warm current frontmost application immediately
+        // Pre-warm current frontmost application immediately (never touches WeType or Cue)
         if let front = NSWorkspace.shared.frontmostApplication {
             let pid = front.processIdentifier
             let name = front.localizedName ?? ""
+            let bundleId = front.bundleIdentifier ?? ""
             prewarmQueue.async {
-                AXHelper.prewarmManualAccessibility(for: pid, appName: name)
+                AXHelper.prewarmManualAccessibility(for: pid, appName: name, bundleId: bundleId)
             }
         }
 
@@ -1041,9 +1502,16 @@ final class SidecarCoordinator: @unchecked Sendable {
                 guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
                 let pid = app.processIdentifier
                 let name = app.localizedName ?? ""
+                let bundleId = app.bundleIdentifier ?? ""
                 self?.prewarmQueue.async {
-                    AXHelper.prewarmManualAccessibility(for: pid, appName: name)
+                    AXHelper.prewarmManualAccessibility(for: pid, appName: name, bundleId: bundleId)
                 }
+            }
+        }
+
+        if flagsGlobalMonitor == nil {
+            flagsGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] nsEvent in
+                self?.handleGlobalFlagsChanged(nsEvent)
             }
         }
 
@@ -1057,8 +1525,10 @@ final class SidecarCoordinator: @unchecked Sendable {
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
 
+        let externalDaemon = isExternalMouseDaemonActiveProvider()
         SidecarLogger.shared.info(
-            "SidecarCoordinator active (defaultTap on cgSessionEventTap: btn 3/4 + keyCode=63 + Fn-wheel magnifier; btn 2 & plain scroll untouched; mode=\(currentConfig().executionMode.rawValue))"
+            "SidecarCoordinator active (WeType-safe CGEventTap without flagsChanged: btn 3/4 + Fn-wheel magnifier; " +
+            "builtinMouseSynth=\(!externalDaemon); btn 2 & plain scroll untouched; mode=\(currentConfig().executionMode.rawValue))"
         )
         return true
     }
@@ -1066,8 +1536,14 @@ final class SidecarCoordinator: @unchecked Sendable {
     func stop() {
         stopKeyTicker()
         cancelUpHoldTimer()
+        mouseButtonController.resetAll(reason: "coordinator_stop")
+        owningSideButtonCycle = false
         wheelGestureState.resetAll()
         fnState.resetAll(reason: "coordinator_stop")
+        if let monitor = flagsGlobalMonitor {
+            NSEvent.removeMonitor(monitor)
+            flagsGlobalMonitor = nil
+        }
         if let obs = workspaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
             workspaceObserver = nil
@@ -1113,11 +1589,14 @@ final class SidecarCoordinator: @unchecked Sendable {
 
     // MARK: - Event Tap Callback (Dual-Signal: Mouse btn 3/4 + Fn 63 + Fn-Wheel Magnifier)
 
-    /// Returns `true` when the event should be consumed (ONLY for Fn/btn4 + scrollWheel, Fn/btn4 + right-click dismiss,
-    /// conditional ESC dismiss while magnifier or expanded panel is open, and suppressed Tap Enter).
+    /// Returns `true` when the event should be consumed (standalone mouse side buttons 3/4,
+    /// Fn/btn4 + scrollWheel, Fn/btn4 + right-click dismiss, conditional ESC dismiss while magnifier
+    /// or expanded panel is open, and suppressed Tap Enter).
     func handleTapEvent(type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             SidecarLogger.shared.warn("CGEventTap disabled (\(type.rawValue)); resetting state and re-enabling...")
+            mouseButtonController.resetAll(reason: "tap_disabled_\(type.rawValue)")
+            owningSideButtonCycle = false
             wheelGestureState.resetAll()
             fnState.resetAll(reason: "tap_disabled_\(type.rawValue)")
             resetKeyTelemetry(reason: "Tap 重置")
@@ -1127,10 +1606,24 @@ final class SidecarCoordinator: @unchecked Sendable {
             return false
         }
 
-        // 0A. High-frequency zero-lag pointer & click interaction sync (always 100% passthrough; zero work when magnifier is off!)
-        if type == .mouseMoved || type == .leftMouseDragged || type == .rightMouseDragged || type == .otherMouseDragged {
+        // 0A. High-frequency zero-lag pointer & click interaction sync (zero work when magnifier is off!)
+        if type == .mouseMoved || type == .leftMouseDragged || type == .rightMouseDragged {
             if isMagnifierEnabledProvider?() == true {
                 onCursorQuartzLocation?(event.location)
+            }
+            return false
+        }
+
+        if type == .otherMouseDragged {
+            if isMagnifierEnabledProvider?() == true {
+                onCursorQuartzLocation?(event.location)
+            }
+            let cfg = currentConfig()
+            let btn = event.getIntegerValueField(.mouseEventButtonNumber)
+            let upBtn: Int64 = cfg.mouse.swapButtons ? 3 : 4
+            let downBtn: Int64 = cfg.mouse.swapButtons ? 4 : 3
+            if (btn == upBtn || btn == downBtn) && owningSideButtonCycle {
+                return true
             }
             return false
         }
@@ -1146,7 +1639,7 @@ final class SidecarCoordinator: @unchecked Sendable {
         // Swallows BOTH rightMouseDown and matching rightMouseUp so no context menu pops up!
         if type == .rightMouseDown || type == .rightMouseUp {
             let isDown = (type == .rightMouseDown)
-            let hasFnFlag = event.flags.contains(.maskSecondaryFn)
+            let hasFnFlag = event.flags.contains(.maskSecondaryFn) || hidFnFlagProvider()
             let magEnabled = isMagnifierEnabledProvider?() ?? false
             let decision = wheelGestureState.handleRightMouseButton(
                 isDown: isDown,
@@ -1156,6 +1649,7 @@ final class SidecarCoordinator: @unchecked Sendable {
             if decision.triggeredFirstGestureInHold {
                 markActiveSessionsWheelGestureUsed()
                 cancelUpHoldTimer()
+                mouseButtonController.cancelActiveHoldForGesture()
                 rightPathASR.cancelAllSessions()
                 DispatchQueue.main.async { [weak self] in
                     self?.onVoiceActivityChanged?(false, nil)
@@ -1173,7 +1667,7 @@ final class SidecarCoordinator: @unchecked Sendable {
         // 0C. Zero-click Fn / mouse btn 4 + scroll wheel magnifier control (swallows wheel event only while held)
         if type == .scrollWheel {
             let magEnabled = isMagnifierEnabledProvider?() ?? false
-            let hasFnFlag = event.flags.contains(.maskSecondaryFn)
+            let hasFnFlag = event.flags.contains(.maskSecondaryFn) || hidFnFlagProvider()
             let isFnWheelCandidate = (onFnScrollWheel != nil) && (wheelGestureState.isHoldActive || hasFnFlag)
             if magEnabled {
                 if isFnWheelCandidate {
@@ -1207,6 +1701,7 @@ final class SidecarCoordinator: @unchecked Sendable {
             if decision.triggeredFirstWheelInHold {
                 markActiveSessionsWheelGestureUsed()
                 cancelUpHoldTimer()
+                mouseButtonController.cancelActiveHoldForGesture()
                 rightPathASR.cancelAllSessions()
                 DispatchQueue.main.async { [weak self] in
                     self?.onVoiceActivityChanged?(false, nil)
@@ -1229,6 +1724,10 @@ final class SidecarCoordinator: @unchecked Sendable {
         }
 
         // 1. Handle ERGO M575 side buttons (btn 3 & btn 4; btn 2 already bypassed at callback entry!)
+        //    When no external legacy mouse daemon holds `/tmp/m575-voice-helper.lock`, Cue owns and
+        //    synthesizes all 3×2 mouse actions (Hold ▲ -> Fn, Tap ▲ -> Enter, Tap/Hold ▼ -> Delete,
+        //    Chord ▲+▼ -> F1/ESC) and consumes the raw side-button events so browsers never navigate Back/Forward.
+        //    When an external legacy daemon IS active, Cue yields cleanly with 100% lossless passthrough.
         if type == .otherMouseDown || type == .otherMouseUp {
             let cfg = currentConfig()
             let btn = event.getIntegerValueField(.mouseEventButtonNumber)
@@ -1237,7 +1736,30 @@ final class SidecarCoordinator: @unchecked Sendable {
             guard btn == upBtn || btn == downBtn else { return false }
 
             let isDown = (type == .otherMouseDown)
-            handleSideButtonEdge(isUpButton: btn == upBtn, isDown: isDown, config: cfg)
+            let isUpBtn = (btn == upBtn)
+            if isDown && !mouseButtonController.isAnyButtonPressed {
+                telemetryLock.lock()
+                let idle = !keyState.upPressed && !keyState.downPressed
+                telemetryLock.unlock()
+                if idle {
+                    owningSideButtonCycle = !isExternalMouseDaemonActiveProvider()
+                }
+            }
+            let ownSynthesis = owningSideButtonCycle
+
+            handleSideButtonEdge(isUpButton: isUpBtn, isDown: isDown, config: cfg, synthesizeLocally: ownSynthesis)
+
+            if ownSynthesis {
+                if isDown {
+                    mouseButtonController.handleMouseDown(isUpButton: isUpBtn)
+                } else {
+                    mouseButtonController.handleMouseUp(isUpButton: isUpBtn)
+                    if !mouseButtonController.isAnyButtonPressed {
+                        owningSideButtonCycle = false
+                    }
+                }
+                return true
+            }
             return false
         }
 
@@ -1283,13 +1805,18 @@ final class SidecarCoordinator: @unchecked Sendable {
             }
         }
 
-        // 3. Handle physical or PID 49284 synthetic Fn (keyCode == 63)
+        // 3. Handle physical or external synthetic Fn (keyCode == 63)
         guard type == .flagsChanged || type == .keyDown || type == .keyUp else { return false }
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
         if keyCode != 63 {
             if type == .flagsChanged {
                 wheelGestureState.syncFnFlagIfImplicit(event.flags.contains(.maskSecondaryFn))
             }
+            return false
+        }
+
+        // Ignore Cue's own synthesized Fn echo so it flows straight to WeType without double-triggering `fnState`.
+        if event.getIntegerValueField(.eventSourceUserData) == cueSyntheticFnEventTag {
             return false
         }
 
@@ -1305,6 +1832,26 @@ final class SidecarCoordinator: @unchecked Sendable {
             return false
         }
 
+        processExternalFnEdge(isDownEdge: isDownEdge, eventTypeRaw: type.rawValue, rawFlags: event.flags.rawValue)
+        return false
+    }
+
+    /// Passive global `NSEvent` `.flagsChanged` observer (never registers a `CGEventTap` in `CGGetEventTapList`).
+    private func handleGlobalFlagsChanged(_ nsEvent: NSEvent) {
+        let keyCode = Int64(nsEvent.keyCode)
+        let hasFn = nsEvent.modifierFlags.contains(.function)
+        if keyCode != 63 {
+            wheelGestureState.syncFnFlagIfImplicit(hasFn)
+            return
+        }
+        processExternalFnEdge(
+            isDownEdge: hasFn,
+            eventTypeRaw: CGEventType.flagsChanged.rawValue,
+            rawFlags: UInt64(nsEvent.modifierFlags.rawValue)
+        )
+    }
+
+    private func processExternalFnEdge(isDownEdge: Bool, eventTypeRaw: UInt32, rawFlags: UInt64) {
         let wheelUsedBeforeFnEdge = wheelGestureState.wasWheelUsedInCurrentHold
         wheelGestureState.setFnKeyDown(isDownEdge)
         updateFnKeyTelemetry(isDown: isDownEdge)
@@ -1313,19 +1860,18 @@ final class SidecarCoordinator: @unchecked Sendable {
             // If user already triggered btn 4 + wheel during this hold, do not open a voice session.
             if !wheelUsedBeforeFnEdge, let newId = fnState.handleFnDown() {
                 SidecarLogger.shared.info(
-                    String(format: "[Session #%llu] Captured Fn DOWN (type=%u keyCode=63 flags=0x%llx)", newId, type.rawValue, event.flags.rawValue)
+                    String(format: "[Session #%llu] Captured Fn DOWN (type=%u keyCode=63 flags=0x%llx)", newId, eventTypeRaw, rawFlags)
                 )
                 onSessionDown(sessionId: newId, triggerSource: "fn_key_63")
             }
         } else {
             if let endedId = fnState.handleFnUp() {
                 SidecarLogger.shared.info(
-                    String(format: "[Session #%llu] Captured Fn UP (type=%u keyCode=63 flags=0x%llx)", endedId, type.rawValue, event.flags.rawValue)
+                    String(format: "[Session #%llu] Captured Fn UP (type=%u keyCode=63 flags=0x%llx)", endedId, eventTypeRaw, rawFlags)
                 )
                 onSessionUp(sessionId: endedId, wheelGestureUsedHint: wheelUsedBeforeFnEdge)
             }
         }
-        return false
     }
 
     private func markActiveSessionsWheelGestureUsed() {
@@ -1336,7 +1882,12 @@ final class SidecarCoordinator: @unchecked Sendable {
         sessionLock.unlock()
     }
 
-    private func handleSideButtonEdge(isUpButton: Bool, isDown: Bool, config: SidecarConfig) {
+    private func handleSideButtonEdge(
+        isUpButton: Bool,
+        isDown: Bool,
+        config: SidecarConfig,
+        synthesizeLocally: Bool
+    ) {
         let now = ProcessInfo.processInfo.systemUptime
         var snapshotToBroadcast: KeyTelemetryState
 
@@ -1395,8 +1946,15 @@ final class SidecarCoordinator: @unchecked Sendable {
         }
         onKeyStateChanged?(snapshotToBroadcast)
 
-        // Fallback trigger for mouse ▲ hold >= upHoldFnMs:
-        // Ensures 100% session capture even if PID 49284 synthetic Fn was posted below session tap!
+        // When Cue owns local synthesis, `mouseButtonController` drives Fn DOWN/UP + session edges directly.
+        if synthesizeLocally {
+            cancelUpHoldTimer()
+            return
+        }
+
+        // External legacy daemon coexistence mode:
+        // Fallback trigger for mouse ▲ hold >= upHoldFnMs so session capture stays 100% reliable
+        // even if the external daemon's synthetic Fn was posted below our session tap.
         if isUpButton {
             if isDown {
                 if !chordNow {
