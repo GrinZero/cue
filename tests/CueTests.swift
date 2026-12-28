@@ -708,7 +708,14 @@ private func testCoordinatorEscapeCGEventIntegration(rootDir: String) {
     let tmpCfgPath = NSTemporaryDirectory() + "cue-esc-test-\(UUID().uuidString).json"
     defer { try? FileManager.default.removeItem(atPath: tmpCfgPath) }
 
-    let coord = SidecarCoordinator(config: SidecarConfig(), model: model, modelPath: modelPath, configPath: tmpCfgPath)
+    let coord = SidecarCoordinator(
+        config: SidecarConfig(),
+        model: model,
+        modelPath: modelPath,
+        configPath: tmpCfgPath,
+        isExternalMouseDaemonActiveProvider: { true },
+        hidFnFlagProvider: { false }
+    )
 
     // Simulated thread-safe magnifier config (mirrors BoundlessMagnifierEngine quickCancelFromEventTap)
     var magCfg = MagnifierConfig()
@@ -1668,6 +1675,96 @@ private func testMagnifierFeatureDisableTeardownAndPersistence(rootDir: String) 
     }
 }
 
+private final class RecordingCueMouseActionSink: MouseButtonActionSink, @unchecked Sendable {
+    private let lock = NSLock()
+    private(set) var keyTaps: [(keyCode: CGKeyCode, isFunctionKey: Bool, isAutorepeat: Bool)] = []
+    private(set) var fnStates: [Bool] = []
+
+    func postKeyTap(keyCode: CGKeyCode, preserveModifiers: Bool, isFunctionKey: Bool, isAutorepeat: Bool) {
+        lock.lock()
+        keyTaps.append((keyCode, isFunctionKey, isAutorepeat))
+        lock.unlock()
+    }
+
+    func postFnState(down isDown: Bool) {
+        lock.lock()
+        fnStates.append(isDown)
+        lock.unlock()
+    }
+
+    func snapshot() -> (taps: [(keyCode: CGKeyCode, isFunctionKey: Bool, isAutorepeat: Bool)], fn: [Bool]) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (keyTaps, fnStates)
+    }
+}
+
+private func testWeTypeCoexistenceAndStandaloneMouseSynthesis() {
+    print("--- [16] Testing WeType 3.0.5 Coexistence (Zero flagsChanged Tap) & Standalone Mouse 3x2 Synthesis ---")
+
+    // 1. Iron invariant: CGEventTap mask MUST NOT include `.flagsChanged` (0x1000) so WeType 3.0.5
+    //    `ShortcutKeyMonitor.checkForFlagsChangedCompetitors` NEVER flags Cue as a competitor!
+    let flagsChangedBit = CGEventMask(1) << CGEventMask(CGEventType.flagsChanged.rawValue)
+    checkEqual(
+        SidecarCoordinator.eventTapMask & flagsChangedBit,
+        0,
+        "CGEventTap mask excludes .flagsChanged (prevents WeType 3.0.5 competitor conflict)"
+    )
+    check(
+        (SidecarCoordinator.eventTapMask & (CGEventMask(1) << CGEventMask(CGEventType.otherMouseDown.rawValue))) != 0,
+        "CGEventTap mask still includes otherMouseDown for ERGO M575 side buttons"
+    )
+
+    // 2. Standalone Cue (external m575-voice-helper NOT running) owns btn 3/4 and synthesizes Fn/Enter/Delete/F1/ESC
+    let sink = RecordingCueMouseActionSink()
+    var cfg = SidecarConfig()
+    cfg.mouse.upHoldFnMs = 120
+    cfg.mouse.downHoldDeleteMs = 150
+    cfg.mouse.chordHoldEscMs = 150
+
+    let coord = SidecarCoordinator(
+        config: cfg,
+        model: nil,
+        enforceL1Disabled: true,
+        mouseActionSink: sink,
+        isExternalMouseDaemonActiveProvider: { false },
+        hidFnFlagProvider: { false }
+    )
+
+    // Tap ▲ (btn 4) -> consumed + emits Return (36)
+    checkEqual(coord.handleTapEvent(type: .otherMouseDown, event: makeSideMouseEvent(button: 4, down: true)), true, "standalone btn 4 down consumed")
+    checkEqual(coord.handleTapEvent(type: .otherMouseDragged, event: makeSideMouseEvent(button: 4, down: true)), true, "standalone btn 4 drag consumed")
+    checkEqual(coord.handleTapEvent(type: .otherMouseUp, event: makeSideMouseEvent(button: 4, down: false)), true, "standalone btn 4 up consumed")
+    let afterTapUp = sink.snapshot()
+    checkEqual(afterTapUp.taps.map { $0.keyCode }, [36], "standalone Tap ▲ emits Return (36)")
+    checkEqual(afterTapUp.fn, [], "standalone Tap ▲ emits zero Fn")
+
+    // Hold ▲ -> emits Fn DOWN (63) after upHoldFnMs, then Fn UP (63) on release
+    checkEqual(coord.handleTapEvent(type: .otherMouseDown, event: makeSideMouseEvent(button: 4, down: true)), true, "standalone hold btn 4 down consumed")
+    RunLoop.current.run(until: Date().addingTimeInterval(0.18))
+    checkEqual(sink.snapshot().fn, [true], "standalone Hold ▲ synthesizes Fn DOWN for WeType")
+
+    // Echo of Cue's own synthetic Fn passes through to WeType without duplicating session
+    let synthFnDown = CGEvent(keyboardEventSource: nil, virtualKey: 63, keyDown: true)!
+    synthFnDown.flags = [.maskSecondaryFn]
+    synthFnDown.setIntegerValueField(.eventSourceUserData, value: cueSyntheticFnEventTag)
+    checkEqual(coord.handleTapEvent(type: .keyDown, event: synthFnDown), false, "Cue own synthetic Fn DOWN passes straight through to WeType")
+
+    checkEqual(coord.handleTapEvent(type: .otherMouseUp, event: makeSideMouseEvent(button: 4, down: false)), true, "standalone hold btn 4 up consumed")
+    checkEqual(sink.snapshot().fn, [true, false], "standalone Release ▲ synthesizes Fn UP for WeType")
+
+    // 3. Middle button (btn 2) MUST STILL pass through untouched on line 1 even in standalone mode!
+    let selfPtr = Unmanaged.passUnretained(coord).toOpaque()
+    for evType: CGEventType in [.otherMouseDown, .otherMouseDragged, .otherMouseUp] {
+        let midEv = CGEvent(mouseEventSource: nil, mouseType: evType, mouseCursorPosition: .zero, mouseButton: .center)!
+        midEv.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+        let res = SidecarCoordinator.dispatchOuterEventTap(type: evType, event: midEv, userInfo: selfPtr)
+        check(res?.takeUnretainedValue() === midEv, "standalone mode preserves line-1 middle button passthrough (\(evType.rawValue))")
+    }
+
+    coord.stop()
+}
+
 @main
 enum CueTestRunner {
     static func main() {
@@ -1688,6 +1785,7 @@ enum CueTestRunner {
         testDetachedLaunchAndDiagnosticLogger(rootDir: rootDir)
         testCueRuntimeVoicePacksAndGlobalASR(rootDir: rootDir)
         testMagnifierFeatureDisableTeardownAndPersistence(rootDir: rootDir)
+        testWeTypeCoexistenceAndStandaloneMouseSynthesis()
 
         print("\n=== CueTests Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 { exit(1) }

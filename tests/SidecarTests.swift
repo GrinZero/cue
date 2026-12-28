@@ -1151,6 +1151,233 @@ private func testExtendedSystemVoiceIntentsAndPacks() {
     }
 }
 
+// MARK: - 9. WeType 3.0.5 Coexistence & Built-in 3×2 Mouse Side-Button Engine Tests
+
+private final class MockMouseActionSink: MouseButtonActionSink, @unchecked Sendable {
+    struct TapEvent: Equatable {
+        let keyCode: CGKeyCode
+        let preserveModifiers: Bool
+        let isFunctionKey: Bool
+        let isAutorepeat: Bool
+    }
+
+    private let lock = NSLock()
+    private(set) var taps: [TapEvent] = []
+    private(set) var fnStates: [Bool] = []
+
+    func postKeyTap(keyCode: CGKeyCode, preserveModifiers: Bool, isFunctionKey: Bool, isAutorepeat: Bool) {
+        lock.lock()
+        taps.append(TapEvent(
+            keyCode: keyCode,
+            preserveModifiers: preserveModifiers,
+            isFunctionKey: isFunctionKey,
+            isAutorepeat: isAutorepeat
+        ))
+        lock.unlock()
+    }
+
+    func postFnState(down isDown: Bool) {
+        lock.lock()
+        fnStates.append(isDown)
+        lock.unlock()
+    }
+
+    func snapshot() -> (taps: [TapEvent], fnStates: [Bool]) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (taps, fnStates)
+    }
+
+    func clear() {
+        lock.lock()
+        taps.removeAll()
+        fnStates.removeAll()
+        lock.unlock()
+    }
+}
+
+private func testWeTypeCoexistenceAndMouseSideButtonEngine() {
+    print("--- [9/9] Testing WeType 3.0.5 Coexistence & Built-in 3x2 Mouse Side-Button Engine ---")
+
+    // 1. CGEventTap mask MUST NOT include `.flagsChanged` (0x1000)
+    let flagsMask = CGEventMask(1) << CGEventMask(CGEventType.flagsChanged.rawValue)
+    checkEqual(
+        SidecarCoordinator.eventTapMask & flagsMask,
+        0,
+        "SidecarCoordinator.eventTapMask omits .flagsChanged so WeType 3.0.5 never triggers competitor conflict"
+    )
+
+    // 2. HardwareProbe.probeLegacyDaemon requires an actively flock-held lock file (stale PID files return false!)
+    do {
+        let tmpLock = NSTemporaryDirectory() + "cue-stale-lock-\(UUID().uuidString).lock"
+        defer { try? FileManager.default.removeItem(atPath: tmpLock) }
+        try? "\(getpid())\n".write(toFile: tmpLock, atomically: true, encoding: .utf8)
+        checkEqual(
+            HardwareProbe.isLockFileActivelyHeld(at: tmpLock),
+            false,
+            "Unlocked stale PID file is NOT treated as active legacy daemon"
+        )
+        checkEqual(
+            HardwareProbe.probeLegacyDaemon(lockPath: tmpLock).running,
+            false,
+            "probeLegacyDaemon returns running=false for unlocked stale lock file even if PID exists"
+        )
+
+        // Acquire an exclusive flock in-process (on a separate descriptor) — note flock is per-open-file-description!
+        let fd = open(tmpLock, O_RDWR)
+        check(fd >= 0, "opened temp lock file for flock test")
+        if fd >= 0 {
+            checkEqual(flock(fd, LOCK_EX | LOCK_NB), 0, "acquired exclusive flock on temp lock file")
+            checkEqual(
+                HardwareProbe.isLockFileActivelyHeld(at: tmpLock),
+                true,
+                "Actively flock-held lock file IS detected as held"
+            )
+            checkEqual(
+                HardwareProbe.probeLegacyDaemon(lockPath: tmpLock).running,
+                true,
+                "probeLegacyDaemon returns running=true when lock file is actively flock-held"
+            )
+            _ = flock(fd, LOCK_UN)
+            close(fd)
+        }
+    }
+
+    // 3. AXHelper.prewarmManualAccessibility skips WeType cleanly
+    checkEqual(
+        AXHelper.prewarmManualAccessibility(for: 999_999, appName: "微信输入法", bundleId: "com.tencent.inputmethod.wetype"),
+        .success,
+        "AXHelper.prewarmManualAccessibility skips WeType without touching AX"
+    )
+
+    // 4. Built-in 3x2 MouseSideButtonController full gesture matrix + magnifier-gesture coordination
+    let sink = MockMouseActionSink()
+    var mouseCfg = MouseButtonConfig()
+    mouseCfg.upHoldFnMs = 120
+    mouseCfg.downHoldDeleteMs = 150
+    mouseCfg.deleteRepeatMs = 40
+    mouseCfg.chordHoldEscMs = 150
+
+    let queue = DispatchQueue(label: "test.cue.mouse.engine")
+    let ctrl = MouseSideButtonController(
+        actionSink: sink,
+        timerQueue: queue,
+        configProvider: { mouseCfg }
+    )
+    var startedCount = 0
+    var endedFlags: [Bool] = []
+    ctrl.onFnHoldStarted = { startedCount += 1 }
+    ctrl.onFnHoldEnded = { cancelled in endedFlags.append(cancelled) }
+
+    // 4A. Quick Tap ▲ -> Return (36), zero Fn
+    ctrl.handleMouseDown(isUpButton: true)
+    usleep(30_000)
+    ctrl.handleMouseUp(isUpButton: true)
+    checkEqual(sink.snapshot().taps.map(\.keyCode), [36], "Tap ▲ emits Return (36)")
+    checkEqual(sink.snapshot().fnStates, [], "Tap ▲ emits zero Fn")
+
+    // 4B. Hold ▲ >= 120ms -> Fn DOWN, then Release -> Fn UP
+    sink.clear()
+    ctrl.handleMouseDown(isUpButton: true)
+    usleep(170_000)
+    checkEqual(sink.snapshot().fnStates, [true], "Hold ▲ emits Fn DOWN")
+    checkEqual(startedCount, 1, "Hold ▲ triggers onFnHoldStarted")
+    ctrl.handleMouseUp(isUpButton: true)
+    checkEqual(sink.snapshot().fnStates, [true, false], "Release ▲ emits Fn UP")
+    checkEqual(endedFlags, [false], "Release ▲ triggers onFnHoldEnded(cancelled: false)")
+
+    // 4C. Hold ▲ + scroll wheel BEFORE 120ms -> cancels Fn timer AND suppresses Tap Enter on release!
+    sink.clear()
+    ctrl.handleMouseDown(isUpButton: true)
+    usleep(35_000)
+    ctrl.cancelActiveHoldForGesture()
+    usleep(130_000)
+    ctrl.handleMouseUp(isUpButton: true)
+    checkEqual(sink.snapshot().fnStates, [], "btn 4 + wheel before 120ms emits ZERO Fn DOWN to WeType")
+    checkEqual(sink.snapshot().taps, [], "btn 4 + wheel before 120ms emits ZERO stray Enter")
+
+    // 4D. Hold ▲ + scroll wheel AFTER Fn DOWN -> immediately releases Fn UP & suppresses Enter on release!
+    sink.clear()
+    endedFlags.removeAll()
+    ctrl.handleMouseDown(isUpButton: true)
+    usleep(170_000)
+    checkEqual(sink.snapshot().fnStates, [true], "Hold ▲ entered Fn DOWN before late wheel")
+    ctrl.cancelActiveHoldForGesture()
+    checkEqual(sink.snapshot().fnStates, [true, false], "Late wheel immediately emits Fn UP so WeType stops")
+    checkEqual(endedFlags, [true], "Late wheel notifies onFnHoldEnded(cancelled: true)")
+    ctrl.handleMouseUp(isUpButton: true)
+    checkEqual(sink.snapshot().taps, [], "Release after late wheel emits zero Enter")
+
+    // 4E. Tap ▼ -> Delete (51)
+    sink.clear()
+    ctrl.handleMouseDown(isUpButton: false)
+    usleep(35_000)
+    ctrl.handleMouseUp(isUpButton: false)
+    checkEqual(sink.snapshot().taps.map(\.keyCode), [51], "Tap ▼ emits Delete (51)")
+
+    // 4F. Hold ▼ >= 150ms -> Delete initial + autorepeat, stops on release
+    sink.clear()
+    ctrl.handleMouseDown(isUpButton: false)
+    usleep(260_000)
+    ctrl.handleMouseUp(isUpButton: false)
+    let delTaps = sink.snapshot().taps
+    check(delTaps.count >= 2, "Hold ▼ emits multiple Delete taps (got \(delTaps.count))")
+    if delTaps.count >= 2 {
+        checkEqual(delTaps[0].keyCode, 51, "Hold ▼ first tap is Delete")
+        checkEqual(delTaps[0].isAutorepeat, false, "Hold ▼ first tap isAutorepeat=false")
+        checkEqual(delTaps[1].isAutorepeat, true, "Hold ▼ repeat tap isAutorepeat=true")
+    }
+
+    // 4G. Tap Chord ▲+▼ -> F1 (122, isFunctionKey=true) exactly once
+    sink.clear()
+    ctrl.handleMouseDown(isUpButton: true)
+    usleep(20_000)
+    ctrl.handleMouseDown(isUpButton: false)
+    usleep(30_000)
+    ctrl.handleMouseUp(isUpButton: true)
+    ctrl.handleMouseUp(isUpButton: false)
+    checkEqual(sink.snapshot().taps.count, 1, "Tap Chord ▲+▼ emits exactly 1 tap across both releases")
+    checkEqual(sink.snapshot().taps.first?.keyCode, 122, "Tap Chord ▲+▼ emits F1 (122)")
+    checkEqual(sink.snapshot().taps.first?.isFunctionKey, true, "Tap Chord ▲+▼ sets isFunctionKey=true")
+
+    // 4H. Hold Chord ▲+▼ >= 150ms -> ESC (53)
+    sink.clear()
+    ctrl.handleMouseDown(isUpButton: true)
+    ctrl.handleMouseDown(isUpButton: false)
+    usleep(200_000)
+    ctrl.handleMouseUp(isUpButton: true)
+    ctrl.handleMouseUp(isUpButton: false)
+    checkEqual(sink.snapshot().taps.map(\.keyCode), [53], "Hold Chord ▲+▼ emits ESC (53)")
+
+    // 4I. Reset during active Fn hold releases Fn UP (never leaves Fn stuck down!)
+    sink.clear()
+    ctrl.handleMouseDown(isUpButton: true)
+    usleep(170_000)
+    checkEqual(sink.snapshot().fnStates, [true], "Fn active before reset")
+    ctrl.resetAll(reason: "test_reset")
+    checkEqual(sink.snapshot().fnStates, [true, false], "resetAll immediately releases stuck Fn UP")
+
+    // 5. External daemon coexistence: when external m575-voice-helper IS active, SidecarCoordinator yields (zero double-fire!)
+    let coexistSink = MockMouseActionSink()
+    let coexistCoord = SidecarCoordinator(
+        config: SidecarConfig(),
+        model: nil,
+        enforceL1Disabled: true,
+        mouseActionSink: coexistSink,
+        isExternalMouseDaemonActiveProvider: { true },
+        hidFnFlagProvider: { false }
+    )
+    let btn4Down = CGEvent(mouseEventSource: nil, mouseType: .otherMouseDown, mouseCursorPosition: .zero, mouseButton: .center)!
+    btn4Down.setIntegerValueField(.mouseEventButtonNumber, value: 4)
+    let btn4Up = CGEvent(mouseEventSource: nil, mouseType: .otherMouseUp, mouseCursorPosition: .zero, mouseButton: .center)!
+    btn4Up.setIntegerValueField(.mouseEventButtonNumber, value: 4)
+    checkEqual(coexistCoord.handleTapEvent(type: .otherMouseDown, event: btn4Down), false, "coexistence mode passes btn 4 down to external daemon")
+    checkEqual(coexistCoord.handleTapEvent(type: .otherMouseUp, event: btn4Up), false, "coexistence mode passes btn 4 up to external daemon")
+    checkEqual(coexistSink.snapshot().taps, [], "coexistence mode emits zero duplicate taps")
+    checkEqual(coexistSink.snapshot().fnStates, [], "coexistence mode emits zero duplicate Fn events")
+    coexistCoord.stop()
+}
+
 // MARK: - Main Entry
 
 @main
@@ -1169,6 +1396,7 @@ enum SidecarTestRunner {
         testConfigAndL1()
         testCoordinatorAndConfigPersistence(modelPath: modelPath)
         testExtendedSystemVoiceIntentsAndPacks()
+        testWeTypeCoexistenceAndMouseSideButtonEngine()
 
         print("==================================================")
         print("SidecarTests finished: \(passedTests) passed, \(failedTests) failed")

@@ -112,12 +112,30 @@ enum HardwareProbe {
         return (installed || running, running)
     }
 
-    /// Read-only check of the live base daemon (`PID 49284` / `/tmp/m575-voice-helper.lock`).
-    static func probeLegacyDaemon() -> (pid: Int?, running: Bool) {
-        guard let raw = try? String(contentsOfFile: legacyLockPath, encoding: .utf8)
+    /// Kernel-atomic non-blocking `flock` check to verify whether another live process currently holds `path`.
+    /// Immune to stale PID files and macOS PID reuse.
+    static func isLockFileActivelyHeld(at path: String) -> Bool {
+        guard FileManager.default.fileExists(atPath: path) else { return false }
+        let fd = open(path, O_RDWR)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+            _ = flock(fd, LOCK_UN)
+            return false
+        }
+        return true
+    }
+
+    /// Read-only check of an external legacy mouse daemon (`/tmp/m575-voice-helper.lock`).
+    /// Requires the lock file to be actively `flock`-held so stale lock files never falsely report running.
+    static func probeLegacyDaemon(lockPath: String = legacyLockPath) -> (pid: Int?, running: Bool) {
+        guard isLockFileActivelyHeld(at: lockPath) else {
+            return (nil, false)
+        }
+        guard let raw = try? String(contentsOfFile: lockPath, encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines),
               let pid = pid_t(raw), pid > 1 else {
-            return (nil, false)
+            return (nil, true)
         }
         // `kill(pid, 0)` only checks existence without sending any signal
         let alive = (kill(pid, 0) == 0 || errno == EPERM)
