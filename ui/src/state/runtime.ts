@@ -14,16 +14,38 @@ export const panelView = signal<PanelView>("main");
 export const playgroundText = signal<string>("");
 export const playgroundResult = signal<PredictResult | null>(null);
 export const lastError = signal<string | null>(null);
+export const isDraggingAppCapsule = signal<boolean>(false);
+export const previewMissingPermission = signal<"accessibility" | "screen" | "both" | null>(null);
 
 let lastGen = 0;
 let lastSeq = 0;
+
+function applyPreviewPermissionMask(next: CueSnapshot): CueSnapshot {
+  const mode = previewMissingPermission();
+  if (!mode) return next;
+  const missingAx = mode === "accessibility" || mode === "both";
+  const missingScreen = mode === "screen" || mode === "both";
+  return {
+    ...next,
+    permissions: {
+      ...next.permissions,
+      accessibility: missingAx ? false : next.permissions.accessibility,
+      screenRecording: missingScreen ? false : next.permissions.screenRecording,
+    },
+    magnifier: {
+      ...next.magnifier,
+      permissionGranted: missingScreen ? false : next.magnifier.permissionGranted,
+      permissionState: missingScreen ? "deniedWaiting" : next.magnifier.permissionState,
+    },
+  };
+}
 
 export function applySnapshot(next: CueSnapshot) {
   if (next.generation < lastGen) return;
   if (next.generation === lastGen && next.seq < lastSeq) return;
   lastGen = next.generation;
   lastSeq = next.seq;
-  snapshot.set(next);
+  snapshot.set(applyPreviewPermissionMask(next));
 }
 
 export interface BootResult {

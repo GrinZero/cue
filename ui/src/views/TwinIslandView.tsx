@@ -1,6 +1,7 @@
 import { Image, Text, View } from "nsh";
 import appIcon from "../../assets/icons/AppIcon.png";
 import { LensGlyph, PowerGlyph, SlidersGlyph, WaveformGlyph } from "../components/Glyphs";
+import { PermissionDock } from "../components/PermissionDock";
 import {
   patchConfig,
   requestPermission,
@@ -9,7 +10,7 @@ import {
   toggleMagnifierPin,
 } from "../state/actions";
 import { panelView, snapshot } from "../state/runtime";
-import { hasMissingPermission } from "../state/selectors";
+import { activeMissingPermissionKind, shouldShowPermissionDock } from "../state/selectors";
 import { INTERACTIVE_TRANSITION, TILE_RADIUS, theme } from "../theme";
 
 /**
@@ -20,7 +21,7 @@ import { INTERACTIVE_TRANSITION, TILE_RADIUS, theme } from "../theme";
 export function TwinIslandView(props: { onQuit: () => void }) {
   const s = () => snapshot();
   const mag = () => s().magnifier;
-  const missingPerm = () => hasMissingPermission(s()) && !s().noTapMode;
+  const missingKind = () => (shouldShowPermissionDock(s()) ? activeMissingPermissionKind(s()) : null);
   const voiceSub = () => {
     if (!s().model.ready) return "暂不可用";
     if (!s().copilotEnabled) return "已暂停";
@@ -123,46 +124,12 @@ export function TwinIslandView(props: { onQuit: () => void }) {
         )}
       </View>
 
-      {/* Silence is Golden: Permission bar only renders when something actually needs attention */}
-      {missingPerm() ? (
-        <View
-          testID="permission-alert-bar"
-          style={{
-            height: 32,
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            paddingHorizontal: 9,
-            borderRadius: 10,
-            backgroundColor: theme.amberSoft,
-            borderWidth: 1,
-            borderColor: theme.amberRim,
-            gap: 6,
-          }}
-        >
-          <Text style={{ flex: 1, fontSize: 10.5, fontWeight: "500", color: theme.amberText, numberOfLines: 1 }}>
-            {!s().permissions.accessibility ? "开启辅助功能以监听 Fn" : "开启屏幕录制以启用视窗"}
-          </Text>
-          <View
-            testID="permission-alert-cta"
-            role="button"
-            accessibilityLabel="前往授权"
-            onPress={() => void requestPermission(!s().permissions.accessibility ? "accessibility" : "screen")}
-            style={{
-              ...INTERACTIVE_TRANSITION,
-              paddingHorizontal: 8,
-              height: 20,
-              borderRadius: 10,
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: theme.amber,
-            }}
-            hoverStyle={{ opacity: 0.92 }}
-            activeStyle={{ transform: [{ scale: 0.94 }], opacity: 0.80 }}
-          >
-            <Text style={{ fontSize: 10, fontWeight: "700", color: theme.voidInk }}>前往</Text>
-          </View>
-        </View>
+      {/* Silence is Golden: Permission Dock (with native Cue.app drag capsule) only renders when needed */}
+      {missingKind() ? (
+        <PermissionDock
+          kind={missingKind()!}
+          onOpenSettings={() => void requestPermission(missingKind()!)}
+        />
       ) : null}
 
       {/* Twin Tactile Tiles — Ergonomic 108×98 switches built for one-handed M575 flicks */}
@@ -182,13 +149,13 @@ export function TwinIslandView(props: { onQuit: () => void }) {
             paddingTop: 11,
             paddingBottom: 11,
             justifyContent: "space-between",
-            backgroundColor: s().copilotEnabled ? "rgba(82, 224, 196, 0.08)" : theme.tileOff,
+            backgroundColor: s().copilotEnabled ? theme.tileVoiceBg : theme.tileOff,
             backgroundImage: s().copilotEnabled ? theme.tileVoiceOn : undefined,
             borderWidth: 1,
             borderColor: s().copilotEnabled ? theme.tileVoiceRim : theme.tileOffRim,
           }}
           hoverStyle={{
-            backgroundColor: s().copilotEnabled ? "rgba(82, 224, 196, 0.13)" : theme.tileOffHover,
+            backgroundColor: s().copilotEnabled ? theme.tileVoiceBgHover : theme.tileOffHover,
             borderColor: s().copilotEnabled ? theme.tileVoiceRimHover : theme.tileOffRimHover,
           }}
           activeStyle={{
@@ -220,7 +187,7 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                   ? s().isListening
                     ? theme.amber
                     : theme.mint
-                  : "rgba(255, 255, 255, 0.14)",
+                  : theme.dotOff,
               }}
             />
           </View>
@@ -262,13 +229,13 @@ export function TwinIslandView(props: { onQuit: () => void }) {
             paddingTop: 11,
             paddingBottom: 11,
             justifyContent: "space-between",
-            backgroundColor: mag().enabled ? "rgba(79, 217, 223, 0.09)" : theme.tileOff,
+            backgroundColor: mag().enabled ? theme.tileLensBg : theme.tileOff,
             backgroundImage: mag().enabled ? theme.tileLensOn : undefined,
             borderWidth: 1,
             borderColor: mag().enabled ? theme.tileLensRim : theme.tileOffRim,
           }}
           hoverStyle={{
-            backgroundColor: mag().enabled ? "rgba(79, 217, 223, 0.14)" : theme.tileOffHover,
+            backgroundColor: mag().enabled ? theme.tileLensBgHover : theme.tileOffHover,
             borderColor: mag().enabled ? theme.tileLensRimHover : theme.tileOffRimHover,
           }}
           activeStyle={{
@@ -300,7 +267,7 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                   ? mag().pinned
                     ? theme.amber
                     : theme.cyan
-                  : "rgba(255, 255, 255, 0.14)",
+                  : theme.dotOff,
               }}
             />
           </View>
@@ -349,8 +316,8 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                 borderColor: mag().pinned ? theme.amberRim : theme.tileOffRim,
               }}
               hoverStyle={{
-                backgroundColor: mag().pinned ? "rgba(242, 180, 77, 0.22)" : theme.btnHover,
-                borderColor: mag().pinned ? "rgba(242, 180, 77, 0.45)" : theme.tileOffRimHover,
+                backgroundColor: mag().pinned ? theme.amberSoftHover : theme.btnHover,
+                borderColor: mag().pinned ? theme.amberRimHover : theme.tileOffRimHover,
               }}
               activeStyle={{ transform: [{ scale: 0.95 }], opacity: 0.86 }}
             >

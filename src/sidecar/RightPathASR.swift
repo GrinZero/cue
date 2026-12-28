@@ -43,6 +43,47 @@ final class RightPathASR: @unchecked Sendable {
         SFSpeechRecognizer.authorizationStatus() == .authorized
     }
 
+    /// Requests Microphone permission natively if not yet determined.
+    /// Returns `true` if a native macOS system alert was triggered, or `false` if already decided (e.g. denied/restricted).
+    @discardableResult
+    static func requestMicrophoneAccessAndNotify(completion: @escaping @Sendable (Bool) -> Void) -> Bool {
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        switch status {
+        case .authorized:
+            completion(true)
+            return true
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .audio) { granted in
+                SidecarLogger.shared.info("RightPathASR microphone permission granted=\(granted)")
+                completion(granted)
+            }
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Requests Speech Recognition permission natively if not yet determined.
+    /// Returns `true` if a native macOS system alert was triggered, or `false` if already decided (e.g. denied/restricted).
+    @discardableResult
+    static func requestSpeechAccessAndNotify(completion: @escaping @Sendable (Bool) -> Void) -> Bool {
+        let status = SFSpeechRecognizer.authorizationStatus()
+        switch status {
+        case .authorized:
+            completion(true)
+            return true
+        case .notDetermined:
+            SFSpeechRecognizer.requestAuthorization { next in
+                let granted = (next == .authorized)
+                SidecarLogger.shared.info("RightPathASR speech authorization status=\(next.rawValue)")
+                completion(granted)
+            }
+            return true
+        default:
+            return false
+        }
+    }
+
     /// Requests Speech & Microphone permissions asynchronously on startup (non-blocking).
     func requestPermissionsIfNeeded() {
         let speechStatus = SFSpeechRecognizer.authorizationStatus()

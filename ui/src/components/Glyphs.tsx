@@ -4,7 +4,7 @@ import { theme } from "../theme";
 // Geometric pure-View glyphs (zero font dependency).
 
 export function WaveformGlyph(props: { active: boolean }) {
-  const color = props.active ? theme.mint : theme.slate;
+  const color = () => (props.active ? theme.mint : theme.slate);
   const heights = [4, 9, 14, 9, 4];
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 2.2 }}>
@@ -14,7 +14,7 @@ export function WaveformGlyph(props: { active: boolean }) {
             width: 2,
             height: h,
             borderRadius: 1,
-            backgroundColor: color,
+            backgroundColor: color(),
           }}
         />
       ))}
@@ -23,7 +23,7 @@ export function WaveformGlyph(props: { active: boolean }) {
 }
 
 export function LensGlyph(props: { active: boolean }) {
-  const color = props.active ? theme.cyan : theme.slate;
+  const color = () => (props.active ? theme.cyan : theme.slate);
   return (
     <View
       style={{
@@ -31,7 +31,7 @@ export function LensGlyph(props: { active: boolean }) {
         height: 12,
         borderRadius: 3.5,
         borderWidth: 1.6,
-        borderColor: color,
+        borderColor: color(),
         alignItems: "center",
         justifyContent: "center",
       }}
@@ -41,7 +41,7 @@ export function LensGlyph(props: { active: boolean }) {
           width: 4,
           height: 4,
           borderRadius: 2,
-          backgroundColor: color,
+          backgroundColor: color(),
         }}
       />
     </View>

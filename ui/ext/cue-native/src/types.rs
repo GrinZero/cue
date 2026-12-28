@@ -231,3 +231,12 @@ pub struct CueEvent {
     pub message: Option<String>,
     pub amber: Option<bool>,
 }
+
+/// Isolated visual QA overrides (active ONLY when `CUE_NO_TAP=1` or `CUE_TEST_MODE=1`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewOverrides {
+    pub appearance: Option<String>,
+    pub missing_permission: Option<String>,
+    pub view: Option<String>,
+}

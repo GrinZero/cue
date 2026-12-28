@@ -2,6 +2,8 @@
 //! Statically links Swift `libCueCore.a` on macOS (zero HTTP ports, zero sidecar subprocesses)
 //! and provides a deterministic in-memory backend for headless `nsh test` runs.
 
+#[cfg(target_os = "macos")]
+mod drag_badge;
 mod fake;
 mod ffi;
 mod types;
@@ -310,6 +312,27 @@ impl Cue {
         }
     }
 
+    /// Returns isolated visual preview overrides when `CUE_NO_TAP=1` or `CUE_TEST_MODE=1`.
+    /// Always returns empty overrides in normal production launches.
+    pub fn preview_overrides() -> PreviewOverrides {
+        let isolated = std::env::var("CUE_NO_TAP").as_deref() == Ok("1")
+            || std::env::var("CUE_TEST_MODE").as_deref() == Ok("1");
+        if !isolated {
+            return PreviewOverrides::default();
+        }
+        let non_empty = |key: &str| {
+            std::env::var(key)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        PreviewOverrides {
+            appearance: non_empty("CUE_PREVIEW_APPEARANCE"),
+            missing_permission: non_empty("CUE_PREVIEW_PERM"),
+            view: non_empty("CUE_PREVIEW_VIEW"),
+        }
+    }
+
     /// Subscribes to native snapshots and UI actions (`orb_clicked`, `hub_toggle`, `hub_close`, `pulse`).
     /// Returns an unsubscribe function that cancels the background listener immediately.
     pub fn on_event(listener: Callback<CueEvent>, cx: CallCx<'_>) -> Stop {
@@ -408,4 +431,5 @@ fn native(registry: &mut Registry) {
 #[native_components(macos)]
 fn components(components: &nsh_platform_macos::Components) {
     window_probe::register(components);
+    drag_badge::register(components);
 }

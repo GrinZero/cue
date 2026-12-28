@@ -33,6 +33,7 @@ const SWIFT_SOURCES: &[&str] = &[
     "boundless/CueRuntimeMigration.swift",
     "boundless/BoundlessTheme.swift",
     "native/OrbController.swift",
+    "native/CueAppDragView.swift",
     "native/CueRuntime.swift",
     "native/CueBridge.swift",
 ];

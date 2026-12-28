@@ -1525,6 +1525,168 @@ private func testCueRuntimeVoicePacksAndGlobalASR(rootDir: String) {
     }
 }
 
+private func testNativePermissionPlanAndRealAppKitDragSession() {
+    print("--- [16/16] Testing Native Permission Request Plan & Real AppKit NSDraggingSession (First-Frame Drag) ---")
+
+    // 1. Permission request plan routes every kind to native pre-fill API + exact System Settings pane
+    let axPlan = CuePermissionRequestPlan.resolve(for: "accessibility")
+    checkEqual(axPlan.kind, .accessibility, "accessibility maps to .accessibility")
+    checkEqual(axPlan.callsNativePreFillAPI, true, "accessibility pre-fills TCC list")
+    checkEqual(axPlan.supportsAppDragToList, true, "accessibility supports dragging Cue.app into list")
+    check(axPlan.settingsURLString.hasSuffix("Privacy_Accessibility"), "accessibility opens Privacy_Accessibility")
+
+    let scrPlan = CuePermissionRequestPlan.resolve(for: "screen")
+    checkEqual(scrPlan.kind, .screen, "screen maps to .screen")
+    checkEqual(scrPlan.callsNativePreFillAPI, true, "screen calls CGRequestScreenCaptureAccess")
+    checkEqual(scrPlan.supportsAppDragToList, true, "screen supports dragging Cue.app into list")
+    check(scrPlan.settingsURLString.hasSuffix("Privacy_ScreenCapture"), "screen opens Privacy_ScreenCapture")
+
+    let micPlan = CuePermissionRequestPlan.resolve(for: "microphone")
+    checkEqual(micPlan.kind, .microphone, "microphone maps to .microphone")
+    checkEqual(micPlan.supportsAppDragToList, false, "microphone uses native dialog/toggle (no fake drag)")
+    check(micPlan.settingsURLString.hasSuffix("Privacy_Microphone"), "microphone opens Privacy_Microphone")
+
+    let speechPlan = CuePermissionRequestPlan.resolve(for: "speech")
+    checkEqual(speechPlan.kind, .speech, "speech maps to .speech")
+    check(speechPlan.settingsURLString.hasSuffix("Privacy_SpeechRecognition"), "speech opens Privacy_SpeechRecognition")
+
+    // 2. Bundle URL resolution + pasteboard round-trip verification
+    let tmpRoot = FileManager.default.temporaryDirectory.appendingPathComponent("cue-drag-bundle-\(UUID().uuidString)")
+    let fakeAppURL = tmpRoot.appendingPathComponent("Cue.app", isDirectory: true)
+    let fakeExecURL = fakeAppURL.appendingPathComponent("Contents/MacOS/Cue")
+    try? FileManager.default.createDirectory(at: fakeExecURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmpRoot) }
+
+    let resolvedDirect = CueAppBundleDragProvider.resolveAppBundleURL(bundleURL: fakeAppURL, executableURL: fakeExecURL)
+    checkEqual(resolvedDirect.standardizedFileURL, fakeAppURL.standardizedFileURL, "resolves direct .app Bundle.main.bundleURL")
+
+    let resolvedFromExec = CueAppBundleDragProvider.resolveAppBundleURL(
+        bundleURL: tmpRoot,
+        executableURL: fakeExecURL,
+        fallbackAppPath: ""
+    )
+    checkEqual(resolvedFromExec.standardizedFileURL, fakeAppURL.standardizedFileURL, "walks up executableURL to enclosing .app bundle")
+
+    let pb = NSPasteboard.withUniqueName()
+    checkEqual(CueAppBundleDragProvider.writeBundleURL(fakeAppURL, to: pb), true, "writeBundleURL writes NSURL to NSPasteboard")
+    check(pb.types?.contains(.fileURL) == true, "pasteboard advertises public.file-url (.fileURL)")
+    let readBack = CueAppBundleDragProvider.readFileURLs(from: pb)
+    checkEqual(readBack.first?.standardizedFileURL, fakeAppURL.standardizedFileURL, "pasteboard reads back exact Cue.app file URL")
+
+    // 3. REAL AppKit in-process NSDraggingSession verification (mouseDown + first-frame mouseDragged)
+    let app = NSApplication.shared
+    _ = app.setActivationPolicy(.prohibited)
+
+    final class CallbackRecorder {
+        var events: [String] = []
+    }
+    let recorder = CallbackRecorder()
+    let recorderPtr = Unmanaged.passUnretained(recorder).toOpaque()
+    let cb: CueDragViewEventCallback = { ptr, len, ctx in
+        guard let ptr = ptr, len > 0, let ctx = ctx else { return }
+        let rec = Unmanaged<CallbackRecorder>.fromOpaque(ctx).takeUnretainedValue()
+        let data = Data(bytes: ptr, count: len)
+        if let s = String(data: data, encoding: .utf8) {
+            rec.events.append(s)
+        }
+    }
+
+    let window = NSWindow(
+        contentRect: NSRect(x: 120, y: 120, width: 248, height: 120),
+        styleMask: [.borderless],
+        backing: .buffered,
+        defer: false
+    )
+    let dragView = CueAppDragView(frame: NSRect(x: 10, y: 10, width: 228, height: 32), eventCallback: cb, eventContext: recorderPtr)
+    dragView.appBundleURLProvider = { fakeAppURL }
+    window.contentView?.addSubview(dragView)
+
+    checkEqual(dragView.acceptsFirstMouse(for: nil), true, "CueAppDragView supports single-gesture first-mouse drag")
+    checkEqual(dragView.mouseDownCanMoveWindow, false, "CueAppDragView does not hijack drag as window move")
+
+    let winNum = window.windowNumber
+    let now = ProcessInfo.processInfo.systemUptime
+
+    // 3a. Clean tap (mouseDown -> mouseUp without drag) emits "tap" and does NOT start a drag session
+    if let tapDown = NSEvent.mouseEvent(
+        with: .leftMouseDown,
+        location: NSPoint(x: 40, y: 24),
+        modifierFlags: [],
+        timestamp: now,
+        windowNumber: winNum,
+        context: nil,
+        eventNumber: 1,
+        clickCount: 1,
+        pressure: 1.0
+    ), let tapUp = NSEvent.mouseEvent(
+        with: .leftMouseUp,
+        location: NSPoint(x: 40, y: 24),
+        modifierFlags: [],
+        timestamp: now + 0.02,
+        windowNumber: winNum,
+        context: nil,
+        eventNumber: 2,
+        clickCount: 1,
+        pressure: 0.0
+    ) {
+        dragView.mouseDown(with: tapDown)
+        dragView.mouseUp(with: tapUp)
+        checkEqual(dragView.dragSessionStartCount, 0, "simple click without drag starts 0 drag sessions")
+        check(recorder.events.contains("tap"), "simple click emits tap event")
+    } else {
+        check(false, "failed to synthesize tap NSEvents")
+    }
+
+    // 3b. First-frame drag (mouseDown -> FIRST mouseDragged frame) immediately invokes beginDraggingSession(with:event:source:)
+    if let dragDown = NSEvent.mouseEvent(
+        with: .leftMouseDown,
+        location: NSPoint(x: 40, y: 24),
+        modifierFlags: [],
+        timestamp: now + 0.05,
+        windowNumber: winNum,
+        context: nil,
+        eventNumber: 3,
+        clickCount: 1,
+        pressure: 1.0
+    ), let dragFirstFrame = NSEvent.mouseEvent(
+        with: .leftMouseDragged,
+        location: NSPoint(x: 42, y: 25),
+        modifierFlags: [],
+        timestamp: now + 0.06,
+        windowNumber: winNum,
+        context: nil,
+        eventNumber: 4,
+        clickCount: 1,
+        pressure: 1.0
+    ) {
+        dragView.mouseDown(with: dragDown)
+        dragView.mouseDragged(with: dragFirstFrame)
+
+        checkEqual(dragView.dragSessionStartCount, 1, "first mouseDragged frame immediately launches NSDraggingSession")
+        check(dragView.lastDraggingSession != nil, "AppKit beginDraggingSession(with:event:source:) returned real NSDraggingSession")
+
+        if let session = dragView.lastDraggingSession {
+            let outsideOps = dragView.draggingSession(session, sourceOperationMaskFor: .outsideApplication)
+            check(outsideOps.contains(.copy), "NSDraggingSource supports NSDragOperation.copy for outsideApplication")
+            check(outsideOps.contains(.generic), "NSDraggingSource supports NSDragOperation.generic for outsideApplication")
+            checkEqual(dragView.ignoreModifierKeys(for: session), true, "NSDraggingSource ignores modifier keys so copy/generic never breaks")
+
+            let pbTypes = session.draggingPasteboard.types ?? []
+            check(pbTypes.contains(.fileURL), "live NSDraggingSession.draggingPasteboard exposes public.file-url (.fileURL)")
+            checkEqual(
+                dragView.lastDragFileURLs.first?.standardizedFileURL,
+                fakeAppURL.standardizedFileURL,
+                "live NSDraggingSession.draggingPasteboard carries exact Cue.app file URL"
+            )
+        }
+    } else {
+        check(false, "failed to synthesize drag NSEvents")
+    }
+
+    dragView.clearEventCallback()
+    window.close()
+}
+
 @main
 enum CueTestRunner {
     static func main() {
@@ -1544,6 +1706,7 @@ enum CueTestRunner {
         testZoomFlexibilityExpandedAreaAndPerfOptimizations()
         testDetachedLaunchAndDiagnosticLogger(rootDir: rootDir)
         testCueRuntimeVoicePacksAndGlobalASR(rootDir: rootDir)
+        testNativePermissionPlanAndRealAppKitDragSession()
 
         print("\n=== CueTests Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 { exit(1) }

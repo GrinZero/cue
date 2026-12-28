@@ -26,8 +26,8 @@ export function SubViewNav(props: { title: string; backLabel: string; onBack: ()
           flexDirection: "row",
           alignItems: "center",
         }}
-        hoverStyle={{ backgroundColor: "rgba(82, 224, 196, 0.11)" }}
-        activeStyle={{ backgroundColor: "rgba(82, 224, 196, 0.20)", transform: [{ scale: 0.94 }] }}
+        hoverStyle={{ backgroundColor: theme.mintHover }}
+        activeStyle={{ backgroundColor: theme.mintPress, transform: [{ scale: 0.94 }] }}
       >
         <Text style={{ fontSize: 12, fontWeight: "600", color: theme.mint }}>{`‹ ${props.backLabel}`}</Text>
       </View>
@@ -65,7 +65,7 @@ export function ToggleRow(props: {
   tone?: "mint" | "cyan";
   onToggle: () => void;
 }) {
-  const activeBg = props.tone === "cyan" ? theme.cyan : theme.mint;
+  const activeBg = () => (props.tone === "cyan" ? theme.cyan : theme.mint);
   return (
     <View
       testID={props.testID}
@@ -99,7 +99,7 @@ export function ToggleRow(props: {
           flexDirection: "row",
           alignItems: "center",
           justifyContent: props.on ? "flex-end" : "flex-start",
-          backgroundColor: props.on ? activeBg : theme.switchOff,
+          backgroundColor: props.on ? activeBg() : theme.switchOff,
           transitionProperty: "background-color",
           transitionDuration: 120,
         }}
@@ -152,6 +152,8 @@ export function SegmentedRow(props: {
                 alignItems: "center",
                 justifyContent: "center",
                 backgroundColor: active ? theme.thumb : "transparent",
+                borderWidth: active ? 1 : 0,
+                borderColor: active ? theme.thumbBorder : "transparent",
               }}
               hoverStyle={active ? undefined : { backgroundColor: theme.rowHover }}
               activeStyle={{ transform: [{ scale: 0.94 }], opacity: 0.85 }}
@@ -217,10 +219,10 @@ export function HealthRow(props: {
             justifyContent: "center",
             backgroundColor: theme.amberSoft,
           }}
-          hoverStyle={{ backgroundColor: "rgba(242, 180, 77, 0.24)" }}
+          hoverStyle={{ backgroundColor: theme.amberSoftHover }}
           activeStyle={{ transform: [{ scale: 0.94 }], opacity: 0.84 }}
         >
-          <Text style={{ fontSize: 10, fontWeight: "600", color: theme.amber }}>前往</Text>
+          <Text style={{ fontSize: 10, fontWeight: "600", color: theme.amber }}>打开设置</Text>
         </View>
       ) : (
         <Text style={{ fontSize: 10.5, color: theme.amber }}>未运行</Text>

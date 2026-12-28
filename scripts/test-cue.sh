@@ -36,6 +36,7 @@ SOURCES=(
     "$ROOT_DIR/src/boundless/CueRuntimeMigration.swift"
     "$ROOT_DIR/src/boundless/BoundlessTheme.swift"
     "$ROOT_DIR/src/native/OrbController.swift"
+    "$ROOT_DIR/src/native/CueAppDragView.swift"
     "$ROOT_DIR/src/native/CueRuntime.swift"
     "$ROOT_DIR/src/native/CueBridge.swift"
     "$ROOT_DIR/tests/CueTests.swift"

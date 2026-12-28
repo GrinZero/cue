@@ -1,17 +1,22 @@
 export { INITIAL_SNAPSHOT, type PanelView } from "./state/defaults";
 export {
+  activeMissingPermissionKind,
   computeIslandSize,
   hasMissingPermission,
   isAlreadyRunningError,
   scopeSummaryLabel,
+  shouldPinHubWindow,
+  shouldShowPermissionDock,
 } from "./state/selectors";
 export {
   applySnapshot,
   bootRuntime,
+  isDraggingAppCapsule,
   lastError,
   panelView,
   playgroundResult,
   playgroundText,
+  previewMissingPermission,
   snapshot,
   subscribeRuntime,
   type BootResult,

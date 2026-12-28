@@ -180,7 +180,9 @@ export function PrefsView() {
             paddingHorizontal: 11,
             paddingVertical: 8,
             borderRadius: 11,
-            backgroundColor: "rgba(255, 255, 255, 0.032)",
+            backgroundColor: theme.groupBg,
+            borderWidth: 1,
+            borderColor: theme.groupRim,
           }}
           hoverStyle={{ backgroundColor: theme.rowHover }}
           activeStyle={{ backgroundColor: theme.rowPress, transform: [{ scale: 0.98 }] }}

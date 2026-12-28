@@ -23,6 +23,11 @@ unsafe extern "C" {
         out_json: *mut *mut c_char,
     ) -> i32;
     fn cue_set_hub_window(window_id: u32, visible: bool);
+    fn cue_create_app_drag_view(
+        callback: Option<unsafe extern "C" fn(*const u8, usize, *mut c_void)>,
+        context: *mut c_void,
+    ) -> *mut c_void;
+    fn cue_app_drag_view_clear_callback(view_ptr: *mut c_void);
     fn cue_shutdown();
     fn cue_string_free(ptr: *mut c_char);
 }
@@ -119,6 +124,21 @@ pub(crate) fn set_hub_window(window_id: u32, visible: bool) {
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn set_hub_window(_window_id: u32, _visible: bool) {}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn create_app_drag_view(
+    callback: Option<unsafe extern "C" fn(*const u8, usize, *mut c_void)>,
+    context: *mut c_void,
+) -> *mut c_void {
+    unsafe { cue_create_app_drag_view(callback, context) }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn clear_app_drag_view_callback(view_ptr: *mut c_void) {
+    unsafe {
+        cue_app_drag_view_clear_callback(view_ptr);
+    }
+}
 
 #[cfg(target_os = "macos")]
 pub(crate) fn shutdown() {
