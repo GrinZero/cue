@@ -39,6 +39,9 @@ swiftc -O -parse-as-library \
     "$ROOT_DIR/tests/SidecarTests.swift" \
     -o "$TEST_BIN"
 
+echo "[test] Running codesign regression suite..."
+"$ROOT_DIR/scripts/test-codesign.sh"
+
 echo "[test] Running CueTests suite..."
 "$ROOT_DIR/scripts/test-cue.sh"
 

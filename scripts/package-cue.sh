@@ -6,6 +6,7 @@ APP_DIR="$ROOT_DIR/build/Cue.app"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/build/release}"
 REQUESTED_VERSION="${CUE_VERSION:-${SUPERFN_VERSION:-}}"
 REQUESTED_BUILD_NUMBER="${CUE_BUILD_NUMBER:-${SUPERFN_BUILD_NUMBER:-}}"
+REQUESTED_SIGN_IDENTITY=""
 REBUILD=0
 
 usage() {
@@ -16,6 +17,7 @@ Options:
   --version <ver>        Override CFBundleShortVersionString (e.g. 2.0.0 or v2.0.0)
   --build-number <num>   Override CFBundleVersion (default: 1)
   --out-dir <dir>        Output directory for release artifacts (default: ./build/release)
+  --sign <identity>      Override code signing identity (or set CUE_CODESIGN_IDENTITY / CODESIGN_IDENTITY; use '-' for ad-hoc)
   --rebuild              Force rebuilding build/Cue.app before packaging
   -h, --help             Show this help message
 EOF
@@ -36,6 +38,11 @@ while [ $# -gt 0 ]; do
         --out-dir)
             [ $# -ge 2 ] || { echo "[package] ERROR: --out-dir requires a value" >&2; exit 1; }
             OUT_DIR="$2"
+            shift 2
+            ;;
+        --sign)
+            [ $# -ge 2 ] || { echo "[package] ERROR: --sign requires a value" >&2; exit 1; }
+            REQUESTED_SIGN_IDENTITY="$2"
             shift 2
             ;;
         --rebuild)
@@ -67,6 +74,14 @@ if [ -f "$APP_DIR/Contents/Info.plist" ]; then
     CURRENT_BUILD_NUMBER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_DIR/Contents/Info.plist" 2>/dev/null || true)"
 fi
 
+if [ -n "$REQUESTED_SIGN_IDENTITY" ]; then
+    export CUE_CODESIGN_IDENTITY="$REQUESTED_SIGN_IDENTITY"
+fi
+
+# shellcheck source=scripts/lib/codesign.sh
+source "$ROOT_DIR/scripts/lib/codesign.sh"
+
+REBUILT=0
 if [ "$REBUILD" -eq 1 ] || [ ! -d "$APP_DIR" ] \
     || { [ -n "$NORMALIZED_REQ_VERSION" ] && [ "$CURRENT_VERSION" != "$NORMALIZED_REQ_VERSION" ]; } \
     || { [ -n "$REQUESTED_BUILD_NUMBER" ] && [ "$CURRENT_BUILD_NUMBER" != "$REQUESTED_BUILD_NUMBER" ]; }; then
@@ -82,6 +97,7 @@ if [ "$REBUILD" -eq 1 ] || [ ! -d "$APP_DIR" ] \
     else
         "$ROOT_DIR/scripts/build-cue.sh"
     fi
+    REBUILT=1
 fi
 
 # Verify single-process NSH .app bundle structure, Info.plist, NSH bytecode bundle, LICENSE, and code signature
@@ -109,6 +125,21 @@ fi
 if [ ! -s "$LICENSE_PATH" ]; then
     echo "[package] ERROR: Missing LICENSE at $LICENSE_PATH" >&2
     exit 1
+fi
+
+if [ "$REBUILT" -eq 0 ]; then
+    cue_resolve_codesign_identity
+    EXISTING_SIG_INFO="$(codesign -dv "$APP_DIR" 2>&1 || true)"
+    NEED_RESIGN=0
+    if [ -n "$REQUESTED_SIGN_IDENTITY" ] || [ -n "${CUE_CODESIGN_IDENTITY:-}" ] || [ -n "${CODESIGN_IDENTITY:-}" ]; then
+        NEED_RESIGN=1
+    elif [ "$CUE_RESOLVED_CODESIGN_KIND" != "adhoc" ] && printf '%s\n' "$EXISTING_SIG_INFO" | grep -q '^Signature=adhoc$'; then
+        NEED_RESIGN=1
+    fi
+    if [ "$NEED_RESIGN" -eq 1 ]; then
+        echo "[package] Re-signing existing $APP_DIR with resolved identity (${CUE_RESOLVED_CODESIGN_KIND})..."
+        cue_codesign_bundle "$APP_DIR" "io.pocketlake.cue" "$ROOT_DIR"
+    fi
 fi
 
 echo "[package] Verifying code signature on $APP_DIR..."

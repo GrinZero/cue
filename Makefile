@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help build build-cue test test-swift test-nsh start restart package install-agent uninstall-agent check-hygiene clean
+.PHONY: help build build-cue test test-swift test-nsh test-codesign start restart package install-agent uninstall-agent check-hygiene clean
 
 help: ## Show available make targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -20,6 +20,9 @@ test-swift: ## Run only Swift regression suites (CueTests + SidecarTests)
 
 test-nsh: ## Run NSH typecheck (nsh check) and headless UI/bridge tests (nsh test)
 	./scripts/test-nsh.sh
+
+test-codesign: ## Run macOS code-signing resolution and bundle verification tests
+	./scripts/test-codesign.sh
 
 start: ## Launch single-process Cue.app (zero TCP ports, never touches live m575-voice-helper)
 	./scripts/start.sh

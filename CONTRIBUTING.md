@@ -53,6 +53,7 @@ make build          # Build single-process NSH Cue.app into ./build/Cue.app
 make test           # Run Swift regression suites (CueTests + SidecarTests) + NSH tests
 make test-swift     # Run Swift regression suites only
 make test-nsh       # Run NSH typecheck (nsh check) and headless UI/bridge tests
+make test-codesign  # Run macOS code-signing resolution & bundle verification tests
 make check-hygiene  # Scan tracked files for secrets, paths, artifacts, and broken doc links
 make package        # Create build/release/Cue-<version>-macos-<arch>.{zip,dmg} + SHA256SUMS.txt
 make install-agent  # Install optional login LaunchAgent for Cue.app

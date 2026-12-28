@@ -120,6 +120,7 @@ if echo "$OTOOL_OUT" | tail -n +2 | grep -E '/Users/|/private/var/folders|/tmp/'
     exit 1
 fi
 
-codesign -f -s - --identifier io.pocketlake.cue "$APP_DIR"
-codesign --verify --deep --strict "$APP_DIR"
-echo "[build-cue] Done: $APP_DIR (v${VERSION}, build ${BUILD_NUMBER}; single-process NSH)"
+# shellcheck source=scripts/lib/codesign.sh
+source "$ROOT_DIR/scripts/lib/codesign.sh"
+cue_codesign_bundle "$APP_DIR" "io.pocketlake.cue" "$ROOT_DIR"
+echo "[build-cue] Done: $APP_DIR (v${VERSION}, build ${BUILD_NUMBER}; single-process NSH; codesign=${CUE_RESOLVED_CODESIGN_KIND})"

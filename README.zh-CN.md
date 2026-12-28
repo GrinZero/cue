@@ -202,7 +202,17 @@ Cue 整体编译为单一原生进程 `Cue.app`（`io.pocketlake.cue`，`LSUIEle
 shasum -a 256 -c SHA256SUMS.txt
 ```
 
-> 发布包使用 ad-hoc 签名（`codesign --verify --deep --strict`）。首次打开请右键 **Cue.app** → **打开**（或在 **系统设置 → 隐私与安全性** 中允许运行）。
+> 预构建 CI 发布包默认使用 ad-hoc 签名（`codesign --verify --deep --strict`），除非构建环境配置了签名证书。首次打开请右键 **Cue.app** → **打开**（或在 **系统设置 → 隐私与安全性** 中允许运行）。
+
+### 本地固定代码签名（重编译不丢 macOS TCC 权限）
+
+`scripts/build-cue.sh` 与 `scripts/package-cue.sh` 会在构建时动态查询本机钥匙串（`security find-identity -v -p codesigning`），绝不向仓库硬编码任何个人证书信息：
+
+1. 优先使用显式覆盖：`CUE_CODESIGN_IDENTITY` 或 `CODESIGN_IDENTITY`（也支持 `./scripts/package-cue.sh --sign <identity>`；传入 `-` 或 `ad-hoc` 可强制使用 ad-hoc 签名）。
+2. 自动选择本机钥匙串有效证书：优先 **`Developer ID Application`**（自动开启 Hardened Runtime 并附带 `com.apple.security.device.audio-input`），其次 **`Apple Development`**（可在 Xcode → 设置 → 账号 中登录免费 Apple ID 生成）。
+3. 当钥匙串无有效证书（如外部无证书 CI）时，自动平滑回退到 `-`（ad-hoc）签名，并统一执行 `codesign --verify --deep --strict` 校验。
+
+使用本机固定的 `Apple Development` 证书签名后，macOS TCC（辅助功能、录屏、麦克风、语音识别）将校验 `Bundle ID + 证书身份` 而非单次二进制 `cdhash`，后续重新编译覆盖安装不会丢失已授权限。
 
 ### 从源码本地构建
 

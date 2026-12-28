@@ -202,7 +202,17 @@ Download `Cue-<version>-macos-<arch>.dmg` (drag **Cue.app** into **Applications*
 shasum -a 256 -c SHA256SUMS.txt
 ```
 
-> Release bundles are ad-hoc signed (`codesign --verify --deep --strict`). On first launch, right-click **Cue.app** → **Open** (or allow under **System Settings → Privacy & Security**).
+> Prebuilt CI release bundles are ad-hoc signed (`codesign --verify --deep --strict`) unless built with a signing certificate. On first launch, right-click **Cue.app** → **Open** (or allow under **System Settings → Privacy & Security**).
+
+### Local Fixed Code Signing (Preserve macOS TCC Permissions Across Rebuilds)
+
+`scripts/build-cue.sh` and `scripts/package-cue.sh` dynamically resolve a signing identity from your local keychain at build time (`security find-identity -v -p codesigning`) — nothing personal is stored in the repository:
+
+1. Explicit override via `CUE_CODESIGN_IDENTITY` or `CODESIGN_IDENTITY` (or `scripts/package-cue.sh --sign <identity>`; pass `-` or `ad-hoc` to force ad-hoc signing).
+2. Automatic keychain lookup: prefers a valid **`Developer ID Application`** certificate (enables Hardened Runtime + `com.apple.security.device.audio-input`), otherwise selects a valid **`Apple Development`** certificate (available free via Xcode → Settings → Accounts with any Apple ID).
+3. Smooth fallback to ad-hoc (`-`) when no valid certificate is present (such as external CI runners).
+
+Signing local builds with a persistent `Apple Development` certificate anchors macOS TCC permissions (Accessibility, Screen Recording, Microphone, Speech Recognition) to `Bundle ID + certificate identity` instead of a single binary `cdhash`, so rebuilding and replacing `Cue.app` preserves granted permissions.
 
 ### Build from Source
 

@@ -146,6 +146,10 @@ jobs:
           IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
         run: |
           set -euo pipefail
+          SIG_NOTE="> Note: This build is ad-hoc signed (\`codesign --verify --deep --strict\`). On first launch, right-click **Cue.app** -> **Open** (or allow in System Settings -> Privacy & Security), then grant **Accessibility** and **Screen Recording** permissions."
+          if ! codesign -dv build/Cue.app 2>&1 | grep -q '^Signature=adhoc$'; then
+            SIG_NOTE="> Note: This build is certificate-signed and verified (\`codesign --verify --deep --strict\`). On first launch, grant **Accessibility** and **Screen Recording** permissions in System Settings -> Privacy & Security."
+          fi
           NOTES_FILE="build/release-notes.md"
           {
             echo "## Cue ${TAG_NAME}"
@@ -155,7 +159,7 @@ jobs:
             echo "- **ZIP**: Download \`Cue-${VERSION}-macos-${ARCH}.zip\`, extract it, and move **Cue.app** to **Applications**."
             echo "- Verify checksums with \`shasum -a 256 -c SHA256SUMS.txt\`."
             echo ""
-            echo "> Note: This build is ad-hoc signed (\`codesign --verify --deep --strict\`). On first launch, right-click **Cue.app** -> **Open** (or allow in System Settings -> Privacy & Security), then grant **Accessibility** and **Screen Recording** permissions."
+            echo "$SIG_NOTE"
             echo ""
             echo "### License"
             echo "Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0)."
