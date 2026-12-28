@@ -194,7 +194,15 @@ Cue 整体编译为单一原生进程 `Cue.app`（`io.pocketlake.cue`，`LSUIEle
 
 ## 安装与构建
 
-### 下载预构建版本（推荐）
+### Homebrew 安装（推荐）
+
+通过官方 [Homebrew Tap](https://github.com/pocketlake/homebrew-tap) 一行安装——Cask 内置自动清理 macOS 隔离属性，无需额外传入 `--no-quarantine`：
+
+```bash
+brew install --cask pocketlake/tap/cue
+```
+
+### 下载预构建版本
 
 前往 [GitHub Releases](https://github.com/pocketlake/cue/releases) 下载 `Cue-<version>-macos-<arch>.dmg`（将 **Cue.app** 拖入 **应用程序**）或 `.zip`，并在启动前校验 SHA-256：
 

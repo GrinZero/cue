@@ -194,7 +194,15 @@ Cue compiles into a single native `Cue.app` (`io.pocketlake.cue`, `LSUIElement =
 
 ## Install & Build
 
-### Prebuilt Releases (Recommended)
+### Homebrew (Recommended)
+
+Install via the official [Homebrew Tap](https://github.com/pocketlake/homebrew-tap) — the cask automatically clears macOS quarantine attributes, so no `--no-quarantine` flag is needed:
+
+```bash
+brew install --cask pocketlake/tap/cue
+```
+
+### Prebuilt Releases
 
 Download `Cue-<version>-macos-<arch>.dmg` (drag **Cue.app** into **Applications**) or `.zip` from [GitHub Releases](https://github.com/pocketlake/cue/releases), and verify integrity before launching:
 
