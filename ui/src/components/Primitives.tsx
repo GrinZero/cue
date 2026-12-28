@@ -1,7 +1,8 @@
 import { Text, View } from "nsh";
-import { INTERACTIVE_TRANSITION, TILE_RADIUS, theme } from "../theme";
+import { INTERACTIVE_TRANSITION, TILE_RADIUS, useTheme } from "../theme";
 
 export function SubViewNav(props: { title: string; backLabel: string; onBack: () => void }) {
+  const t = () => useTheme();
   return (
     <View
       style={{
@@ -26,25 +27,26 @@ export function SubViewNav(props: { title: string; backLabel: string; onBack: ()
           flexDirection: "row",
           alignItems: "center",
         }}
-        hoverStyle={{ backgroundColor: "rgba(82, 224, 196, 0.11)" }}
-        activeStyle={{ backgroundColor: "rgba(82, 224, 196, 0.20)", transform: [{ scale: 0.94 }] }}
+        hoverStyle={{ backgroundColor: t().backHover }}
+        activeStyle={{ backgroundColor: t().backPress, transform: [{ scale: 0.94 }] }}
       >
-        <Text style={{ fontSize: 12, fontWeight: "600", color: theme.mint }}>{`‹ ${props.backLabel}`}</Text>
+        <Text style={{ fontSize: 12, fontWeight: "600", color: t().mint }}>{`‹ ${props.backLabel}`}</Text>
       </View>
-      <Text style={{ fontSize: 12.5, fontWeight: "600", color: theme.ink }}>{props.title}</Text>
+      <Text style={{ fontSize: 12.5, fontWeight: "600", color: t().ink }}>{props.title}</Text>
       <View style={{ width: 42 }} />
     </View>
   );
 }
 
 export function GroupedBox(props: { children?: unknown }) {
+  const t = () => useTheme();
   return (
     <View
       style={{
         borderRadius: TILE_RADIUS,
-        backgroundColor: theme.groupBg,
+        backgroundColor: t().groupBg,
         borderWidth: 1,
-        borderColor: theme.groupRim,
+        borderColor: t().groupRim,
         overflow: "hidden",
       }}
     >
@@ -54,7 +56,8 @@ export function GroupedBox(props: { children?: unknown }) {
 }
 
 export function Hairline() {
-  return <View style={{ height: 1, backgroundColor: theme.hairline }} />;
+  const t = () => useTheme();
+  return <View style={{ height: 1, backgroundColor: t().hairline }} />;
 }
 
 export function ToggleRow(props: {
@@ -65,7 +68,8 @@ export function ToggleRow(props: {
   tone?: "mint" | "cyan";
   onToggle: () => void;
 }) {
-  const activeBg = props.tone === "cyan" ? theme.cyan : theme.mint;
+  const t = () => useTheme();
+  const activeBg = () => (props.tone === "cyan" ? t().cyan : t().mint);
   return (
     <View
       testID={props.testID}
@@ -81,13 +85,13 @@ export function ToggleRow(props: {
         paddingVertical: 7.5,
         gap: 8,
       }}
-      hoverStyle={{ backgroundColor: theme.rowHover }}
-      activeStyle={{ backgroundColor: theme.rowPress }}
+      hoverStyle={{ backgroundColor: t().rowHover }}
+      activeStyle={{ backgroundColor: t().rowPress }}
     >
       <View style={{ flex: 1, gap: 1.5 }}>
-        <Text style={{ fontSize: 12, fontWeight: "500", color: theme.ink }}>{props.label}</Text>
+        <Text style={{ fontSize: 12, fontWeight: "500", color: t().ink }}>{props.label}</Text>
         {props.desc ? (
-          <Text style={{ fontSize: 9.5, color: theme.slate, numberOfLines: 1 }}>{props.desc}</Text>
+          <Text style={{ fontSize: 9.5, color: t().slate, numberOfLines: 1 }}>{props.desc}</Text>
         ) : null}
       </View>
       <View
@@ -99,7 +103,7 @@ export function ToggleRow(props: {
           flexDirection: "row",
           alignItems: "center",
           justifyContent: props.on ? "flex-end" : "flex-start",
-          backgroundColor: props.on ? activeBg : theme.switchOff,
+          backgroundColor: props.on ? activeBg() : t().switchOff,
           transitionProperty: "background-color",
           transitionDuration: 120,
         }}
@@ -109,7 +113,7 @@ export function ToggleRow(props: {
             width: 13,
             height: 13,
             borderRadius: 7,
-            backgroundColor: "#FFFFFF",
+            backgroundColor: t().switchThumb,
           }}
         />
       </View>
@@ -124,16 +128,17 @@ export function SegmentedRow(props: {
   testPrefix?: string;
   onSelect: (id: string) => void;
 }) {
+  const t = () => useTheme();
   return (
     <View style={{ paddingHorizontal: 11, paddingTop: 7, paddingBottom: 8, gap: 5 }}>
-      <Text style={{ fontSize: 11.5, fontWeight: "500", color: theme.ink }}>{props.label}</Text>
+      <Text style={{ fontSize: 11.5, fontWeight: "500", color: t().ink }}>{props.label}</Text>
       <View
         style={{
           flexDirection: "row",
           gap: 2,
           padding: 2,
           borderRadius: 8.5,
-          backgroundColor: theme.well,
+          backgroundColor: t().well,
         }}
       >
         {props.options.map((opt) => {
@@ -151,16 +156,16 @@ export function SegmentedRow(props: {
                 borderRadius: 6.5,
                 alignItems: "center",
                 justifyContent: "center",
-                backgroundColor: active ? theme.thumb : "transparent",
+                backgroundColor: active ? t().thumb : "transparent",
               }}
-              hoverStyle={active ? undefined : { backgroundColor: theme.rowHover }}
+              hoverStyle={active ? undefined : { backgroundColor: t().rowHover }}
               activeStyle={{ transform: [{ scale: 0.94 }], opacity: 0.85 }}
             >
               <Text
                 style={{
                   fontSize: 10.5,
                   fontWeight: active ? "600" : "500",
-                  color: active ? theme.ink : theme.slate,
+                  color: active ? t().ink : t().slate,
                 }}
               >
                 {opt.label}
@@ -179,6 +184,7 @@ export function HealthRow(props: {
   readyText: string;
   onAction?: () => void;
 }) {
+  const t = () => useTheme();
   return (
     <View
       style={{
@@ -196,13 +202,13 @@ export function HealthRow(props: {
             width: 6,
             height: 6,
             borderRadius: 3,
-            backgroundColor: props.ok ? theme.jade : theme.amber,
+            backgroundColor: props.ok ? t().jade : t().amber,
           }}
         />
-        <Text style={{ fontSize: 11.5, fontWeight: "500", color: theme.ink }}>{props.title}</Text>
+        <Text style={{ fontSize: 11.5, fontWeight: "500", color: t().ink }}>{props.title}</Text>
       </View>
       {props.ok ? (
-        <Text style={{ fontSize: 10.5, color: theme.slateDim }}>{props.readyText}</Text>
+        <Text style={{ fontSize: 10.5, color: t().slateDim }}>{props.readyText}</Text>
       ) : props.onAction ? (
         <View
           role="button"
@@ -215,15 +221,15 @@ export function HealthRow(props: {
             borderRadius: 10,
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: theme.amberSoft,
+            backgroundColor: t().amberSoft,
           }}
-          hoverStyle={{ backgroundColor: "rgba(242, 180, 77, 0.24)" }}
+          hoverStyle={{ backgroundColor: t().amberSoftHover }}
           activeStyle={{ transform: [{ scale: 0.94 }], opacity: 0.84 }}
         >
-          <Text style={{ fontSize: 10, fontWeight: "600", color: theme.amber }}>前往</Text>
+          <Text style={{ fontSize: 10, fontWeight: "600", color: t().amber }}>前往</Text>
         </View>
       ) : (
-        <Text style={{ fontSize: 10.5, color: theme.amber }}>未运行</Text>
+        <Text style={{ fontSize: 10.5, color: t().amber }}>未运行</Text>
       )}
     </View>
   );

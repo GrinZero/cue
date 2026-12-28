@@ -134,6 +134,8 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
     public static let defaultPort: Int = 18769
 
     public var schemaVersion: Int = MagnifierConfig.currentSchemaVersion
+    /// Master feature switch allowing users to completely disable screen/cursor magnification (zero hooks/window/capture).
+    public var featureEnabled: Bool = true
     public var enabled: Bool = true
     public var lensWidth: Double = MagnifierConfig.defaultWidth
     public var lensHeight: Double = MagnifierConfig.defaultHeight
@@ -157,6 +159,7 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        featureEnabled = try c.decodeIfPresent(Bool.self, forKey: .featureEnabled) ?? true
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         lensWidth = try c.decodeIfPresent(Double.self, forKey: .lensWidth) ?? Self.defaultWidth
         lensHeight = try c.decodeIfPresent(Double.self, forKey: .lensHeight) ?? Self.defaultHeight
@@ -205,6 +208,10 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
     }
 
     public mutating func sanitize() {
+        if !featureEnabled {
+            enabled = false
+            pinned = false
+        }
         lensWidth = min(Self.maxWidth, max(Self.minWidth, (lensWidth / 2.0).rounded() * 2.0))
         lensHeight = min(Self.maxHeight, max(Self.minHeight, (lensHeight / 2.0).rounded() * 2.0))
         zoomFactor = min(Self.maxZoom, max(Self.minZoom, (zoomFactor * 20.0).rounded() / 20.0))
@@ -254,7 +261,7 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
 
     @discardableResult
     public mutating func applyFnWheelSteps(_ steps: Int, maxDisplaySize: CGSize? = nil) -> FnWheelStepOutcome {
-        guard steps != 0 else { return .noChange }
+        guard featureEnabled, steps != 0 else { return .noChange }
         if steps > 0 {
             if !enabled {
                 if isAtWheelCloseThreshold {
@@ -427,6 +434,7 @@ public struct MagnifierConfig: Codable, Equatable, Sendable {
 
 /// Partial update payload for optimistic HTTP/UI mutations.
 public struct MagnifierConfigPatch: Codable, Sendable {
+    public var featureEnabled: Bool?
     public var enabled: Bool?
     public var lensWidth: Double?
     public var lensHeight: Double?
@@ -444,6 +452,7 @@ public struct MagnifierConfigPatch: Codable, Sendable {
     public var crispPixelMode: Bool?
 
     public init(
+        featureEnabled: Bool? = nil,
         enabled: Bool? = nil,
         lensWidth: Double? = nil,
         lensHeight: Double? = nil,
@@ -460,6 +469,7 @@ public struct MagnifierConfigPatch: Codable, Sendable {
         controlPanelExpanded: Bool? = nil,
         crispPixelMode: Bool? = nil
     ) {
+        self.featureEnabled = featureEnabled
         self.enabled = enabled
         self.lensWidth = lensWidth
         self.lensHeight = lensHeight
@@ -478,7 +488,16 @@ public struct MagnifierConfigPatch: Codable, Sendable {
     }
 
     public func apply(to config: inout MagnifierConfig) {
-        if let v = enabled { config.enabled = v }
+        if let v = featureEnabled {
+            config.featureEnabled = v
+            if !v {
+                config.enabled = false
+                config.pinned = false
+            }
+        }
+        if let v = enabled {
+            config.enabled = config.featureEnabled ? v : false
+        }
         if let v = lensWidth { config.lensWidth = v }
         if let v = lensHeight { config.lensHeight = v }
         if let v = zoomFactor { config.zoomFactor = v }
@@ -488,7 +507,9 @@ public struct MagnifierConfigPatch: Codable, Sendable {
         if let v = deadzoneRatio { config.deadzoneRatio = v }
         if let v = showSafeZoneOverlay { config.showSafeZoneOverlay = v }
         if let v = crosshair { config.crosshair = v }
-        if let v = pinned { config.pinned = v }
+        if let v = pinned {
+            config.pinned = config.featureEnabled ? v : false
+        }
         if let v = pinnedCenterX { config.pinnedCenterX = v }
         if let v = pinnedCenterY { config.pinnedCenterY = v }
         if let v = controlPanelExpanded { config.controlPanelExpanded = v }

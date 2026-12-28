@@ -6,8 +6,17 @@ import {
   hasMissingPermission,
   isAlreadyRunningError,
   scopeSummaryLabel,
+  visibleVoicePacks,
 } from "../src/state/selectors";
-import { ISLAND_HEIGHTS, ISLAND_PADDING, ISLAND_RADIUS, ISLAND_WIDTH, TILE_RADIUS } from "../src/theme";
+import {
+  DARK_THEME,
+  ISLAND_HEIGHTS,
+  ISLAND_PADDING,
+  ISLAND_RADIUS,
+  ISLAND_WIDTH,
+  LIGHT_THEME,
+  TILE_RADIUS,
+} from "../src/theme";
 
 function makeSnapshot(overrides?: Partial<CueSnapshot>): CueSnapshot {
   return {
@@ -117,6 +126,33 @@ test("selectors compute island sizes accurately across main, permission, lens, p
     width: ISLAND_WIDTH,
     height: ISLAND_HEIGHTS.diag,
   });
+
+  // When Screen Magnification feature is disabled: serene single-voice island, collapsed prefs, zero screen-recording nag
+  const magFeatureOff = makeSnapshot({
+    magnifier: { ...ready.magnifier, featureEnabled: false, enabled: false, permissionGranted: false },
+  });
+  expect(hasMissingPermission(magFeatureOff)).toBe(false);
+  expect(computeIslandSize(magFeatureOff, "main")).toEqual({
+    width: ISLAND_WIDTH,
+    height: ISLAND_HEIGHTS.mainVoiceOnly,
+  });
+  expect(computeIslandSize(magFeatureOff, "prefs")).toEqual({
+    width: ISLAND_WIDTH,
+    height: ISLAND_HEIGHTS.prefsNoMagnifier,
+  });
+  expect(computeIslandSize(magFeatureOff, "scope")).toEqual({
+    width: ISLAND_WIDTH,
+    height: ISLAND_HEIGHTS.scopeNoMagnifier,
+  });
+  expect(visibleVoicePacks(magFeatureOff).map((p) => p.id)).toEqual(["editing", "window", "system"]);
+  expect(scopeSummaryLabel(magFeatureOff)).toBe("全部");
+  expect(ISLAND_HEIGHTS.mainVoiceOnly).toBe(ISLAND_PADDING * 2 + 2 + 24 + 10 + 68);
+
+  // Dual-mode visual theme tokens maintain distinct obsidian-dark & optical-ceramic-light palettes
+  expect(DARK_THEME.canvas).not.toBe(LIGHT_THEME.canvas);
+  expect(DARK_THEME.ink).not.toBe(LIGHT_THEME.ink);
+  expect(DARK_THEME.mint).not.toBe(LIGHT_THEME.mint);
+  expect(DARK_THEME.cyan).not.toBe(LIGHT_THEME.cyan);
 });
 
 test("scopeSummaryLabel formats empty, full, partial, and disabled voice pack states", () => {
@@ -295,6 +331,45 @@ test("Twin Tactile Island enforces true Less-is-Most: 2 tactile tiles, zero tabs
   await app.press("新建标签");
   await app.waitFor("将执行：新建标签 ⌘T");
   expect(app.shows("辅助功能")).toBe(true);
+  expect(app.shows("屏幕录制")).toBe(true);
+
+  // Return to Prefs and turn OFF Screen Magnification master switch (Less-is-More progressive collapse)
+  await app.press("id:subview-back-btn");
+  await app.waitFor("屏幕放大");
+  await app.press("id:magnifier-feature-toggle");
+  await app.waitFor("已关闭，零追踪与截帧");
+  const collapsedPrefsText = app.texts().join(" ");
+  expect(collapsedPrefsText).not.toContain("默认画幅");
+  expect(collapsedPrefsText).not.toContain("稳锚防抖");
+  expect(collapsedPrefsText).not.toContain("文字锐化");
+
+  // Scope sub-view hides optics voice pack when screen magnification is disabled
+  await app.press("id:open-scope-btn");
+  await app.waitFor("编辑与文本");
+  expect(app.texts().join(" ")).not.toContain("阅读视窗");
+  await app.press("id:subview-back-btn");
+
+  // Diagnostics hides Screen Recording health row when screen magnification is disabled
+  await app.press("id:open-diag-btn");
+  await app.waitFor("辅助功能");
+  expect(app.texts().join(" ")).not.toContain("屏幕录制");
+  await app.press("id:subview-back-btn");
+
+  // Main Island morphs into a serene Single Voice Island with zero dead Lens tile
+  await app.press("id:subview-back-btn");
+  await app.waitFor("按住 Fn");
+  const singleVoiceText = app.texts().join(" ");
+  expect(singleVoiceText).toContain("语音");
+  expect(singleVoiceText).not.toContain("视窗");
+  expect(singleVoiceText).not.toContain("待机");
+
+  // Re-enable Screen Magnification from Prefs -> Twin Island & options return cleanly
+  await app.press("id:open-prefs-btn");
+  await app.waitFor("屏幕放大");
+  await app.press("id:magnifier-feature-toggle");
+  await app.waitFor("默认画幅");
+  await app.press("id:subview-back-btn");
+  await app.waitFor("视窗");
 
   await Cue.shutdown();
 });

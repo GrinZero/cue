@@ -41,6 +41,7 @@ export const INITIAL_SNAPSHOT: CueSnapshot = {
     errorMessage: null,
   },
   magnifier: {
+    featureEnabled: true,
     enabled: false,
     pinned: false,
     lensWidth: 960,

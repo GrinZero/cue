@@ -1,10 +1,11 @@
-import { type Bounds, cleanup, effect, mount, type Point, type Size, signal } from "nsh";
+import { type Bounds, cleanup, effect, mount, type Point, setColorScheme, type Size, signal } from "nsh";
 import { Application, displays, Tray, type TrayClickEvent, Window } from "nsh/desktop";
 import { Cue } from "cue-native";
 import { HubPanel } from "./src/HubPanel";
 import {
   bootRuntime,
   computeIslandSize,
+  type PanelView,
   panelView,
   patchConfig,
   snapshot,
@@ -55,11 +56,13 @@ export function CueApp() {
   let lastBlurClosedAt = 0;
   let lastTrayBounds: Bounds | null = null;
   let quitting = false;
+  let qaViewOverride: PanelView | null = null;
 
   const openHubAt = (bounds?: Bounds | null) => {
     if (bounds) lastTrayBounds = bounds;
-    panelView.set("main");
-    const targetSize = computeIslandSize(snapshot(), "main");
+    const initialView: PanelView = qaViewOverride ?? "main";
+    panelView.set(initialView);
+    const targetSize = computeIslandSize(snapshot(), initialView);
     hubPosition.set(atIcon(bounds ?? lastTrayBounds, targetSize));
     hubActivate.set(false);
     hubOpen.set(true);
@@ -106,6 +109,15 @@ export function CueApp() {
     onHubClose: () => {
       closeHub();
     },
+    onQaState: (appearance, view) => {
+      if (appearance === "light" || appearance === "dark" || appearance === "system") {
+        setColorScheme(appearance);
+      }
+      if (view === "main" || view === "prefs" || view === "scope" || view === "diag") {
+        qaViewOverride = view;
+        panelView.set(view);
+      }
+    },
   });
 
   const stopQuitRequest = Application.on("quitRequest", () => {
@@ -124,7 +136,7 @@ export function CueApp() {
     }
   });
 
-  // Keep the frameless popup window cleanly sized to the active Island state (152px / 214px / prefs).
+  // Keep the frameless popup window cleanly sized to the active Island state (124px / 154px / 218px / prefs).
   let lastBoundsKey = "";
   effect(() => {
     if (!hubOpen()) {
@@ -145,48 +157,56 @@ export function CueApp() {
     }
   });
 
-  // Minimal 3-item Tray context menu (zero pixel constants, zero duplicate submenus).
+  // Minimal Tray context menu (adapts cleanly when Screen Magnification is disabled).
   let lastTrayKey = "";
   effect(() => {
     const s = snapshot();
     if (!s.running) return;
+    const magFeatureOn = s.magnifier.featureEnabled;
+    const magActive = magFeatureOn && s.magnifier.enabled;
     const tooltip = s.isListening
       ? "Cue · 聆听中"
-      : s.magnifier.enabled
+      : magActive
         ? `Cue · 视窗 ${s.magnifier.formattedZoom}`
         : s.copilotEnabled
           ? "Cue · 按住 Fn"
           : "Cue · 已暂停";
 
-    const trayKey = `${s.isListening}|${s.magnifier.enabled}|${s.copilotEnabled}|${tooltip}`;
+    const trayKey = `${s.isListening}|${magFeatureOn}|${magActive}|${s.copilotEnabled}|${tooltip}`;
     if (trayKey === lastTrayKey) return;
     lastTrayKey = trayKey;
 
     const icon = resolveTrayIcon({
       isListening: s.isListening,
-      magnifierEnabled: s.magnifier.enabled,
+      magnifierEnabled: magActive,
       copilotEnabled: s.copilotEnabled,
     });
+
+    const menuItems = [
+      {
+        label: s.copilotEnabled ? "暂停语音指令" : "恢复语音指令",
+        onSelect: () => void patchConfig({ copilotEnabled: !s.copilotEnabled }),
+      },
+      ...(magFeatureOn
+        ? [
+            {
+              label: magActive ? "关闭阅读视窗 (⌥⌘Z)" : "开启阅读视窗 (⌥⌘Z)",
+              onSelect: () => void toggleMagnifier(),
+            },
+          ]
+        : []),
+      { type: "separator" as const },
+      {
+        label: "退出 Cue",
+        onSelect: () => void requestCleanQuit(),
+      },
+    ];
 
     Tray.set({
       icon,
       tooltip,
       onClick: toggleHubFromTray,
-      menu: [
-        {
-          label: s.copilotEnabled ? "暂停语音指令" : "恢复语音指令",
-          onSelect: () => void patchConfig({ copilotEnabled: !s.copilotEnabled }),
-        },
-        {
-          label: s.magnifier.enabled ? "关闭阅读视窗 (⌥⌘Z)" : "开启阅读视窗 (⌥⌘Z)",
-          onSelect: () => void toggleMagnifier(),
-        },
-        { type: "separator" },
-        {
-          label: "退出 Cue",
-          onSelect: () => void requestCleanQuit(),
-        },
-      ],
+      menu: menuItems,
     });
   });
 

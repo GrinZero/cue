@@ -10,16 +10,21 @@ import {
 } from "../state/actions";
 import { panelView, snapshot } from "../state/runtime";
 import { hasMissingPermission } from "../state/selectors";
-import { INTERACTIVE_TRANSITION, TILE_RADIUS, theme } from "../theme";
+import { INTERACTIVE_TRANSITION, TILE_RADIUS, useTheme } from "../theme";
 
 /**
- * Primary View — "Twin Tactile Island"
- * Default idle size: 248×152 (only 4 interactive controls: Voice tile, Lens tile, Prefs, Quit).
- * Breathes open to 248×214 ONLY while the Reading Lens is active (Pin + compact Zoom stepper).
+ * Primary View — "Twin Tactile Island" (adapts into a serene Single Voice Island
+ * when Screen Magnification is disabled in Preferences).
+ * - Magnifier enabled (idle): 248×154 (Voice + Lens tactile tiles)
+ * - Magnifier enabled (active): 248×218 (contextual Pin + compact Zoom stepper)
+ * - Magnifier disabled: 248×124 (single horizontal Voice acoustic card, zero dead controls)
  */
 export function TwinIslandView(props: { onQuit: () => void }) {
   const s = () => snapshot();
+  const t = () => useTheme();
   const mag = () => s().magnifier;
+  const magFeatureOn = () => mag().featureEnabled;
+  const magActive = () => magFeatureOn() && mag().enabled;
   const missingPerm = () => hasMissingPermission(s()) && !s().noTapMode;
   const voiceSub = () => {
     if (!s().model.ready) return "暂不可用";
@@ -51,7 +56,7 @@ export function TwinIslandView(props: { onQuit: () => void }) {
               opacity: s().copilotEnabled ? 1 : 0.5,
             }}
           />
-          <Text style={{ fontSize: 13, fontWeight: "600", color: theme.ink }}>Cue</Text>
+          <Text style={{ fontSize: 13, fontWeight: "600", color: t().ink }}>Cue</Text>
         </View>
 
         {s().pulseBanner ? (
@@ -63,16 +68,16 @@ export function TwinIslandView(props: { onQuit: () => void }) {
               borderRadius: 10,
               alignItems: "center",
               justifyContent: "center",
-              backgroundColor: s().isPulseAmber ? theme.amberSoft : theme.cyanSoft,
+              backgroundColor: s().isPulseAmber ? t().amberSoft : t().cyanSoft,
               borderWidth: 1,
-              borderColor: s().isPulseAmber ? theme.amberRim : theme.tileLensRim,
+              borderColor: s().isPulseAmber ? t().amberRim : t().tileLensRim,
             }}
           >
             <Text
               style={{
                 fontSize: 10,
                 fontWeight: "600",
-                color: s().isPulseAmber ? theme.amber : theme.cyan,
+                color: s().isPulseAmber ? t().amber : t().cyan,
                 numberOfLines: 1,
               }}
             >
@@ -95,8 +100,8 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                 justifyContent: "center",
                 backgroundColor: "transparent",
               }}
-              hoverStyle={{ backgroundColor: theme.btnHover }}
-              activeStyle={{ backgroundColor: theme.btnPress, transform: [{ scale: 0.91 }] }}
+              hoverStyle={{ backgroundColor: t().btnHover }}
+              activeStyle={{ backgroundColor: t().btnPress, transform: [{ scale: 0.91 }] }}
             >
               <SlidersGlyph />
             </View>
@@ -114,8 +119,8 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                 justifyContent: "center",
                 backgroundColor: "transparent",
               }}
-              hoverStyle={{ backgroundColor: theme.btnHover }}
-              activeStyle={{ backgroundColor: theme.btnPress, transform: [{ scale: 0.91 }] }}
+              hoverStyle={{ backgroundColor: t().btnHover }}
+              activeStyle={{ backgroundColor: t().btnPress, transform: [{ scale: 0.91 }] }}
             >
               <PowerGlyph />
             </View>
@@ -123,7 +128,7 @@ export function TwinIslandView(props: { onQuit: () => void }) {
         )}
       </View>
 
-      {/* Silence is Golden: Permission bar only renders when something actually needs attention */}
+      {/* Silence is Golden: Permission bar only renders when an enabled feature needs attention */}
       {missingPerm() ? (
         <View
           testID="permission-alert-bar"
@@ -134,13 +139,13 @@ export function TwinIslandView(props: { onQuit: () => void }) {
             justifyContent: "space-between",
             paddingHorizontal: 9,
             borderRadius: 10,
-            backgroundColor: theme.amberSoft,
+            backgroundColor: t().amberSoft,
             borderWidth: 1,
-            borderColor: theme.amberRim,
+            borderColor: t().amberRim,
             gap: 6,
           }}
         >
-          <Text style={{ flex: 1, fontSize: 10.5, fontWeight: "500", color: theme.amberText, numberOfLines: 1 }}>
+          <Text style={{ flex: 1, fontSize: 10.5, fontWeight: "500", color: t().amberText, numberOfLines: 1 }}>
             {!s().permissions.accessibility ? "开启辅助功能以监听 Fn" : "开启屏幕录制以启用视窗"}
           </Text>
           <View
@@ -155,19 +160,181 @@ export function TwinIslandView(props: { onQuit: () => void }) {
               borderRadius: 10,
               alignItems: "center",
               justifyContent: "center",
-              backgroundColor: theme.amber,
+              backgroundColor: t().amber,
             }}
             hoverStyle={{ opacity: 0.92 }}
             activeStyle={{ transform: [{ scale: 0.94 }], opacity: 0.80 }}
           >
-            <Text style={{ fontSize: 10, fontWeight: "700", color: theme.voidInk }}>前往</Text>
+            <Text style={{ fontSize: 10, fontWeight: "700", color: t().voidInk }}>前往</Text>
           </View>
         </View>
       ) : null}
 
-      {/* Twin Tactile Tiles — Ergonomic 108×98 switches built for one-handed M575 flicks */}
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        {/* Left Tile: Voice Copilot (On / Paused) */}
+      {magFeatureOn() ? (
+        /* Twin Tactile Tiles — Ergonomic 108×98 switches built for one-handed M575 flicks */
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          {/* Left Tile: Voice Copilot (On / Paused) */}
+          <View
+            testID="tile-voice"
+            role="button"
+            accessibilityLabel="切换语音指令"
+            onPress={() => void patchConfig({ copilotEnabled: !s().copilotEnabled })}
+            style={{
+              ...INTERACTIVE_TRANSITION,
+              flex: 1,
+              height: 98,
+              borderRadius: TILE_RADIUS,
+              paddingHorizontal: 11,
+              paddingTop: 11,
+              paddingBottom: 11,
+              justifyContent: "space-between",
+              backgroundColor: s().copilotEnabled ? t().tileVoiceBg : t().tileOff,
+              backgroundImage: s().copilotEnabled ? t().tileVoiceOn : undefined,
+              borderWidth: 1,
+              borderColor: s().copilotEnabled ? t().tileVoiceRim : t().tileOffRim,
+            }}
+            hoverStyle={{
+              backgroundColor: s().copilotEnabled ? t().tileVoiceBgHover : t().tileOffHover,
+              borderColor: s().copilotEnabled ? t().tileVoiceRimHover : t().tileOffRimHover,
+            }}
+            activeStyle={{
+              transform: [{ scale: 0.965 }],
+              opacity: 0.88,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between" }}>
+              <View
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 9,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: s().copilotEnabled ? t().mintSoft : t().subtleBtn,
+                }}
+              >
+                <WaveformGlyph active={s().copilotEnabled} />
+              </View>
+              <View
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: 3,
+                  marginTop: 3,
+                  marginRight: 1,
+                  backgroundColor: s().copilotEnabled
+                    ? s().isListening
+                      ? t().amber
+                      : t().mint
+                    : t().dotOff,
+                }}
+              />
+            </View>
+            <View style={{ gap: 2 }}>
+              <Text
+                style={{
+                  fontSize: 13.5,
+                  fontWeight: "600",
+                  color: s().copilotEnabled ? t().ink : t().inkSoft,
+                }}
+              >
+                语音
+              </Text>
+              <Text
+                testID="tile-voice-sub"
+                style={{
+                  fontSize: 11,
+                  fontWeight: "500",
+                  color: s().copilotEnabled ? t().mintInk : t().slate,
+                }}
+              >
+                {voiceSub()}
+              </Text>
+            </View>
+          </View>
+
+          {/* Right Tile: Optical Reading Lens (On / Standby) */}
+          <View
+            testID="tile-lens"
+            role="button"
+            accessibilityLabel="切换阅读视窗"
+            onPress={() => void toggleMagnifier()}
+            style={{
+              ...INTERACTIVE_TRANSITION,
+              flex: 1,
+              height: 98,
+              borderRadius: TILE_RADIUS,
+              paddingHorizontal: 11,
+              paddingTop: 11,
+              paddingBottom: 11,
+              justifyContent: "space-between",
+              backgroundColor: magActive() ? t().tileLensBg : t().tileOff,
+              backgroundImage: magActive() ? t().tileLensOn : undefined,
+              borderWidth: 1,
+              borderColor: magActive() ? t().tileLensRim : t().tileOffRim,
+            }}
+            hoverStyle={{
+              backgroundColor: magActive() ? t().tileLensBgHover : t().tileOffHover,
+              borderColor: magActive() ? t().tileLensRimHover : t().tileOffRimHover,
+            }}
+            activeStyle={{
+              transform: [{ scale: 0.965 }],
+              opacity: 0.88,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between" }}>
+              <View
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 9,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: magActive() ? t().cyanSoft : t().subtleBtn,
+                }}
+              >
+                <LensGlyph active={magActive()} />
+              </View>
+              <View
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: 3,
+                  marginTop: 3,
+                  marginRight: 1,
+                  backgroundColor: magActive()
+                    ? mag().pinned
+                      ? t().amber
+                      : t().cyan
+                    : t().dotOff,
+                }}
+              />
+            </View>
+            <View style={{ gap: 2 }}>
+              <Text
+                style={{
+                  fontSize: 13.5,
+                  fontWeight: "600",
+                  color: magActive() ? t().ink : t().inkSoft,
+                }}
+              >
+                视窗
+              </Text>
+              <Text
+                testID="tile-lens-sub"
+                style={{
+                  fontSize: 11,
+                  fontWeight: "500",
+                  color: magActive() ? t().cyanInk : t().slate,
+                }}
+              >
+                {magActive() ? `${mag().formattedZoom} · 开启` : "待机"}
+              </Text>
+            </View>
+          </View>
+        </View>
+      ) : (
+        /* Serene Single Acoustic Island — zero dead controls when Screen Magnification is off */
         <View
           testID="tile-voice"
           role="button"
@@ -175,61 +342,45 @@ export function TwinIslandView(props: { onQuit: () => void }) {
           onPress={() => void patchConfig({ copilotEnabled: !s().copilotEnabled })}
           style={{
             ...INTERACTIVE_TRANSITION,
-            flex: 1,
-            height: 98,
+            height: 68,
             borderRadius: TILE_RADIUS,
-            paddingHorizontal: 11,
-            paddingTop: 11,
-            paddingBottom: 11,
+            paddingHorizontal: 12,
+            flexDirection: "row",
+            alignItems: "center",
             justifyContent: "space-between",
-            backgroundColor: s().copilotEnabled ? "rgba(82, 224, 196, 0.08)" : theme.tileOff,
-            backgroundImage: s().copilotEnabled ? theme.tileVoiceOn : undefined,
+            gap: 11,
+            backgroundColor: s().copilotEnabled ? t().tileVoiceBg : t().tileOff,
+            backgroundImage: s().copilotEnabled ? t().tileVoiceOn : undefined,
             borderWidth: 1,
-            borderColor: s().copilotEnabled ? theme.tileVoiceRim : theme.tileOffRim,
+            borderColor: s().copilotEnabled ? t().tileVoiceRim : t().tileOffRim,
           }}
           hoverStyle={{
-            backgroundColor: s().copilotEnabled ? "rgba(82, 224, 196, 0.13)" : theme.tileOffHover,
-            borderColor: s().copilotEnabled ? theme.tileVoiceRimHover : theme.tileOffRimHover,
+            backgroundColor: s().copilotEnabled ? t().tileVoiceBgHover : t().tileOffHover,
+            borderColor: s().copilotEnabled ? t().tileVoiceRimHover : t().tileOffRimHover,
           }}
           activeStyle={{
-            transform: [{ scale: 0.965 }],
+            transform: [{ scale: 0.97 }],
             opacity: 0.88,
           }}
         >
-          <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between" }}>
-            <View
-              style={{
-                width: 32,
-                height: 32,
-                borderRadius: 9,
-                alignItems: "center",
-                justifyContent: "center",
-                backgroundColor: s().copilotEnabled ? theme.mintSoft : theme.subtleBtn,
-              }}
-            >
-              <WaveformGlyph active={s().copilotEnabled} />
-            </View>
-            <View
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: 3,
-                marginTop: 3,
-                marginRight: 1,
-                backgroundColor: s().copilotEnabled
-                  ? s().isListening
-                    ? theme.amber
-                    : theme.mint
-                  : "rgba(255, 255, 255, 0.14)",
-              }}
-            />
+          <View
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 10,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: s().copilotEnabled ? t().mintSoft : t().subtleBtn,
+            }}
+          >
+            <WaveformGlyph active={s().copilotEnabled} />
           </View>
-          <View style={{ gap: 2 }}>
+          <View style={{ flex: 1, gap: 2 }}>
             <Text
               style={{
                 fontSize: 13.5,
                 fontWeight: "600",
-                color: s().copilotEnabled ? theme.ink : theme.inkSoft,
+                color: s().copilotEnabled ? t().ink : t().inkSoft,
               }}
             >
               语音
@@ -239,97 +390,30 @@ export function TwinIslandView(props: { onQuit: () => void }) {
               style={{
                 fontSize: 11,
                 fontWeight: "500",
-                color: s().copilotEnabled ? theme.mintInk : theme.slate,
+                color: s().copilotEnabled ? t().mintInk : t().slate,
               }}
             >
               {voiceSub()}
             </Text>
           </View>
+          <View
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: 3.5,
+              marginRight: 2,
+              backgroundColor: s().copilotEnabled
+                ? s().isListening
+                  ? t().amber
+                  : t().mint
+                : t().dotOff,
+            }}
+          />
         </View>
+      )}
 
-        {/* Right Tile: Optical Reading Lens (On / Standby) */}
-        <View
-          testID="tile-lens"
-          role="button"
-          accessibilityLabel="切换阅读视窗"
-          onPress={() => void toggleMagnifier()}
-          style={{
-            ...INTERACTIVE_TRANSITION,
-            flex: 1,
-            height: 98,
-            borderRadius: TILE_RADIUS,
-            paddingHorizontal: 11,
-            paddingTop: 11,
-            paddingBottom: 11,
-            justifyContent: "space-between",
-            backgroundColor: mag().enabled ? "rgba(79, 217, 223, 0.09)" : theme.tileOff,
-            backgroundImage: mag().enabled ? theme.tileLensOn : undefined,
-            borderWidth: 1,
-            borderColor: mag().enabled ? theme.tileLensRim : theme.tileOffRim,
-          }}
-          hoverStyle={{
-            backgroundColor: mag().enabled ? "rgba(79, 217, 223, 0.14)" : theme.tileOffHover,
-            borderColor: mag().enabled ? theme.tileLensRimHover : theme.tileOffRimHover,
-          }}
-          activeStyle={{
-            transform: [{ scale: 0.965 }],
-            opacity: 0.88,
-          }}
-        >
-          <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between" }}>
-            <View
-              style={{
-                width: 32,
-                height: 32,
-                borderRadius: 9,
-                alignItems: "center",
-                justifyContent: "center",
-                backgroundColor: mag().enabled ? theme.cyanSoft : theme.subtleBtn,
-              }}
-            >
-              <LensGlyph active={mag().enabled} />
-            </View>
-            <View
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: 3,
-                marginTop: 3,
-                marginRight: 1,
-                backgroundColor: mag().enabled
-                  ? mag().pinned
-                    ? theme.amber
-                    : theme.cyan
-                  : "rgba(255, 255, 255, 0.14)",
-              }}
-            />
-          </View>
-          <View style={{ gap: 2 }}>
-            <Text
-              style={{
-                fontSize: 13.5,
-                fontWeight: "600",
-                color: mag().enabled ? theme.ink : theme.inkSoft,
-              }}
-            >
-              视窗
-            </Text>
-            <Text
-              testID="tile-lens-sub"
-              style={{
-                fontSize: 11,
-                fontWeight: "500",
-                color: mag().enabled ? theme.cyanInk : theme.slate,
-              }}
-            >
-              {mag().enabled ? `${mag().formattedZoom} · 开启` : "待机"}
-            </Text>
-          </View>
-        </View>
-      </View>
-
-      {/* Contextual Strip — ONLY materializes while Reading Lens is open! */}
-      {mag().enabled ? (
+      {/* Contextual Strip — ONLY materializes while Reading Lens is enabled & open! */}
+      {magActive() ? (
         <View style={{ gap: 6 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
             <View
@@ -344,13 +428,13 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                 borderRadius: 11,
                 alignItems: "center",
                 justifyContent: "center",
-                backgroundColor: mag().pinned ? theme.amberSoft : theme.subtleBtn,
+                backgroundColor: mag().pinned ? t().amberSoft : t().subtleBtn,
                 borderWidth: 1,
-                borderColor: mag().pinned ? theme.amberRim : theme.tileOffRim,
+                borderColor: mag().pinned ? t().amberRim : t().tileOffRim,
               }}
               hoverStyle={{
-                backgroundColor: mag().pinned ? "rgba(242, 180, 77, 0.22)" : theme.btnHover,
-                borderColor: mag().pinned ? "rgba(242, 180, 77, 0.45)" : theme.tileOffRimHover,
+                backgroundColor: mag().pinned ? t().amberSoftHover : t().btnHover,
+                borderColor: mag().pinned ? t().amberRimHover : t().tileOffRimHover,
               }}
               activeStyle={{ transform: [{ scale: 0.95 }], opacity: 0.86 }}
             >
@@ -358,7 +442,7 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                 style={{
                   fontSize: 11.5,
                   fontWeight: "600",
-                  color: mag().pinned ? theme.amber : theme.inkSoft,
+                  color: mag().pinned ? t().amber : t().inkSoft,
                 }}
               >
                 {mag().pinned ? "已钉住" : "钉住"}
@@ -374,9 +458,9 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "space-between",
-                backgroundColor: theme.well,
+                backgroundColor: t().well,
                 borderWidth: 1,
-                borderColor: theme.tileOffRim,
+                borderColor: t().tileOffRim,
               }}
             >
               <View
@@ -391,14 +475,14 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                   borderRadius: 8,
                   alignItems: "center",
                   justifyContent: "center",
-                  backgroundColor: theme.subtleBtn,
+                  backgroundColor: t().subtleBtn,
                 }}
-                hoverStyle={{ backgroundColor: theme.btnHover }}
-                activeStyle={{ backgroundColor: theme.btnPress, transform: [{ scale: 0.90 }] }}
+                hoverStyle={{ backgroundColor: t().btnHover }}
+                activeStyle={{ backgroundColor: t().btnPress, transform: [{ scale: 0.90 }] }}
               >
-                <Text style={{ fontSize: 14, fontWeight: "500", color: theme.inkSoft }}>−</Text>
+                <Text style={{ fontSize: 14, fontWeight: "500", color: t().inkSoft }}>−</Text>
               </View>
-              <Text testID="zoom-value-label" style={{ fontSize: 12, fontWeight: "700", color: theme.cyan }}>
+              <Text testID="zoom-value-label" style={{ fontSize: 12, fontWeight: "700", color: t().cyan }}>
                 {mag().formattedZoom}
               </Text>
               <View
@@ -413,17 +497,17 @@ export function TwinIslandView(props: { onQuit: () => void }) {
                   borderRadius: 8,
                   alignItems: "center",
                   justifyContent: "center",
-                  backgroundColor: theme.subtleBtn,
+                  backgroundColor: t().subtleBtn,
                 }}
-                hoverStyle={{ backgroundColor: theme.btnHover }}
-                activeStyle={{ backgroundColor: theme.btnPress, transform: [{ scale: 0.90 }] }}
+                hoverStyle={{ backgroundColor: t().btnHover }}
+                activeStyle={{ backgroundColor: t().btnPress, transform: [{ scale: 0.90 }] }}
               >
-                <Text style={{ fontSize: 14, fontWeight: "500", color: theme.inkSoft }}>+</Text>
+                <Text style={{ fontSize: 14, fontWeight: "500", color: t().inkSoft }}>+</Text>
               </View>
             </View>
           </View>
 
-          <Text style={{ fontSize: 9.5, lineHeight: 14, height: 14, color: theme.slateDim, textAlign: "center" }}>
+          <Text style={{ fontSize: 9.5, lineHeight: 14, height: 14, color: t().slateDim, textAlign: "center" }}>
             Fn+滚轮 调画幅 · 加 ⌥ 调倍率 · ESC 秒关
           </Text>
         </View>

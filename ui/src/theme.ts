@@ -1,12 +1,80 @@
+import { colorScheme } from "nsh";
+
 /**
- * Cue Visual Design Tokens — Twin Tactile Island
+ * Cue Visual Design Tokens — Twin Tactile Island (Dark & Light Dual Mode)
  *
  * Aesthetic direction: Dieter Rams · "Less, but better."
- * Default serene state is a 248×152 floating obsidian glass island housing two
- * physical-feel sensory switches (Voice & Lens), zero Hero banner, zero Tabs,
- * zero self-congratulatory status footers.
+ * - Dark Mode ("Obsidian Instrument"): matte obsidian glass shell with restrained
+ *   mint (acoustic voice) & cyan (optical lens) signals.
+ * - Light Mode ("Optical Ceramic"): cool satin alabaster shell with crisp white
+ *   ceramic tactile cards, machined carbon hairlines, and deepened high-contrast
+ *   emerald/cerulean accents (zero generic washed-out pastels).
  */
-export const theme = {
+export interface ThemeTokens {
+  // Shell & outer rim
+  canvas: string;
+  canvasRim: string;
+  canvasLensRim: string;
+  canvasListeningRim: string;
+
+  // Tactile tile surfaces
+  tileOff: string;
+  tileOffHover: string;
+  tileOffRim: string;
+  tileOffRimHover: string;
+  tileVoiceBg: string;
+  tileVoiceBgHover: string;
+  tileVoiceOn: string;
+  tileVoiceRim: string;
+  tileVoiceRimHover: string;
+  tileLensBg: string;
+  tileLensBgHover: string;
+  tileLensOn: string;
+  tileLensRim: string;
+  tileLensRimHover: string;
+  dotOff: string;
+
+  // Grouped preferences & interactive feedback surfaces
+  groupBg: string;
+  groupRim: string;
+  hairline: string;
+  well: string;
+  thumb: string;
+  subtleBtn: string;
+  btnHover: string;
+  btnPress: string;
+  rowHover: string;
+  rowPress: string;
+  backHover: string;
+  backPress: string;
+  diagLinkBg: string;
+  switchOff: string;
+  switchThumb: string;
+
+  // Typography ink
+  ink: string;
+  inkSoft: string;
+  slate: string;
+  slateDim: string;
+
+  // Semantic chromatic signals
+  mint: string;
+  mintSoft: string;
+  mintInk: string;
+  cyan: string;
+  cyanSoft: string;
+  cyanInk: string;
+  amber: string;
+  amberSoft: string;
+  amberSoftHover: string;
+  amberRim: string;
+  amberRimHover: string;
+  amberText: string;
+  jade: string;
+  voidInk: string;
+}
+
+export const DARK_THEME: ThemeTokens = {
   // Opaque matte obsidian glass shell (zero unblurred background text bleed-through)
   canvas: "#131820",
   canvasRim: "rgba(255, 255, 255, 0.13)",
@@ -18,14 +86,19 @@ export const theme = {
   tileOffHover: "rgba(255, 255, 255, 0.082)",
   tileOffRim: "rgba(255, 255, 255, 0.07)",
   tileOffRimHover: "rgba(255, 255, 255, 0.16)",
+  tileVoiceBg: "rgba(82, 224, 196, 0.08)",
+  tileVoiceBgHover: "rgba(82, 224, 196, 0.13)",
   tileVoiceOn:
     "linear-gradient(145deg, rgba(82, 224, 196, 0.22) 0%, rgba(82, 224, 196, 0.07) 58%, rgba(255, 255, 255, 0.03) 100%)",
   tileVoiceRim: "rgba(82, 224, 196, 0.30)",
   tileVoiceRimHover: "rgba(82, 224, 196, 0.52)",
+  tileLensBg: "rgba(79, 217, 223, 0.09)",
+  tileLensBgHover: "rgba(79, 217, 223, 0.14)",
   tileLensOn:
     "linear-gradient(145deg, rgba(79, 217, 223, 0.26) 0%, rgba(79, 217, 223, 0.08) 58%, rgba(255, 255, 255, 0.03) 100%)",
   tileLensRim: "rgba(79, 217, 223, 0.34)",
   tileLensRimHover: "rgba(79, 217, 223, 0.56)",
+  dotOff: "rgba(255, 255, 255, 0.14)",
 
   // Grouped preferences & interactive feedback surfaces
   groupBg: "rgba(255, 255, 255, 0.042)",
@@ -38,7 +111,11 @@ export const theme = {
   btnPress: "rgba(255, 255, 255, 0.17)",
   rowHover: "rgba(255, 255, 255, 0.055)",
   rowPress: "rgba(255, 255, 255, 0.10)",
+  backHover: "rgba(82, 224, 196, 0.11)",
+  backPress: "rgba(82, 224, 196, 0.20)",
+  diagLinkBg: "rgba(255, 255, 255, 0.032)",
   switchOff: "rgba(255, 255, 255, 0.16)",
+  switchThumb: "#FFFFFF",
 
   // Typography ink
   ink: "#F4F7FB",
@@ -55,11 +132,90 @@ export const theme = {
   cyanInk: "rgba(174, 244, 248, 0.92)",
   amber: "#F2B44D",
   amberSoft: "rgba(242, 180, 77, 0.14)",
+  amberSoftHover: "rgba(242, 180, 77, 0.22)",
   amberRim: "rgba(242, 180, 77, 0.28)",
+  amberRimHover: "rgba(242, 180, 77, 0.45)",
   amberText: "#FCE2B6",
   jade: "#61DA9F",
   voidInk: "#0B0E14",
-} as const;
+};
+
+export const LIGHT_THEME: ThemeTokens = {
+  // Machined optical ceramic shell (cool alabaster, crisp edge definition)
+  canvas: "#F2F4F8",
+  canvasRim: "rgba(15, 23, 36, 0.12)",
+  canvasLensRim: "rgba(10, 142, 160, 0.34)",
+  canvasListeningRim: "rgba(200, 121, 14, 0.46)",
+
+  // Tactile ceramic tile surfaces
+  tileOff: "rgba(255, 255, 255, 0.78)",
+  tileOffHover: "#FFFFFF",
+  tileOffRim: "rgba(15, 23, 36, 0.09)",
+  tileOffRimHover: "rgba(15, 23, 36, 0.18)",
+  tileVoiceBg: "#FFFFFF",
+  tileVoiceBgHover: "rgba(14, 159, 132, 0.08)",
+  tileVoiceOn:
+    "linear-gradient(145deg, rgba(14, 159, 132, 0.11) 0%, rgba(14, 159, 132, 0.035) 55%, rgba(14, 159, 132, 0.0) 100%)",
+  tileVoiceRim: "rgba(14, 159, 132, 0.30)",
+  tileVoiceRimHover: "rgba(14, 159, 132, 0.50)",
+  tileLensBg: "#FFFFFF",
+  tileLensBgHover: "rgba(10, 142, 160, 0.08)",
+  tileLensOn:
+    "linear-gradient(145deg, rgba(10, 142, 160, 0.12) 0%, rgba(10, 142, 160, 0.035) 55%, rgba(10, 142, 160, 0.0) 100%)",
+  tileLensRim: "rgba(10, 142, 160, 0.34)",
+  tileLensRimHover: "rgba(10, 142, 160, 0.54)",
+  dotOff: "rgba(15, 23, 36, 0.16)",
+
+  // Grouped preferences & interactive feedback surfaces
+  groupBg: "#FFFFFF",
+  groupRim: "rgba(15, 23, 36, 0.08)",
+  hairline: "rgba(15, 23, 36, 0.075)",
+  well: "rgba(15, 23, 36, 0.06)",
+  thumb: "#FFFFFF",
+  subtleBtn: "rgba(15, 23, 36, 0.055)",
+  btnHover: "rgba(15, 23, 36, 0.10)",
+  btnPress: "rgba(15, 23, 36, 0.15)",
+  rowHover: "rgba(15, 23, 36, 0.04)",
+  rowPress: "rgba(15, 23, 36, 0.08)",
+  backHover: "rgba(14, 159, 132, 0.10)",
+  backPress: "rgba(14, 159, 132, 0.18)",
+  diagLinkBg: "rgba(255, 255, 255, 0.85)",
+  switchOff: "rgba(15, 23, 36, 0.18)",
+  switchThumb: "#FFFFFF",
+
+  // Typography ink (high-contrast carbon slate)
+  ink: "#111824",
+  inkSoft: "rgba(17, 24, 36, 0.80)",
+  slate: "rgba(63, 76, 98, 0.78)",
+  slateDim: "rgba(63, 76, 98, 0.56)",
+
+  // Semantic chromatic signals (deepened for WCAG AA+ clarity on ceramic light)
+  mint: "#0E9F84",
+  mintSoft: "rgba(14, 159, 132, 0.13)",
+  mintInk: "#0A7460",
+  cyan: "#0A8EA0",
+  cyanSoft: "rgba(10, 142, 160, 0.13)",
+  cyanInk: "#076977",
+  amber: "#C8790E",
+  amberSoft: "rgba(200, 121, 14, 0.12)",
+  amberSoftHover: "rgba(200, 121, 14, 0.20)",
+  amberRim: "rgba(200, 121, 14, 0.30)",
+  amberRimHover: "rgba(200, 121, 14, 0.48)",
+  amberText: "#8A5005",
+  jade: "#129C63",
+  voidInk: "#FFFFFF",
+};
+
+/**
+ * Reactive theme selector bound to macOS / NSH system appearance (`colorScheme()`).
+ * Call inside reactive JSX expressions (`useTheme().ink`) so live Dark/Light transitions
+ * repaint immediately without restarting Cue.
+ */
+export function useTheme(): ThemeTokens {
+  return colorScheme() === "light" ? LIGHT_THEME : DARK_THEME;
+}
+
+export const theme = DARK_THEME;
 
 export const ISLAND_WIDTH = 248;
 export const ISLAND_PADDING = 10;
@@ -73,11 +229,14 @@ export const INTERACTIVE_TRANSITION = {
 } as const;
 
 export const ISLAND_HEIGHTS = {
-  mainIdle: 154,        // 22 chrome + 24 top + 10 gap + 98 tiles
-  mainLensActive: 218,  // 154 + 10 gap + 34 strip + 6 gap + 14 gesture hint
-  permissionExtra: 42,  // 32 bar + 10 gap
-  prefs: 468,           // Compact viewport with smoothWheel Scroll for all 3 groups + diagnostics
+  mainIdle: 154,          // 22 chrome + 24 top + 10 gap + 98 twin tiles
+  mainVoiceOnly: 124,     // 22 chrome + 24 top + 10 gap + 68 serene single acoustic card
+  mainLensActive: 218,    // 154 + 10 gap + 34 strip + 6 gap + 14 gesture hint
+  permissionExtra: 42,    // 32 bar + 10 gap
+  prefs: 486,             // Compact viewport with smoothWheel Scroll for all 3 groups + diagnostics
+  prefsNoMagnifier: 358,  // Collapsed single-row Optics group + Diagnostics fits 100% with zero scroll clipping
   prefsAudioAuthExtra: 36,
-  scope: 252,           // 4 compact domain rows with balanced bottom margin + Scroll safety
-  diag: 368,            // Compact diagnostics viewport with smoothWheel Scroll
+  scope: 252,             // 4 compact domain rows with balanced bottom margin + Scroll safety
+  scopeNoMagnifier: 204,  // 3 voice domain rows when optics magnification is disabled
+  diag: 368,              // Compact diagnostics viewport with smoothWheel Scroll
 } as const;

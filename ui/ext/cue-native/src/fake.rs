@@ -73,13 +73,22 @@ impl FakeBackend {
                 .map(|p| p.enabled)
                 .unwrap_or(true)
         };
-        let optics_on = pack_enabled("optics");
+        let feature_on = g.snapshot.magnifier.feature_enabled;
+        let optics_pack_on = pack_enabled("optics");
+        let optics_on = feature_on && optics_pack_on;
         let window_on = pack_enabled("window");
         let system_on = pack_enabled("system");
         let editing_on = pack_enabled("editing");
         drop(g);
 
         if trimmed.contains("放大镜") || trimmed.contains("大屏模式") {
+            let reject = if !feature_on {
+                Some("magnifier_feature_disabled".into())
+            } else if !optics_pack_on {
+                Some("pack_disabled:optics".into())
+            } else {
+                None
+            };
             return PredictResult {
                 input_text: trimmed,
                 is_magnifier_intent: true,
@@ -90,7 +99,7 @@ impl FakeBackend {
                 pass_prob: 0.03,
                 phonemes: vec!["f".into(), "ang".into(), "d".into(), "a".into()],
                 latency_ms: 0.12,
-                guardrail_rejection: if optics_on { None } else { Some("pack_disabled:optics".into()) },
+                guardrail_rejection: reject,
                 rule_disabled: !optics_on,
                 would_execute: optics_on,
                 top3: vec![PredictTopItem {
@@ -255,6 +264,16 @@ impl FakeBackend {
 
     pub(crate) fn toggle_magnifier(&self) -> CueSnapshot {
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !g.snapshot.magnifier.feature_enabled {
+            g.snapshot.magnifier.enabled = false;
+            g.snapshot.magnifier.pinned = false;
+            g.snapshot.magnifier.lens_visible = false;
+            g.snapshot.magnifier.target_fps = 0;
+            g.snapshot.magnifier.refresh_tier = "休眠 0Hz".into();
+            g.seq += 1;
+            g.snapshot.seq = g.seq;
+            return g.snapshot.clone();
+        }
         g.snapshot.magnifier.enabled = !g.snapshot.magnifier.enabled;
         g.snapshot.magnifier.lens_visible = g.snapshot.magnifier.enabled;
         g.snapshot.magnifier.target_fps = if g.snapshot.magnifier.enabled { 120 } else { 0 };
@@ -270,6 +289,14 @@ impl FakeBackend {
 
     pub(crate) fn toggle_magnifier_pin(&self) -> CueSnapshot {
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !g.snapshot.magnifier.feature_enabled {
+            g.snapshot.magnifier.pinned = false;
+            g.snapshot.magnifier.enabled = false;
+            g.snapshot.magnifier.lens_visible = false;
+            g.seq += 1;
+            g.snapshot.seq = g.seq;
+            return g.snapshot.clone();
+        }
         g.snapshot.magnifier.pinned = !g.snapshot.magnifier.pinned;
         if g.snapshot.magnifier.pinned {
             g.snapshot.magnifier.enabled = true;
@@ -283,10 +310,26 @@ impl FakeBackend {
     pub(crate) fn patch_magnifier(&self, patch: MagnifierPatch) -> CueSnapshot {
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let m = &mut g.snapshot.magnifier;
+        if let Some(v) = patch.feature_enabled {
+            m.feature_enabled = v;
+            if !v {
+                m.enabled = false;
+                m.pinned = false;
+                m.lens_visible = false;
+                m.target_fps = 0;
+                m.refresh_tier = "休眠 0Hz".into();
+            }
+        }
         if let Some(v) = patch.enabled {
-            m.enabled = v;
-            m.lens_visible = v;
-            m.target_fps = if v { 120 } else { 0 };
+            let eff = m.feature_enabled && v;
+            m.enabled = eff;
+            m.lens_visible = eff;
+            m.target_fps = if eff { 120 } else { 0 };
+            m.refresh_tier = if eff {
+                "活跃跟随 120Hz".into()
+            } else {
+                "休眠 0Hz".into()
+            };
         }
         if let Some(v) = patch.lens_width {
             m.lens_width = v.clamp(220.0, 2240.0);
@@ -313,7 +356,7 @@ impl FakeBackend {
             m.crosshair = v;
         }
         if let Some(v) = patch.pinned {
-            m.pinned = v;
+            m.pinned = m.feature_enabled && v;
         }
         if let Some(v) = patch.crisp_pixel_mode {
             m.crisp_pixel_mode = v;
@@ -575,6 +618,7 @@ fn default_snapshot(model_size_bytes: u32) -> CueSnapshot {
             error_message: None,
         },
         magnifier: CueMagnifierState {
+            feature_enabled: true,
             enabled: false,
             pinned: false,
             lens_width: 960.0,

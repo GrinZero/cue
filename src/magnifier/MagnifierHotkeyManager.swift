@@ -31,6 +31,10 @@ public enum MagnifierHotkeyAction: UInt32, CaseIterable, Sendable {
         UInt32(optionKey | cmdKey)
     }
 
+    public var isMagnifierAction: Bool {
+        self != .toggleControlPanel
+    }
+
     public var shortcutLabel: String {
         switch self {
         case .toggleEnabled: return "⌥⌘Z"
@@ -50,6 +54,7 @@ public final class MagnifierHotkeyManager {
 
     private var eventHandlerRef: EventHandlerRef?
     private var hotKeyRefs: [EventHotKeyRef] = []
+    public private(set) var registeredActions: Set<MagnifierHotkeyAction> = []
     public var onAction: ((MagnifierHotkeyAction) -> Void)?
 
     public init() {}
@@ -58,8 +63,13 @@ public final class MagnifierHotkeyManager {
         unregisterAll()
     }
 
-    public func registerAll() {
+    public func registerAll(includeMagnifierHotkeys: Bool = true) {
         unregisterAll()
+
+        let actionsToRegister = MagnifierHotkeyAction.allCases.filter { action in
+            includeMagnifierHotkeys || !action.isMagnifierAction
+        }
+        guard !actionsToRegister.isEmpty else { return }
 
         var eventSpec = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
@@ -102,7 +112,7 @@ public final class MagnifierHotkeyManager {
 
         guard status == noErr else { return }
 
-        for action in MagnifierHotkeyAction.allCases {
+        for action in actionsToRegister {
             var ref: EventHotKeyRef?
             let hotKeyID = EventHotKeyID(signature: Self.signature, id: action.rawValue)
             let regErr = RegisterEventHotKey(
@@ -115,6 +125,7 @@ public final class MagnifierHotkeyManager {
             )
             if regErr == noErr, let r = ref {
                 hotKeyRefs.append(r)
+                registeredActions.insert(action)
             }
         }
     }
@@ -124,6 +135,7 @@ public final class MagnifierHotkeyManager {
             UnregisterEventHotKey(ref)
         }
         hotKeyRefs.removeAll()
+        registeredActions.removeAll()
         if let handler = eventHandlerRef {
             RemoveEventHandler(handler)
             eventHandlerRef = nil

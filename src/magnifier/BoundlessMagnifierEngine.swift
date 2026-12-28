@@ -36,8 +36,10 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
 
     // C-level nanosecond unfair lock for EventTap pointer sync & SCStream frame coalescing
     private var hotLock = os_unfair_lock_s()
+    private var featureEnabledThreadSafeFlag: Bool = true
     private var enabledThreadSafeFlag: Bool = false
     private var displayLinkHighRateThreadSafe: Bool = false
+    private var isStarted: Bool = false
     private var pendingQuartzCursor: CGPoint?
     private var pendingUserInteraction: Bool = false
     private var pendingCursorDispatchScheduled: Bool = false
@@ -105,7 +107,8 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         var sanitized = config
         sanitized.sanitize()
         self.config = sanitized
-        self.enabledThreadSafeFlag = sanitized.enabled
+        self.featureEnabledThreadSafeFlag = sanitized.featureEnabled
+        self.enabledThreadSafeFlag = sanitized.featureEnabled && sanitized.enabled
         self.configPath = configPath
         self.lockPath = lockPath
         self.port = port
@@ -113,53 +116,58 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         wireCallbacks()
     }
 
-    /// Lock-protected, main-thread-deadlock-free enabled state for fast checks inside `CGEventTap` (~15 ns).
-    public var isEnabledThreadSafe: Bool {
+    /// Lock-protected, main-thread-deadlock-free master feature flag for fast checks inside `CGEventTap` (~15 ns).
+    public var isFeatureEnabledThreadSafe: Bool {
         os_unfair_lock_lock(&hotLock)
-        let flag = enabledThreadSafeFlag
+        let flag = featureEnabledThreadSafeFlag
         os_unfair_lock_unlock(&hotLock)
         return flag
     }
 
+    /// Lock-protected, main-thread-deadlock-free active lens state for fast checks inside `CGEventTap` (~15 ns).
+    public var isEnabledThreadSafe: Bool {
+        os_unfair_lock_lock(&hotLock)
+        let flag = featureEnabledThreadSafeFlag && enabledThreadSafeFlag
+        os_unfair_lock_unlock(&hotLock)
+        return flag
+    }
+
+    /// Runtime inspection helpers for zero-overhead teardown verification in unit tests.
+    public var isDisplayDriverActive: Bool {
+        displayLink != nil || fallbackTrackingTimer != nil
+    }
+
+    public var isObservingSystemEvents: Bool {
+        screenParamsObserver != nil || appActivateObserver != nil
+    }
+
+    public var hasAllocatedLensWindow: Bool {
+        lensController.hasAllocatedWindow
+    }
+
+    public var registeredHotkeyActions: Set<MagnifierHotkeyAction> {
+        hotkeyManager.registeredActions
+    }
+
     public func start() {
         dispatchPrecondition(condition: .onQueue(.main))
+        isStarted = true
         refreshCachedDisplaysOnMain()
         if let first = cachedDisplays.first(where: { $0.displayID == CGMainDisplayID() }) ?? cachedDisplays.first {
             activeDisplay = first
         }
-        if screenParamsObserver == nil {
-            screenParamsObserver = NotificationCenter.default.addObserver(
-                forName: NSApplication.didChangeScreenParametersNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                guard let self = self else { return }
-                self.refreshCachedDisplaysOnMain()
-                if self.config.enabled {
-                    self.tickTracking(forceRedraw: true, allowCaptureReconfigure: true)
-                }
-            }
-        }
-        if appActivateObserver == nil {
-            appActivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.didActivateApplicationNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                guard let self = self, self.config.enabled else { return }
-                let now = ProcessInfo.processInfo.systemUptime
-                _ = self.refreshController.noteInteraction(now: now)
-                self.tickTracking(forceRedraw: false, allowCaptureReconfigure: true)
-                // Re-check 50ms later in case WindowServer resets cursor visibility after app activation finishes
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-                    guard let self = self, self.config.enabled else { return }
-                    self.tickTracking(forceRedraw: false, allowCaptureReconfigure: true)
-                }
-            }
-        }
-        hotkeyManager.registerAll()
 
-        // Zero-overhead idle start when magnifier defaults to disabled: no DisplayLink, no timer, no capture stream!
+        if !config.featureEnabled {
+            teardownFeatureHooksOnMain()
+            hotkeyManager.registerAll(includeMagnifierHotkeys: false)
+            emitSnapshotOnMain(immediate: true)
+            return
+        }
+
+        attachSystemObserversOnMain()
+        hotkeyManager.registerAll(includeMagnifierHotkeys: true)
+
+        // Zero-overhead idle start when magnifier defaults to standby: no DisplayLink, no timer, no capture stream!
         if config.enabled {
             ensureDisplayDriverRunning(for: activeDisplay, highRate: true)
             tickTracking(forceRedraw: true, allowCaptureReconfigure: true)
@@ -172,7 +180,53 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     }
 
     public func stop() {
-        stopDisplayDriver()
+        isStarted = false
+        if saveWorkItem != nil {
+            saveWorkItem?.cancel()
+            saveWorkItem = nil
+            _ = config.save(to: configPath)
+        }
+        snapshotThrottleWorkItem?.cancel()
+        snapshotThrottleWorkItem = nil
+        teardownFeatureHooksOnMain()
+        setThreadSafeFlags(featureEnabled: false, enabled: false)
+        hotkeyManager.unregisterAll()
+    }
+
+    private func attachSystemObserversOnMain() {
+        if screenParamsObserver == nil {
+            screenParamsObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self = self else { return }
+                self.refreshCachedDisplaysOnMain()
+                if self.config.featureEnabled && self.config.enabled {
+                    self.tickTracking(forceRedraw: true, allowCaptureReconfigure: true)
+                }
+            }
+        }
+        if appActivateObserver == nil {
+            appActivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self = self, self.config.featureEnabled && self.config.enabled else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                _ = self.refreshController.noteInteraction(now: now)
+                self.tickTracking(forceRedraw: false, allowCaptureReconfigure: true)
+                // Re-check 50ms later in case WindowServer resets cursor visibility after app activation finishes
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    guard let self = self, self.config.featureEnabled && self.config.enabled else { return }
+                    self.tickTracking(forceRedraw: false, allowCaptureReconfigure: true)
+                }
+            }
+        }
+    }
+
+    private func removeSystemObserversOnMain() {
         if let obs = screenParamsObserver {
             NotificationCenter.default.removeObserver(obs)
             screenParamsObserver = nil
@@ -181,18 +235,28 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
             appActivateObserver = nil
         }
+    }
+
+    /// Complete zero-overhead teardown when the screen magnification feature is disabled or engine stops:
+    /// destroys the overlay window, stops capture & display link, removes observers, restores cursor, clears buffers.
+    private func teardownFeatureHooksOnMain() {
+        let now = ProcessInfo.processInfo.systemUptime
+        stopDisplayDriver()
+        removeSystemObserversOnMain()
         lastQuartzAppKitCursor = nil
         lastQuartzCursorUptime = 0
-        saveWorkItem?.cancel()
-        snapshotThrottleWorkItem?.cancel()
-        setEnabledThreadSafeFlag(false)
+        lastLayout = nil
+        previewOverridePoint = nil
+        previewOverrideUntil = 0
         viewportController.reset()
         cursorGuard.restoreHardwareCursorIfNeeded()
-        hotkeyManager.unregisterAll()
-        captureEngine.stop()
-        lensController.hide()
+        _ = refreshController.tick(cursor: lastCursor, enabled: false, now: now)
+        lensController.destroyWindow()
         latestSurface = nil
         latestSurfaceDisplayID = 0
+        lastConfiguredCaptureEnabled = false
+        lastConfiguredTargetFPS = 0
+        captureEngine.stop()
     }
 
     /// Pure coalescing decision helper (unit-testable & benchmarkable):
@@ -210,7 +274,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     /// Ultra-lightweight `os_unfair_lock` coalescing (~25 ns) — never blocks EventTap and coalesces into 120Hz VSync.
     public func updateCursorFromQuartzEvent(_ quartzPoint: CGPoint) {
         os_unfair_lock_lock(&hotLock)
-        guard enabledThreadSafeFlag else {
+        guard featureEnabledThreadSafeFlag && enabledThreadSafeFlag else {
             os_unfair_lock_unlock(&hotLock)
             return
         }
@@ -237,7 +301,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     /// and `SystemCursorGuard` immediately re-checks hardware cursor visibility after keystroke/click events.
     public func noteUserInteractionFromEventTap(quartzPoint: CGPoint?) {
         os_unfair_lock_lock(&hotLock)
-        guard enabledThreadSafeFlag else {
+        guard featureEnabledThreadSafeFlag && enabledThreadSafeFlag else {
             os_unfair_lock_unlock(&hotLock)
             return
         }
@@ -317,6 +381,18 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     }
 
     @discardableResult
+    public func setFeatureEnabledSync(_ featureEnabled: Bool) -> MagnifierRuntimeSnapshot {
+        applyPatchSync(
+            MagnifierConfigPatch(
+                featureEnabled: featureEnabled,
+                enabled: featureEnabled ? nil : false,
+                pinned: featureEnabled ? nil : false
+            ),
+            flashLens: false
+        )
+    }
+
+    @discardableResult
     public func toggleEnabledSync() -> MagnifierRuntimeSnapshot {
         if Thread.isMainThread {
             toggleEnabledOnMain()
@@ -360,7 +436,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     @discardableResult
     public func handleFnOptionWheelZoomStepsSync(_ steps: Int) -> MagnifierRuntimeSnapshot {
         let runner: () -> MagnifierRuntimeSnapshot = {
-            guard steps != 0 else { return self.buildSnapshotOnMain() }
+            guard self.config.featureEnabled, steps != 0 else { return self.buildSnapshotOnMain() }
             var next = self.config
             let wasEnabled = next.enabled
             if !wasEnabled {
@@ -405,7 +481,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     @discardableResult
     public func handleFnWheelStepsSync(_ steps: Int) -> MagnifierRuntimeSnapshot {
         let runner: () -> MagnifierRuntimeSnapshot = {
-            guard steps != 0 else { return self.buildSnapshotOnMain() }
+            guard self.config.featureEnabled, steps != 0 else { return self.buildSnapshotOnMain() }
             if self.cachedDisplays.isEmpty {
                 self.refreshCachedDisplaysOnMain()
             }
@@ -459,6 +535,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     @discardableResult
     public func togglePinnedSync() -> MagnifierRuntimeSnapshot {
         let runner: () -> MagnifierRuntimeSnapshot = {
+            guard self.config.featureEnabled else { return self.buildSnapshotOnMain() }
             if self.config.pinned {
                 self.applyPatchOnMain(MagnifierConfigPatch(pinned: false), flashLens: true, throttleSnapshotEmit: false)
             } else {
@@ -483,6 +560,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     @discardableResult
     public func setPinnedSync(_ pinned: Bool) -> MagnifierRuntimeSnapshot {
         let runner: () -> MagnifierRuntimeSnapshot = {
+            guard self.config.featureEnabled else { return self.buildSnapshotOnMain() }
             if pinned {
                 let anchor = self.currentAnchorPointForPin()
                 self.applyPatchOnMain(
@@ -516,6 +594,9 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
 
     /// Executes a voice-triggered magnifier intent and returns concise confirmation copy.
     public func handleVoiceIntent(_ intent: MagnifierVoiceIntent) -> String {
+        guard isFeatureEnabledThreadSafe else {
+            return "◎ 屏幕放大已关闭"
+        }
         switch intent {
         case .enable:
             let snap = applyPatchSync(MagnifierConfigPatch(enabled: true), flashLens: true)
@@ -620,7 +701,7 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         captureEngine.onFrame = { [weak self] surface, displayID, _ in
             guard let self = self else { return }
             os_unfair_lock_lock(&self.hotLock)
-            guard self.enabledThreadSafeFlag else {
+            guard self.featureEnabledThreadSafeFlag && self.enabledThreadSafeFlag else {
                 os_unfair_lock_unlock(&self.hotLock)
                 return
             }
@@ -663,6 +744,11 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     }
 
     private func handleHotkey(_ action: MagnifierHotkeyAction) {
+        if action == .toggleControlPanel {
+            onToggleDeckRequested?()
+            return
+        }
+        guard config.featureEnabled else { return }
         switch action {
         case .toggleEnabled:
             toggleEnabledOnMain()
@@ -691,15 +777,21 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
         }
     }
 
-    private func setEnabledThreadSafeFlag(_ enabled: Bool) {
+    private func setThreadSafeFlags(featureEnabled: Bool, enabled: Bool) {
         os_unfair_lock_lock(&hotLock)
-        enabledThreadSafeFlag = enabled
-        if !enabled {
+        featureEnabledThreadSafeFlag = featureEnabled
+        let effectiveEnabled = featureEnabled && enabled
+        enabledThreadSafeFlag = effectiveEnabled
+        if !effectiveEnabled {
             pendingQuartzCursor = nil
             pendingUserInteraction = false
             pendingSurface = nil
         }
         os_unfair_lock_unlock(&hotLock)
+    }
+
+    private func setEnabledThreadSafeFlag(_ enabled: Bool) {
+        setThreadSafeFlags(featureEnabled: config.featureEnabled, enabled: enabled)
     }
 
     private func quickCancelOnMain(reason: String) {
@@ -720,11 +812,35 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     }
 
     private func applyPatchOnMain(_ patch: MagnifierConfigPatch, flashLens: Bool, throttleSnapshotEmit: Bool) {
+        let wasFeatureEnabled = config.featureEnabled
         let wasEnabled = config.enabled
         let prevTrackingMode = config.trackingMode
         patch.apply(to: &config)
-        setEnabledThreadSafeFlag(config.enabled)
-        scheduleConfigSave()
+        setThreadSafeFlags(featureEnabled: config.featureEnabled, enabled: config.enabled)
+
+        let featureToggled = (config.featureEnabled != wasFeatureEnabled)
+        if featureToggled {
+            // Persist master feature toggle synchronously so immediate restart always preserves user choice.
+            saveWorkItem?.cancel()
+            saveWorkItem = nil
+            _ = config.save(to: configPath)
+        } else {
+            scheduleConfigSave()
+        }
+
+        if !config.featureEnabled {
+            teardownFeatureHooksOnMain()
+            if isStarted && featureToggled {
+                hotkeyManager.registerAll(includeMagnifierHotkeys: false)
+            }
+            emitSnapshotOnMain(immediate: true)
+            return
+        }
+
+        if featureToggled && isStarted {
+            attachSystemObserversOnMain()
+            hotkeyManager.registerAll(includeMagnifierHotkeys: true)
+        }
 
         let now = ProcessInfo.processInfo.systemUptime
         if !config.enabled {
@@ -778,6 +894,10 @@ public final class BoundlessMagnifierEngine: @unchecked Sendable {
     }
 
     private func toggleEnabledOnMain() {
+        guard config.featureEnabled else {
+            emitSnapshotOnMain(immediate: true)
+            return
+        }
         applyPatchOnMain(MagnifierConfigPatch(enabled: !config.enabled), flashLens: true, throttleSnapshotEmit: false)
     }
 

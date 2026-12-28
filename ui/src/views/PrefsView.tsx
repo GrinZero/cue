@@ -3,7 +3,7 @@ import { GroupedBox, Hairline, SegmentedRow, SubViewNav, ToggleRow } from "../co
 import { applyPreset, patchConfig, patchMagnifier, requestPermission, setOrbMode } from "../state/actions";
 import { panelView, snapshot } from "../state/runtime";
 import { scopeSummaryLabel } from "../state/selectors";
-import { INTERACTIVE_TRANSITION, theme } from "../theme";
+import { INTERACTIVE_TRANSITION, useTheme } from "../theme";
 
 const FOOTPRINT_PRESETS = [
   { id: "compact", label: "小窗" },
@@ -23,6 +23,7 @@ const ORB_MODES = [
  */
 export function PrefsView() {
   const s = () => snapshot();
+  const t = () => useTheme();
   const mag = () => s().magnifier;
   const audioReady = () => s().permissions.microphone && s().permissions.speechRecognition;
 
@@ -53,12 +54,12 @@ export function PrefsView() {
                 justifyContent: "space-between",
                 paddingHorizontal: 11,
                 paddingVertical: 6,
-                backgroundColor: theme.amberSoft,
+                backgroundColor: t().amberSoft,
                 borderTopWidth: 1,
-                borderTopColor: theme.hairline,
+                borderTopColor: t().hairline,
               }}
             >
-              <Text style={{ fontSize: 10, color: theme.amberText }}>需授麦克风与语音识别</Text>
+              <Text style={{ fontSize: 10, color: t().amberText }}>需授麦克风与语音识别</Text>
               <View
                 testID="global-asr-auth-btn"
                 role="button"
@@ -71,12 +72,12 @@ export function PrefsView() {
                   borderRadius: 9.5,
                   alignItems: "center",
                   justifyContent: "center",
-                  backgroundColor: theme.amber,
+                  backgroundColor: t().amber,
                 }}
                 hoverStyle={{ opacity: 0.92 }}
                 activeStyle={{ transform: [{ scale: 0.94 }], opacity: 0.80 }}
               >
-                <Text style={{ fontSize: 9.5, fontWeight: "700", color: theme.voidInk }}>授权</Text>
+                <Text style={{ fontSize: 9.5, fontWeight: "700", color: t().voidInk }}>授权</Text>
               </View>
             </View>
           ) : null}
@@ -106,53 +107,66 @@ export function PrefsView() {
               paddingHorizontal: 11,
               paddingVertical: 9,
             }}
-            hoverStyle={{ backgroundColor: theme.rowHover }}
-            activeStyle={{ backgroundColor: theme.rowPress }}
+            hoverStyle={{ backgroundColor: t().rowHover }}
+            activeStyle={{ backgroundColor: t().rowPress }}
           >
-            <Text style={{ fontSize: 12, fontWeight: "500", color: theme.ink }}>指令范围</Text>
-            <Text testID="scope-summary-label" style={{ fontSize: 11, color: theme.slate }}>
+            <Text style={{ fontSize: 12, fontWeight: "500", color: t().ink }}>指令范围</Text>
+            <Text testID="scope-summary-label" style={{ fontSize: 11, color: t().slate }}>
               {`${scopeSummaryLabel(s())} ›`}
             </Text>
           </View>
         </GroupedBox>
 
-        {/* Group 2: Optics */}
+        {/* Group 2: Optics (Master Switch + Progressive Disclosure) */}
         <GroupedBox>
-          <SegmentedRow
-            label="默认画幅"
-            options={FOOTPRINT_PRESETS}
-            current={mag().activePreset ?? "balanced"}
-            testPrefix="preset"
-            onSelect={(id) => void applyPreset(id)}
-          />
-          <Hairline />
-          <SegmentedRow
-            label="跟随手感"
-            options={[
-              { id: "deadzonePush", label: "稳锚防抖" },
-              { id: "continuousFollow", label: "实时跟随" },
-            ]}
-            current={mag().trackingMode}
-            onSelect={(id) => void patchMagnifier({ trackingMode: id, pinned: false })}
-          />
-          <Hairline />
-          <SegmentedRow
-            label="镜片形态"
-            options={[
-              { id: "roundedRect", label: "圆角" },
-              { id: "circle", label: "圆形" },
-            ]}
-            current={mag().shape}
-            onSelect={(id) => void patchMagnifier({ shape: id })}
-          />
-          <Hairline />
           <ToggleRow
-            testID="crisp-pixel-toggle"
-            label="文字锐化"
-            on={mag().crispPixelMode}
+            testID="magnifier-feature-toggle"
+            label="屏幕放大"
+            desc={mag().featureEnabled ? "Fn+滚轮或 ⌥⌘Z 呼出视窗" : "已关闭，零追踪与截帧"}
+            on={mag().featureEnabled}
             tone="cyan"
-            onToggle={() => void patchMagnifier({ crispPixelMode: !mag().crispPixelMode })}
+            onToggle={() => void patchMagnifier({ featureEnabled: !mag().featureEnabled })}
           />
+          {mag().featureEnabled ? (
+            <View testID="magnifier-options-group">
+              <Hairline />
+              <SegmentedRow
+                label="默认画幅"
+                options={FOOTPRINT_PRESETS}
+                current={mag().activePreset ?? "balanced"}
+                testPrefix="preset"
+                onSelect={(id) => void applyPreset(id)}
+              />
+              <Hairline />
+              <SegmentedRow
+                label="跟随手感"
+                options={[
+                  { id: "deadzonePush", label: "稳锚防抖" },
+                  { id: "continuousFollow", label: "实时跟随" },
+                ]}
+                current={mag().trackingMode}
+                onSelect={(id) => void patchMagnifier({ trackingMode: id, pinned: false })}
+              />
+              <Hairline />
+              <SegmentedRow
+                label="镜片形态"
+                options={[
+                  { id: "roundedRect", label: "圆角" },
+                  { id: "circle", label: "圆形" },
+                ]}
+                current={mag().shape}
+                onSelect={(id) => void patchMagnifier({ shape: id })}
+              />
+              <Hairline />
+              <ToggleRow
+                testID="crisp-pixel-toggle"
+                label="文字锐化"
+                on={mag().crispPixelMode}
+                tone="cyan"
+                onToggle={() => void patchMagnifier({ crispPixelMode: !mag().crispPixelMode })}
+              />
+            </View>
+          ) : null}
         </GroupedBox>
 
         {/* Group 3: Desktop Orb */}
@@ -180,13 +194,15 @@ export function PrefsView() {
             paddingHorizontal: 11,
             paddingVertical: 8,
             borderRadius: 11,
-            backgroundColor: "rgba(255, 255, 255, 0.032)",
+            backgroundColor: t().diagLinkBg,
+            borderWidth: 1,
+            borderColor: t().groupRim,
           }}
-          hoverStyle={{ backgroundColor: theme.rowHover }}
-          activeStyle={{ backgroundColor: theme.rowPress, transform: [{ scale: 0.98 }] }}
+          hoverStyle={{ backgroundColor: t().rowHover }}
+          activeStyle={{ backgroundColor: t().rowPress, transform: [{ scale: 0.98 }] }}
         >
-          <Text style={{ fontSize: 11, fontWeight: "500", color: theme.slate }}>试说与诊断</Text>
-          <Text style={{ fontSize: 11, color: theme.slateDim }}>›</Text>
+          <Text style={{ fontSize: 11, fontWeight: "500", color: t().slate }}>试说与诊断</Text>
+          <Text style={{ fontSize: 11, color: t().slateDim }}>›</Text>
         </View>
       </Scroll>
     </View>

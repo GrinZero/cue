@@ -2,12 +2,14 @@ import { Scroll, View } from "nsh";
 import { GroupedBox, Hairline, SubViewNav, ToggleRow } from "../components/Primitives";
 import { toggleVoicePack } from "../state/actions";
 import { panelView, snapshot } from "../state/runtime";
+import { visibleVoicePacks } from "../state/selectors";
 
 /**
- * In-Place Scope Sub-View — Quietly toggles the 4 capability domains without bragging numbers
+ * In-Place Scope Sub-View — Quietly toggles active capability domains without bragging numbers
  */
 export function ScopeView() {
   const s = () => snapshot();
+  const packs = () => visibleVoicePacks(s());
 
   return (
     <View style={{ flex: 1, minHeight: 0, gap: 9 }}>
@@ -20,7 +22,7 @@ export function ScopeView() {
         contentStyle={{ paddingBottom: 2 }}
       >
         <GroupedBox>
-          {s().voicePacks.map((pack, idx) => (
+          {packs().map((pack, idx) => (
             <View>
               {idx > 0 ? <Hairline /> : null}
               <ToggleRow

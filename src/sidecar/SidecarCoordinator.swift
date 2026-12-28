@@ -629,6 +629,8 @@ final class SidecarCoordinator: @unchecked Sendable {
     var onFnScrollWheel: ((Int) -> Void)?
     /// Optional single-hand `Fn` (or mouse `btn 4`) + `⌥ Option` + scroll wheel handler (`steps > 0` zoom in, `steps < 0` zoom out).
     var onFnOptionScrollWheel: ((Int) -> Void)?
+    /// Lock-free / fast check whether the screen magnification feature master switch is enabled.
+    var isMagnifierFeatureEnabledProvider: (() -> Bool)?
     /// Lock-free / fast check whether the optical magnifier is currently open (used by `CGEventTap` for conditional ESC & Fn+right-click cancel).
     var isMagnifierEnabledProvider: (() -> Bool)?
     /// Immediate magnifier dismiss callback invoked from `CGEventTap` (`"esc"` or `"fn_right_click"`).
@@ -1172,6 +1174,9 @@ final class SidecarCoordinator: @unchecked Sendable {
 
         // 0C. Zero-click Fn / mouse btn 4 + scroll wheel magnifier control (swallows wheel event only while held)
         if type == .scrollWheel {
+            if isMagnifierFeatureEnabledProvider?() == false {
+                return false
+            }
             let magEnabled = isMagnifierEnabledProvider?() ?? false
             let hasFnFlag = event.flags.contains(.maskSecondaryFn)
             let isFnWheelCandidate = (onFnScrollWheel != nil) && (wheelGestureState.isHoldActive || hasFnFlag)
@@ -1748,9 +1753,11 @@ final class SidecarCoordinator: @unchecked Sendable {
                 return
             }
 
-            // 3.5 Check built-in Boundless Magnifier voice intents (Layer 0, when handler is wired & optics pack enabled)
-            let magnifierCurrentlyEnabled = self.isMagnifierEnabledProvider?() ?? false
-            if cfg.isPackEnabled(.optics),
+            // 3.5 Check built-in Boundless Magnifier voice intents (Layer 0, when feature + handler + optics pack enabled)
+            let magnifierFeatureEnabled = self.isMagnifierFeatureEnabledProvider?() ?? true
+            let magnifierCurrentlyEnabled = magnifierFeatureEnabled && (self.isMagnifierEnabledProvider?() ?? false)
+            if magnifierFeatureEnabled,
+               cfg.isPackEnabled(.optics),
                let magHandler = self.onMagnifierIntent,
                let magMatch = MagnifierVoiceIntentMatcher.match(utterance, magnifierEnabled: magnifierCurrentlyEnabled) {
                 var actionKind = "pass"

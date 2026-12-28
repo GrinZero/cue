@@ -51,6 +51,7 @@ export function subscribeRuntime(handlers: {
   onOrbClicked: () => void;
   onHubToggle: () => void;
   onHubClose: () => void;
+  onQaState?: (appearance: string, view: string) => void;
 }): () => void {
   return Cue.onEvent((ev: CueEvent) => {
     if (ev.kind === "snapshot" && ev.snapshot) {
@@ -67,6 +68,11 @@ export function subscribeRuntime(handlers: {
     }
     if (ev.kind === "hub_close") {
       handlers.onHubClose();
+      return;
+    }
+    if (ev.kind === "qa_state" && ev.message) {
+      const [appearance = "", view = ""] = ev.message.split("|");
+      handlers.onQaState?.(appearance, view);
       return;
     }
     if (ev.kind === "resync") {

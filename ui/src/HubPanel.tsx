@@ -1,7 +1,7 @@
 import { nativeComponent, View } from "nsh";
 import { panelView, snapshot } from "./state/runtime";
 import { computeIslandSize } from "./state/selectors";
-import { ISLAND_PADDING, ISLAND_RADIUS, theme } from "./theme";
+import { ISLAND_PADDING, ISLAND_RADIUS, useTheme } from "./theme";
 import { DiagnosticsView } from "./views/DiagnosticsView";
 import { PrefsView } from "./views/PrefsView";
 import { ScopeView } from "./views/ScopeView";
@@ -22,12 +22,15 @@ export function HubPanel(props: {
   onQuit: () => void;
 }) {
   const s = () => snapshot();
+  const t = () => useTheme();
   const view = () => panelView();
   const size = () => computeIslandSize(s(), view());
   const borderColor = () => {
-    if (s().isListening) return theme.canvasListeningRim;
-    if (view() === "main" && s().magnifier.enabled) return theme.canvasLensRim;
-    return theme.canvasRim;
+    if (s().isListening) return t().canvasListeningRim;
+    if (view() === "main" && s().magnifier.featureEnabled && s().magnifier.enabled) {
+      return t().canvasLensRim;
+    }
+    return t().canvasRim;
   };
 
   return (
@@ -39,7 +42,7 @@ export function HubPanel(props: {
         borderRadius: ISLAND_RADIUS,
         padding: ISLAND_PADDING,
         overflow: "hidden",
-        backgroundColor: theme.canvas,
+        backgroundColor: t().canvas,
         borderWidth: 1,
         borderColor: borderColor(),
       }}

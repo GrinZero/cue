@@ -57,6 +57,7 @@ public struct CueModelInfoDTO: Codable, Equatable, Sendable {
 }
 
 public struct CueMagnifierDTO: Codable, Equatable, Sendable {
+    public let featureEnabled: Bool
     public let enabled: Bool
     public let pinned: Bool
     public let lensWidth: Double
@@ -437,10 +438,18 @@ public final class CueRuntime: @unchecked Sendable {
         let snap = buildSnapshotDTO()
         emitEvent(kind: "snapshot", snapshot: snap)
 
-        // Isolated screenshot/QA helper: only opens the NSH Hub popup when explicitly requested via env.
-        if effectiveNoTap && env["CUE_OPEN_HUB"] == "1" {
+        // Isolated screenshot/QA helper: only activates when explicitly requested via env in noTap mode.
+        if effectiveNoTap && (env["CUE_OPEN_HUB"] == "1" || env["CUE_APPEARANCE"] != nil || env["CUE_OPEN_VIEW"] != nil) {
+            let qaAppearance = env["CUE_APPEARANCE"] ?? ""
+            let qaView = env["CUE_OPEN_VIEW"] ?? ""
+            let shouldOpenHub = env["CUE_OPEN_HUB"] == "1"
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-                self?.emitEvent(kind: "hub_toggle", snapshot: nil)
+                if !qaAppearance.isEmpty || !qaView.isEmpty {
+                    self?.emitEvent(kind: "qa_state", snapshot: nil, message: "\(qaAppearance)|\(qaView)")
+                }
+                if shouldOpenHub {
+                    self?.emitEvent(kind: "hub_toggle", snapshot: nil)
+                }
             }
         }
 
@@ -460,6 +469,7 @@ public final class CueRuntime: @unchecked Sendable {
             }
             orb.onWheelAreaDelta = { [weak self] dw, dh in
                 guard let self = self, let mag = self.magnifierEngine else { return }
+                guard mag.isFeatureEnabledThreadSafe else { return }
                 let cur = mag.buildSnapshot()
                 if !cur.config.enabled {
                     _ = mag.applyPatchSync(MagnifierConfigPatch(enabled: true), flashLens: false)
@@ -577,6 +587,10 @@ public final class CueRuntime: @unchecked Sendable {
             guard let self = self, let mag = self.magnifierEngine else { return }
             let snap = mag.handleFnOptionWheelZoomStepsSync(steps)
             self.updateMagnifierCacheAndEmit(snap)
+        }
+
+        coord.isMagnifierFeatureEnabledProvider = { [weak self] in
+            self?.magnifierEngine?.isFeatureEnabledThreadSafe ?? true
         }
 
         coord.isMagnifierEnabledProvider = { [weak self] in
@@ -797,6 +811,10 @@ public final class CueRuntime: @unchecked Sendable {
         case "toggle_magnifier":
             let snap = runOnMainSync { () -> CueRuntimeSnapshotDTO in
                 if let mag = self.magnifierEngine {
+                    guard mag.isFeatureEnabledThreadSafe else {
+                        self.cachedMagnifier = mag.buildSnapshot()
+                        return self.buildSnapshotDTO()
+                    }
                     let next = mag.toggleEnabledSync()
                     self.cachedMagnifier = next
                     self.syncOrbWithStateOnMain()
@@ -815,6 +833,10 @@ public final class CueRuntime: @unchecked Sendable {
         case "toggle_magnifier_pin":
             let snap = runOnMainSync { () -> CueRuntimeSnapshotDTO in
                 if let mag = self.magnifierEngine {
+                    guard mag.isFeatureEnabledThreadSafe else {
+                        self.cachedMagnifier = mag.buildSnapshot()
+                        return self.buildSnapshotDTO()
+                    }
                     let next = mag.togglePinnedSync()
                     self.cachedMagnifier = next
                     self.syncOrbWithStateOnMain()
@@ -834,11 +856,18 @@ public final class CueRuntime: @unchecked Sendable {
             let patch = try decoder.decode(MagnifierConfigPatch.self, from: payload)
             let snap = runOnMainSync { () -> CueRuntimeSnapshotDTO in
                 if let mag = self.magnifierEngine {
-                    let prevMode = mag.buildSnapshot().config.trackingMode
-                    let next = mag.applyPatchSync(patch, flashLens: true)
+                    let prevCfg = mag.buildSnapshot().config
+                    let next = mag.applyPatchSync(patch, flashLens: patch.featureEnabled == nil)
                     self.cachedMagnifier = next
                     self.syncOrbWithStateOnMain()
-                    if let requestedMode = patch.trackingMode, requestedMode != prevMode {
+                    if let requestedFeature = patch.featureEnabled, requestedFeature != prevCfg.featureEnabled {
+                        self.triggerPulseOnMain(
+                            requestedFeature ? "◎ 屏幕放大已开启" : "◎ 屏幕放大已关闭",
+                            amber: false,
+                            duration: 1.6,
+                            revealOrb: false
+                        )
+                    } else if let requestedMode = patch.trackingMode, requestedMode != prevCfg.trackingMode {
                         self.triggerPulseOnMain(
                             requestedMode == .deadzonePush ? "◎ 已切换定锚推墙 · 安全区静止操作" : "◎ 已切换实时跟随",
                             amber: false,
@@ -889,6 +918,10 @@ public final class CueRuntime: @unchecked Sendable {
             let req = try decoder.decode(ScaleReq.self, from: payload)
             let snap = runOnMainSync { () -> CueRuntimeSnapshotDTO in
                 if let mag = self.magnifierEngine {
+                    guard mag.isFeatureEnabledThreadSafe else {
+                        self.cachedMagnifier = mag.buildSnapshot()
+                        return self.buildSnapshotDTO()
+                    }
                     var cfg = mag.buildSnapshot().config
                     cfg.setAreaScale(req.progress)
                     let next = mag.applyPatchSync(
@@ -1118,12 +1151,14 @@ public final class CueRuntime: @unchecked Sendable {
 
         stateLock.lock()
         let coord = coordinator
-        let magEnabled = cachedMagnifier?.config.enabled ?? false
+        let magFeatureEnabled = cachedMagnifier?.config.featureEnabled ?? true
+        let magEnabled = magFeatureEnabled && (cachedMagnifier?.config.enabled ?? false)
         stateLock.unlock()
 
-        let opticsEnabled = coord?.currentConfig().isPackEnabled(.optics) ?? true
+        let opticsEnabled = magFeatureEnabled && (coord?.currentConfig().isPackEnabled(.optics) ?? true)
         if let magMatch = MagnifierVoiceIntentMatcher.match(trimmed, magnifierEnabled: magEnabled) {
             let phonemes = coord?.model?.tokenizer.textToPhonemeSymbols(trimmed) ?? []
+            let disabledReason = !magFeatureEnabled ? "magnifier_feature_disabled" : "pack_disabled:optics"
             return CuePredictResultDTO(
                 inputText: trimmed,
                 isMagnifierIntent: true,
@@ -1134,7 +1169,7 @@ public final class CueRuntime: @unchecked Sendable {
                 passProb: Double(1.0 - magMatch.confidence),
                 phonemes: phonemes,
                 latencyMs: 0.12,
-                guardrailRejection: opticsEnabled ? nil : "pack_disabled:optics",
+                guardrailRejection: opticsEnabled ? nil : disabledReason,
                 ruleDisabled: !opticsEnabled,
                 wouldExecute: opticsEnabled,
                 top3: [
@@ -1310,8 +1345,9 @@ public final class CueRuntime: @unchecked Sendable {
                 errorMessage: coord?.modelError
             ),
             magnifier: CueMagnifierDTO(
-                enabled: magCfg.enabled,
-                pinned: magCfg.pinned,
+                featureEnabled: magCfg.featureEnabled,
+                enabled: magCfg.featureEnabled && magCfg.enabled,
+                pinned: magCfg.featureEnabled && magCfg.pinned,
                 lensWidth: magCfg.lensWidth,
                 lensHeight: magCfg.lensHeight,
                 zoomFactor: magCfg.zoomFactor,
@@ -1425,7 +1461,8 @@ public final class CueRuntime: @unchecked Sendable {
             stateLock.unlock()
             return
         }
-        let missingPerm = !(cachedHealth?.accessibilityGranted ?? false) || !(cachedMagnifier?.permissionGranted ?? false)
+        let magFeatureOn = cachedMagnifier?.config.featureEnabled ?? true
+        let missingPerm = !(cachedHealth?.accessibilityGranted ?? false) || (magFeatureOn && !(cachedMagnifier?.permissionGranted ?? false))
         let minInterval: TimeInterval = (hubOpen || missingPerm) ? 4.5 : 30.0
         if !force && (now - lastHealthRefreshUptime) < minInterval {
             stateLock.unlock()

@@ -49,6 +49,7 @@ pub struct CueModelInfo {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsObject)]
 #[serde(rename_all = "camelCase")]
 pub struct CueMagnifierState {
+    pub feature_enabled: bool,
     pub enabled: bool,
     pub pinned: bool,
     pub lens_width: f64,
@@ -193,6 +194,7 @@ pub struct PredictResult {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsObject)]
 #[serde(rename_all = "camelCase")]
 pub struct MagnifierPatch {
+    pub feature_enabled: Option<bool>,
     pub enabled: Option<bool>,
     pub lens_width: Option<f64>,
     pub lens_height: Option<f64>,

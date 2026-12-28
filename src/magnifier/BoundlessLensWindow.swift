@@ -25,7 +25,80 @@ private final class BoundlessLensPanel: NSPanel {
 ///   lightweight `CALayer` subtrees with implicit animations disabled and ZERO synchronous `CATransaction.flush()`.
 /// - `lensClipLayer.position/bounds` and `imageLayer.contentsRect` commit atomically inside the SAME CoreAnimation
 ///   GPU transaction, eliminating window-vs-texture tearing/jelly parallax at ProMotion 120Hz.
+/// Lazy lifecycle wrapper around the pure-GPU lens compositor so disabled/standby states allocate ZERO
+/// `NSPanel` / WindowServer resources, and turning off the magnifier feature destroys the window immediately.
 public final class BoundlessLensWindowController {
+    private var state: BoundlessLensWindowState?
+
+    public init() {}
+
+    deinit {
+        destroyWindow()
+    }
+
+    public var hasAllocatedWindow: Bool {
+        state != nil
+    }
+
+    public var windowID: CGWindowID {
+        state?.windowID ?? 0
+    }
+
+    public var hostWindow: NSWindow? {
+        state?.hostWindow
+    }
+
+    public var isVisible: Bool {
+        state?.isVisible ?? false
+    }
+
+    private func ensureState() -> BoundlessLensWindowState {
+        if let existing = state {
+            return existing
+        }
+        let created = BoundlessLensWindowState()
+        state = created
+        return created
+    }
+
+    public func updateSurface(_ surface: IOSurface) {
+        state?.updateSurface(surface)
+    }
+
+    public func applyLayout(_ layout: MagnifierFrameLayout, config: MagnifierConfig) {
+        ensureState().applyLayout(layout, config: config)
+    }
+
+    public func applySurfaceAndLayout(
+        _ surface: IOSurface?,
+        layout: MagnifierFrameLayout,
+        config: MagnifierConfig,
+        visualCursorSprite: VisualCursorSprite? = nil
+    ) {
+        ensureState().applySurfaceAndLayout(
+            surface,
+            layout: layout,
+            config: config,
+            visualCursorSprite: visualCursorSprite
+        )
+    }
+
+    public func hide() {
+        state?.hide()
+    }
+
+    /// Immediately hides, closes, and releases the underlying overlay NSPanel, GPU layers, and observers.
+    public func destroyWindow() {
+        state?.destroy()
+        state = nil
+    }
+
+    public func flashCalibrationFeedback(config: MagnifierConfig) {
+        state?.flashCalibrationFeedback(config: config)
+    }
+}
+
+private final class BoundlessLensWindowState {
     private static let opticCyan = NSColor(srgbRed: 0.361, green: 0.882, blue: 0.902, alpha: 1.0)     // #5CE1E6
     private static let focalAmber = NSColor(srgbRed: 0.949, green: 0.706, blue: 0.302, alpha: 1.0)    // #F2B44D
     private static let prismWhite = NSColor(srgbRed: 0.863, green: 0.906, blue: 1.000, alpha: 1.0)    // #DCE7FF
@@ -651,6 +724,16 @@ public final class BoundlessLensWindowController {
             imageLayer.contents = nil
             CATransaction.commit()
         }
+    }
+
+    public func destroy() {
+        hide()
+        if let obs = accessibilityObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            accessibilityObserver = nil
+        }
+        panel.contentView = nil
+        panel.close()
     }
 
     public func flashCalibrationFeedback(config: MagnifierConfig) {

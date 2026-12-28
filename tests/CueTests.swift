@@ -1525,6 +1525,149 @@ private func testCueRuntimeVoicePacksAndGlobalASR(rootDir: String) {
     }
 }
 
+private func testMagnifierFeatureDisableTeardownAndPersistence(rootDir: String) {
+    print("--- [16/16] Testing Magnifier Master Disable (Window Destroy, Zero Hooks, Persistence & Restart) ---")
+
+    // 1. Default config & backward-compatibility decoding
+    let defaultCfg = MagnifierConfig()
+    checkEqual(defaultCfg.featureEnabled, true, "featureEnabled defaults to true")
+
+    let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("cue-mag-disable-\(UUID().uuidString)")
+    let tmpLock = FileManager.default.temporaryDirectory.appendingPathComponent("cue-mag-disable-\(UUID().uuidString).lock").path
+    try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+    defer {
+        CueRuntime.shared.shutdown()
+        try? FileManager.default.removeItem(at: tmpDir)
+        try? FileManager.default.removeItem(atPath: tmpLock)
+    }
+
+    let legacyPath = tmpDir.appendingPathComponent("legacy.json").path
+    let legacyJSON = "{\"schemaVersion\":2,\"enabled\":false,\"lensWidth\":960,\"lensHeight\":600}"
+    try? legacyJSON.write(toFile: legacyPath, atomically: true, encoding: .utf8)
+    let loadedLegacy = MagnifierConfig.load(from: legacyPath)
+    checkEqual(loadedLegacy.featureEnabled, true, "legacy magnifier.json without featureEnabled defaults to true")
+
+    // 2. Patch & wheel guard invariants when featureEnabled == false
+    var cfg = MagnifierConfig()
+    cfg.enabled = true
+    cfg.pinned = true
+    MagnifierConfigPatch(featureEnabled: false).apply(to: &cfg)
+    checkEqual(cfg.featureEnabled, false, "patch sets featureEnabled = false")
+    checkEqual(cfg.enabled, false, "disabling feature forces enabled = false")
+    checkEqual(cfg.pinned, false, "disabling feature forces pinned = false")
+    MagnifierConfigPatch(enabled: true, pinned: true).apply(to: &cfg)
+    checkEqual(cfg.enabled, false, "cannot enable lens while featureEnabled is false")
+    checkEqual(cfg.pinned, false, "cannot pin lens while featureEnabled is false")
+    checkEqual(cfg.applyFnWheelSteps(2), .noChange, "Fn+wheel does nothing when featureEnabled is false")
+
+    // 3. Engine lifecycle: open -> disable master switch -> immediate window destroy + zero drivers/observers + disk persistence
+    let engineCfgPath = tmpDir.appendingPathComponent("engine-magnifier.json").path
+    var startCfg = MagnifierConfig()
+    startCfg.featureEnabled = true
+    startCfg.enabled = false
+    let engine = BoundlessMagnifierEngine(config: startCfg, configPath: engineCfgPath, lockPath: tmpLock, port: 0)
+
+    checkEqual(engine.hasAllocatedLensWindow, false, "standby engine allocates zero lens window before opening")
+    let openedSnap = engine.applyPatchSync(MagnifierConfigPatch(enabled: true), flashLens: false)
+    checkEqual(openedSnap.config.enabled, true, "engine opens when featureEnabled is true")
+    checkEqual(engine.isEnabledThreadSafe, true, "thread-safe enabled flag active when open")
+    checkEqual(engine.isDisplayDriverActive, true, "display driver active while lens is open")
+
+    let disabledSnap = engine.setFeatureEnabledSync(false)
+    checkEqual(disabledSnap.config.featureEnabled, false, "setFeatureEnabledSync(false) disables feature")
+    checkEqual(disabledSnap.config.enabled, false, "setFeatureEnabledSync(false) closes active lens")
+    checkEqual(disabledSnap.lensVisible, false, "lens window is hidden immediately")
+    checkEqual(disabledSnap.targetFPS, 0, "capture targetFPS drops to 0Hz immediately")
+    checkEqual(engine.isFeatureEnabledThreadSafe, false, "thread-safe feature flag is false")
+    checkEqual(engine.isEnabledThreadSafe, false, "thread-safe enabled flag is false")
+    checkEqual(engine.hasAllocatedLensWindow, false, "lens NSPanel is immediately destroyed & deallocated")
+    checkEqual(engine.isDisplayDriverActive, false, "CADisplayLink / fallback timer stopped immediately")
+    checkEqual(engine.isObservingSystemEvents, false, "screen & app observers removed immediately")
+
+    // Verify synchronous persistence to disk (zero debounce loss on immediate quit/restart!)
+    let reloaded = MagnifierConfig.load(from: engineCfgPath)
+    checkEqual(reloaded.featureEnabled, false, "featureEnabled=false persisted immediately to disk")
+    checkEqual(reloaded.enabled, false, "enabled=false persisted immediately to disk")
+
+    // Verify all activation entry points stay blocked while featureEnabled == false
+    _ = engine.toggleEnabledSync()
+    _ = engine.handleFnWheelStepsSync(2)
+    _ = engine.handleFnOptionWheelZoomStepsSync(2)
+    _ = engine.togglePinnedSync()
+    let voiceReply = engine.handleVoiceIntent(.enable)
+    check(voiceReply.contains("已关闭"), "voice intent refuses activation when feature is disabled")
+    let afterAttempts = engine.applyPatchSync(MagnifierConfigPatch(enabled: true), flashLens: false)
+    checkEqual(afterAttempts.config.enabled, false, "all activation paths stay blocked while featureEnabled is false")
+    checkEqual(engine.hasAllocatedLensWindow, false, "no lens window allocated while featureEnabled is false")
+    checkEqual(engine.isDisplayDriverActive, false, "no display driver started while featureEnabled is false")
+
+    // Re-enable master switch returns cleanly to standby (does not pop open uninvited)
+    let reenabled = engine.setFeatureEnabledSync(true)
+    checkEqual(reenabled.config.featureEnabled, true, "featureEnabled can be turned back on")
+    checkEqual(reenabled.config.enabled, false, "re-enabling feature stays calm in standby until invoked")
+    engine.stop()
+
+    // 4. SidecarCoordinator CGEventTap scrollWheel & middle-button passthrough when featureEnabled == false
+    let coord = SidecarCoordinator(
+        config: SidecarConfig(),
+        model: nil,
+        configPath: tmpDir.appendingPathComponent("sidecar.json").path,
+        enforceL1Disabled: true
+    )
+    var wheelFired = false
+    coord.isMagnifierFeatureEnabledProvider = { false }
+    coord.isMagnifierEnabledProvider = { false }
+    coord.onFnScrollWheel = { _ in wheelFired = true }
+    if let scrollEv = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 2, wheel2: 0, wheel3: 0) {
+        scrollEv.flags = .maskSecondaryFn
+        let consumed = coord.handleTapEvent(type: .scrollWheel, event: scrollEv)
+        checkEqual(consumed, false, "Fn+scrollWheel passes straight through when screen magnification is disabled")
+        checkEqual(wheelFired, false, "onFnScrollWheel never fires when screen magnification is disabled")
+    }
+    if let midDown = CGEvent(mouseEventSource: nil, mouseType: .otherMouseDown, mouseCursorPosition: CGPoint(x: 200, y: 200), mouseButton: .center) {
+        midDown.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+        let passed = SidecarCoordinator.dispatchOuterEventTap(type: .otherMouseDown, event: midDown, userInfo: nil)
+        check(passed != nil, "middle button (buttonNumber == 2) still passes through 100% untouched")
+    }
+
+    // 5. Full CueRuntime restart persistence check (isolated noTap mode)
+    let runtimeDir = tmpDir.appendingPathComponent("runtime-cfg").path
+    let modelData = try? Data(contentsOf: URL(fileURLWithPath: rootDir + "/resources/voice_command_model.bin"))
+    do {
+        let s1 = try CueRuntime.shared.start(
+            options: CueStartOptions(configDir: runtimeDir, lockPath: tmpLock, noTap: true, noPrompt: true),
+            modelData: modelData
+        )
+        checkEqual(s1.magnifier.featureEnabled, true, "fresh CueRuntime starts with featureEnabled=true")
+
+        let offData = try CueRuntime.shared.handleRequest(
+            op: "patch_magnifier",
+            payload: Data("{\"featureEnabled\":false}".utf8)
+        )
+        let offSnap = try JSONDecoder().decode(CueRuntimeSnapshotDTO.self, from: offData)
+        checkEqual(offSnap.magnifier.featureEnabled, false, "patch_magnifier turns off featureEnabled")
+        checkEqual(offSnap.magnifier.enabled, false, "patch_magnifier forces enabled=false")
+
+        let blockedVoice = CueRuntime.shared.predict(
+            input: CuePredictInputDTO(text: "打开放大镜", durationMs: 500, hadSelection: false, inTextField: false)
+        )
+        checkEqual(blockedVoice.wouldExecute, false, "predict blocks magnifier voice intent when featureEnabled=false")
+        checkEqual(blockedVoice.guardrailRejection, "magnifier_feature_disabled", "predict reports magnifier_feature_disabled")
+
+        // Simulate full app restart with same config directory
+        CueRuntime.shared.shutdown()
+        let s2 = try CueRuntime.shared.start(
+            options: CueStartOptions(configDir: runtimeDir, lockPath: tmpLock, noTap: true, noPrompt: true),
+            modelData: modelData
+        )
+        checkEqual(s2.magnifier.featureEnabled, false, "featureEnabled=false persists across CueRuntime restart")
+        checkEqual(s2.magnifier.enabled, false, "lens stays off across CueRuntime restart")
+        CueRuntime.shared.shutdown()
+    } catch {
+        check(false, "CueRuntime restart persistence test failed: \(error)")
+    }
+}
+
 @main
 enum CueTestRunner {
     static func main() {
@@ -1544,6 +1687,7 @@ enum CueTestRunner {
         testZoomFlexibilityExpandedAreaAndPerfOptimizations()
         testDetachedLaunchAndDiagnosticLogger(rootDir: rootDir)
         testCueRuntimeVoicePacksAndGlobalASR(rootDir: rootDir)
+        testMagnifierFeatureDisableTeardownAndPersistence(rootDir: rootDir)
 
         print("\n=== CueTests Summary: \(passed) passed, \(failed) failed ===")
         if failed > 0 { exit(1) }

@@ -3,17 +3,20 @@ import { Input } from "nsh/base";
 import { GroupedBox, Hairline, HealthRow, SubViewNav } from "../components/Primitives";
 import { requestPermission, runPlayground } from "../state/actions";
 import { panelView, playgroundResult, playgroundText, snapshot } from "../state/runtime";
-import { INTERACTIVE_TRANSITION, theme } from "../theme";
-
-const QUICK_SAMPLES = ["帮我贴一下", "新建标签", "打开放大镜"];
+import { INTERACTIVE_TRANSITION, useTheme } from "../theme";
 
 /**
  * Deepest Drawer — Sandbox + Permissions Health + Desensitized Sessions (Completely hidden from main screen)
  */
 export function DiagnosticsView(props: { onFocusRequest: () => void }) {
   const s = () => snapshot();
+  const t = () => useTheme();
   const mag = () => s().magnifier;
   const res = () => playgroundResult();
+  const quickSamples = () =>
+    mag().featureEnabled
+      ? ["帮我贴一下", "新建标签", "打开放大镜"]
+      : ["帮我贴一下", "新建标签", "全选复制"];
 
   return (
     <View style={{ flex: 1, minHeight: 0, gap: 8 }}>
@@ -33,9 +36,9 @@ export function DiagnosticsView(props: { onFocusRequest: () => void }) {
               flexDirection: "row",
               alignItems: "center",
               borderRadius: 10,
-              backgroundColor: theme.well,
+              backgroundColor: t().well,
               borderWidth: 1,
-              borderColor: theme.groupRim,
+              borderColor: t().groupRim,
               paddingHorizontal: 9,
               height: 32,
               gap: 5,
@@ -46,7 +49,7 @@ export function DiagnosticsView(props: { onFocusRequest: () => void }) {
               placeholder="输入口语试测，如「新建标签」"
               value={playgroundText()}
               onChange={({ value }) => void runPlayground(value)}
-              style={{ flex: 1, height: 26, fontSize: 11, color: theme.ink }}
+              style={{ flex: 1, height: 26, fontSize: 11, color: t().ink }}
             />
             {playgroundText().length > 0 ? (
               <View
@@ -57,16 +60,16 @@ export function DiagnosticsView(props: { onFocusRequest: () => void }) {
                   playgroundResult.set(null);
                 }}
                 style={{ ...INTERACTIVE_TRANSITION, paddingHorizontal: 5, height: 20, borderRadius: 5, justifyContent: "center" }}
-                hoverStyle={{ backgroundColor: theme.btnHover }}
-                activeStyle={{ backgroundColor: theme.btnPress, transform: [{ scale: 0.94 }] }}
+                hoverStyle={{ backgroundColor: t().btnHover }}
+                activeStyle={{ backgroundColor: t().btnPress, transform: [{ scale: 0.94 }] }}
               >
-                <Text style={{ fontSize: 10, color: theme.slate }}>清空</Text>
+                <Text style={{ fontSize: 10, color: t().slate }}>清空</Text>
               </View>
             ) : null}
           </View>
 
           <View style={{ flexDirection: "row", gap: 5 }}>
-            {QUICK_SAMPLES.map((phrase) => (
+            {quickSamples().map((phrase) => (
               <View
                 testID={`sample-${phrase}`}
                 role="button"
@@ -79,12 +82,12 @@ export function DiagnosticsView(props: { onFocusRequest: () => void }) {
                   borderRadius: 11,
                   alignItems: "center",
                   justifyContent: "center",
-                  backgroundColor: theme.subtleBtn,
+                  backgroundColor: t().subtleBtn,
                 }}
-                hoverStyle={{ backgroundColor: theme.btnHover }}
-                activeStyle={{ backgroundColor: theme.btnPress, transform: [{ scale: 0.95 }] }}
+                hoverStyle={{ backgroundColor: t().btnHover }}
+                activeStyle={{ backgroundColor: t().btnPress, transform: [{ scale: 0.95 }] }}
               >
-                <Text style={{ fontSize: 10, fontWeight: "500", color: theme.inkSoft }}>{phrase}</Text>
+                <Text style={{ fontSize: 10, fontWeight: "500", color: t().inkSoft }}>{phrase}</Text>
               </View>
             ))}
           </View>
@@ -98,20 +101,26 @@ export function DiagnosticsView(props: { onFocusRequest: () => void }) {
                 borderRadius: 10,
                 backgroundColor: res()!.wouldExecute
                   ? res()!.isMagnifierIntent
-                    ? theme.cyanSoft
-                    : theme.amberSoft
-                  : theme.groupBg,
+                    ? t().cyanSoft
+                    : t().amberSoft
+                  : t().groupBg,
+                borderWidth: 1,
+                borderColor: t().groupRim,
                 gap: 2,
               }}
             >
-              <Text style={{ fontSize: 11.5, fontWeight: "600", color: theme.ink }}>
+              <Text style={{ fontSize: 11.5, fontWeight: "600", color: t().ink }}>
                 {res()!.wouldExecute
                   ? `将执行：${res()!.displayName} ${res()!.shortcut}`
                   : "原样保留文字"}
               </Text>
               {res()!.guardrailRejection ? (
-                <Text style={{ fontSize: 9.5, color: theme.slate }}>
-                  {res()!.ruleDisabled ? "所在指令范围已关闭" : "安全护栏已拦截"}
+                <Text style={{ fontSize: 9.5, color: t().slate }}>
+                  {res()!.guardrailRejection === "magnifier_feature_disabled"
+                    ? "屏幕放大功能已关闭"
+                    : res()!.ruleDisabled
+                      ? "所在指令范围已关闭"
+                      : "安全护栏已拦截"}
                 </Text>
               ) : null}
             </View>
@@ -126,13 +135,17 @@ export function DiagnosticsView(props: { onFocusRequest: () => void }) {
             readyText="正常"
             onAction={() => void requestPermission("accessibility")}
           />
-          <Hairline />
-          <HealthRow
-            title="屏幕录制"
-            ok={mag().permissionGranted}
-            readyText="正常"
-            onAction={() => void requestPermission("screen")}
-          />
+          {mag().featureEnabled ? (
+            <View>
+              <Hairline />
+              <HealthRow
+                title="屏幕录制"
+                ok={mag().permissionGranted}
+                readyText="正常"
+                onAction={() => void requestPermission("screen")}
+              />
+            </View>
+          ) : null}
           <Hairline />
           <HealthRow
             title="微信输入法"
@@ -156,10 +169,10 @@ export function DiagnosticsView(props: { onFocusRequest: () => void }) {
                     paddingVertical: 7,
                   }}
                 >
-                  <Text style={{ fontSize: 11, fontWeight: "500", color: theme.inkSoft }}>
+                  <Text style={{ fontSize: 11, fontWeight: "500", color: t().inkSoft }}>
                     {`${rec.finalLabel} ${rec.finalShortcut}`}
                   </Text>
-                  <Text style={{ fontSize: 9.5, color: theme.slateDim }}>{rec.appName}</Text>
+                  <Text style={{ fontSize: 9.5, color: t().slateDim }}>{rec.appName}</Text>
                 </View>
               </View>
             ))}
