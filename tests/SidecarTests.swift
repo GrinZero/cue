@@ -1378,6 +1378,325 @@ private func testWeTypeCoexistenceAndMouseSideButtonEngine() {
     coexistCoord.stop()
 }
 
+// MARK: - 10. Context-Aware Dynamic Voice Command Router (4 Modules + Atomic Paste + Redline Guard)
+
+private func testContextVoiceRouterAndProfileStore(rootDir: String) {
+    print("--- [10/10] Testing ContextVoiceRouter, LazyProfileStore, VisualContextEye, GhostTransformState & AtomicPaste ---")
+
+    // 1. VisualContextEye lazy Vision init + OCR glyph correction + SubContext inference
+    let eye = VisualContextEye(permissionChecker: { false })
+    checkEqual(eye.isEnabled, false, "VisualContextEye starts disabled")
+    checkEqual(eye.isVisionInitialized, false, "Vision stays lazy/uninitialized when disabled")
+
+    checkEqual(
+        SlashOCRParser.correctGlyphs(command: "/experimenta1", description: "Toggle experimental features"),
+        "/experimental",
+        "OCR 1->l correction via same-row description word"
+    )
+    checkEqual(
+        SlashOCRParser.correctGlyphs(command: "/c1ear", description: "Clear current thread"),
+        "/clear",
+        "OCR 1->l correction via common slash stem"
+    )
+    checkEqual(
+        SlashOCRParser.correctGlyphs(command: "/m0del", description: "Switch active AI model"),
+        "/model",
+        "OCR 0->o correction via description word"
+    )
+    checkEqual(
+        SlashOCRParser.correctGlyphs(command: "/compact", description: "Compact context"),
+        "/compact",
+        "Clean command untouched by glyph corrector"
+    )
+
+    let mockOCRLines: [OCRLine] = [
+        OCRLine(text: "/compact", confidence: 0.99, x: 0.05, y: 0.10, width: 0.20, height: 0.04),
+        OCRLine(text: "Summarize conversation context", confidence: 0.98, x: 0.30, y: 0.105, width: 0.50, height: 0.04),
+        OCRLine(text: "> /experimenta1 Toggle experimental features", confidence: 0.95, x: 0.05, y: 0.20, width: 0.70, height: 0.04),
+        OCRLine(text: "/tmp/example/secret", confidence: 0.99, x: 0.05, y: 0.30, width: 0.40, height: 0.04),
+        OCRLine(text: "/usage", confidence: 0.99, x: 0.05, y: 0.40, width: 0.15, height: 0.04),
+        OCRLine(text: "Inspect quota and token usage", confidence: 0.97, x: 0.08, y: 0.44, width: 0.50, height: 0.03),
+    ]
+    let parsedObs = SlashOCRParser.parseSlashCommands(from: mockOCRLines, source: "vision_ocr_slash_menu")
+    checkEqual(parsedObs.map(\.command), ["/compact", "/experimental", "/usage"], "OCR parser extracts two-column, corrected & subline commands while skipping paths")
+    checkEqual(parsedObs.last?.description, "Inspect quota and token usage", "OCR parser pairs indented subline description")
+
+    let orcaSubCtx = SlashOCRParser.inferSubContext(
+        bundleId: "com.orca.app",
+        appName: "Orca",
+        windowTitle: "cue — feat-context-voice-router",
+        lines: [
+            OCRLine(text: "OpenAI Codex GPT-6 Astra", confidence: 0.99, x: 0.1, y: 0.05, width: 0.4, height: 0.04),
+            OCRLine(text: "有问题尽管问，@ 或 /", confidence: 0.98, x: 0.1, y: 0.90, width: 0.4, height: 0.04),
+        ]
+    )
+    checkEqual(orcaSubCtx.surfaceType, .guiComposer, "Orca classified as guiComposer")
+    checkEqual(orcaSubCtx.activeAgent, "codex", "Orca subContext extracts codex agent")
+    checkEqual(orcaSubCtx.activeModel, "gpt-6", "Orca subContext extracts gpt-6 model")
+    checkEqual(orcaSubCtx.activeBranch, "feat-context-voice-router", "Orca subContext extracts git branch")
+
+    let termSubCtx = SlashOCRParser.inferSubContext(
+        bundleId: "com.apple.Terminal",
+        appName: "Terminal",
+        windowTitle: "codex — zsh",
+        lines: [OCRLine(text: "82% context left · ? for shortcuts", confidence: 0.99, x: 0.1, y: 0.9, width: 0.5, height: 0.04)]
+    )
+    checkEqual(termSubCtx.surfaceType, .terminalTUI, "Terminal classified as terminalTUI")
+
+    // 2. LazyProfileStore isolated temp dir: multi-source merge, CLI --help hardening (nullDevice + 3s timeout), habit promotion
+    let tmpRoot = NSTemporaryDirectory() + "cue-context-tests-\(UUID().uuidString)"
+    let tmpProfiles = tmpRoot + "/profiles"
+    let tmpSkills = tmpRoot + "/skills"
+    defer { try? FileManager.default.removeItem(atPath: tmpRoot) }
+
+    do {
+        try FileManager.default.createDirectory(atPath: tmpSkills + "/deploy-check", withIntermediateDirectories: true)
+        let skillMD = """
+        ---
+        name: deploy-check
+        description: Verify deployment readiness before release
+        ---
+        # Deploy Check
+        """
+        try skillMD.write(toFile: tmpSkills + "/deploy-check/SKILL.md", atomically: true, encoding: .utf8)
+        try "# Ship notes\nGenerate release notes\n".write(toFile: tmpSkills + "/ship-notes.md", atomically: true, encoding: .utf8)
+    } catch {
+        check(false, "Failed setting up temp skills directory: \(error)")
+    }
+
+    let store = LazyProfileStore(
+        profilesDirectory: tmpProfiles,
+        localSkillDirectories: [tmpSkills],
+        autoSubmitThreshold: 3
+    )
+    let ctxKey = LazyProfileStore.contextKey(bundleId: "com.orca.app", subContext: "agent:codex")
+    let refreshed = store.refreshLocalSkillsSync(
+        bundleId: "com.orca.app",
+        appName: "Orca",
+        subContext: "agent:codex",
+        surfaceType: .guiComposer,
+        persist: true
+    )
+    check(refreshed.commands.contains(where: { $0.trigger == "/compact" }), "Profile contains generic seed /compact")
+    check(refreshed.commands.contains(where: { $0.trigger == "/deploy-check" }), "Profile merged SKILL.md frontmatter")
+    check(refreshed.commands.contains(where: { $0.trigger == "/ship-notes" }), "Profile merged .md command file")
+
+    // Merge OCR observation with monospace glyph error -> corrected before persistence
+    let afterOCR = store.mergeObservedCommands(
+        contextKey: ctxKey,
+        appBundleId: "com.orca.app",
+        appName: "Orca",
+        subContext: "agent:codex",
+        surfaceType: .guiComposer,
+        observations: [
+            SlashCommandObservation(command: "/experimenta1", description: "Toggle experimental flags", source: "vision_ocr_slash_menu", confidence: 0.94),
+        ],
+        persist: true
+    )
+    check(afterOCR.commands.contains(where: { $0.trigger == "/experimental" }), "LazyProfileStore corrected /experimenta1 -> /experimental on ingest")
+    check(!afterOCR.commands.contains(where: { $0.trigger == "/experimenta1" }), "Uncorrected /experimenta1 not stored")
+
+    // CLI --help probe: normal output + hanging stdin/sleep script timeout guard
+    let goodCLI = tmpRoot + "/mock-cli.sh"
+    let hangCLI = tmpRoot + "/hang-cli.sh"
+    do {
+        try """
+        #!/bin/sh
+        echo "Usage: mock [command]"
+        echo "Commands:"
+        echo "  summarize  Summarize thread quickly"
+        echo "  audit      Run security audit"
+        """.write(toFile: goodCLI, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: goodCLI)
+
+        try """
+        #!/bin/sh
+        read ignored_input
+        sleep 10
+        """.write(toFile: hangCLI, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hangCLI)
+    } catch {
+        check(false, "Failed creating mock CLI scripts: \(error)")
+    }
+
+    let cliCmds = LazyProfileStore.parseCLIHelp(executable: goodCLI, timeoutSec: 2.0)
+    checkEqual(cliCmds.map(\.command), ["/summarize", "/audit"], "Hardened CLI --help parses Commands section")
+
+    let hangStart = ProcessInfo.processInfo.systemUptime
+    let hangCmds = LazyProfileStore.parseCLIHelp(executable: hangCLI, timeoutSec: 0.4)
+    let hangElapsed = ProcessInfo.processInfo.systemUptime - hangStart
+    checkEqual(hangCmds, [], "Hanging CLI --help gracefully returns empty array")
+    check(hangElapsed < 1.8, "Hanging CLI --help aborted within hard timeout (elapsed=\(String(format: "%.2f", hangElapsed))s)")
+
+    // Habit confirmation persistence & auto-promotion (safe promotes at 3; destructive NEVER promotes!)
+    for i in 1...3 {
+        let p = store.recordConfirmation(
+            contextKey: ctxKey,
+            appBundleId: "com.orca.app",
+            appName: "Orca",
+            subContext: "agent:codex",
+            surfaceType: .guiComposer,
+            trigger: "/compact",
+            spokenPhrase: "压缩它",
+            persist: true
+        )
+        let entry = p.commands.first(where: { $0.trigger == "/compact" })
+        checkEqual(entry?.confirmedCount, i, "Safe /compact confirmation count == \(i)")
+        checkEqual(entry?.executionPolicy, i >= 3 ? .autoSubmit : .confirmThenSubmit, "Safe /compact policy at count \(i)")
+    }
+
+    for _ in 1...5 {
+        let p = store.recordConfirmation(
+            contextKey: ctxKey,
+            appBundleId: "com.orca.app",
+            appName: "Orca",
+            subContext: "agent:codex",
+            surfaceType: .guiComposer,
+            trigger: "/clear",
+            spokenPhrase: "清空对话",
+            persist: true
+        )
+        let clearEntry = p.commands.first(where: { $0.trigger == "/clear" })
+        checkEqual(clearEntry?.risk, .destructive, "/clear risk remains destructive")
+        checkEqual(clearEntry?.executionPolicy, .fillOnly, "Destructive /clear NEVER promotes out of fillOnly")
+    }
+
+    // Reload from disk in a fresh store instance to verify persistence isolation
+    let reloadedStore = LazyProfileStore(profilesDirectory: tmpProfiles, localSkillDirectories: [tmpSkills])
+    let reloaded = reloadedStore.loadProfileFromDisk(contextKey: ctxKey)
+    check(reloaded != nil, "Profile persisted to isolated temp profilesDir")
+    checkEqual(reloaded?.commands.first(where: { $0.trigger == "/compact" })?.executionPolicy, .autoSubmit, "Reloaded /compact retains autoSubmit promotion")
+    checkEqual(reloaded?.commands.first(where: { $0.trigger == "/clear" })?.executionPolicy, .fillOnly, "Reloaded /clear retains fillOnly invariant")
+
+    // 3. ContextVoiceRouter boundary cases (Layer 0.75)
+    let router = ContextVoiceRouter()
+    let activeProfile = reloaded ?? afterOCR
+
+    // Empty box vs placeholder vs non-empty check
+    let emptySnap = makeSnapshot(beforeValue: "")
+    let placeholderSnap = makeSnapshot(beforeValue: "有问题尽管问，@ 或 /", placeholderCandidates: ["有问题尽管问，@ 或 /"])
+    let nonEmptySnap = makeSnapshot(beforeValue: "已经写了一半的正文")
+    checkEqual(ContextVoiceRouter.isComposerEmpty(snapshot: emptySnap), true, "Empty string composer is empty")
+    checkEqual(ContextVoiceRouter.isComposerEmpty(snapshot: placeholderSnap), true, "Placeholder-only composer is empty")
+    checkEqual(ContextVoiceRouter.isComposerEmpty(snapshot: nonEmptySnap), false, "Non-empty composer is NOT empty")
+
+    // Promoted safe command -> directTransform
+    let dDirect = router.route(utterance: "压缩它", profile: activeProfile, composerEmpty: true)
+    checkEqual(dDirect.action, .directTransform, "Promoted 压缩它 -> directTransform")
+    checkEqual(dDirect.renderedCommand, "/compact", "Promoted 压缩它 -> /compact")
+    check(dDirect.latencyMs < 5.0, "Pass 1 lexical route stays fast (<5ms, got \(dDirect.latencyMs)ms)")
+
+    // First-time unconfirmed safe command -> ghostConfirmSubmit
+    let dFirst = router.route(utterance: "看看用量", profile: activeProfile, composerEmpty: true)
+    checkEqual(dFirst.action, .ghostConfirmSubmit, "First-time 看看用量 -> ghostConfirmSubmit")
+    checkEqual(dFirst.renderedCommand, "/usage", "First-time 看看用量 -> /usage")
+
+    // Parameterized spoken command -> ghostConfirmSubmit with split args
+    let dParam = router.route(utterance: "压缩一下，重点保留数据库迁移方案", profile: activeProfile, composerEmpty: true)
+    checkEqual(dParam.action, .ghostConfirmSubmit, "Parameterized compact -> ghostConfirmSubmit")
+    checkEqual(dParam.renderedCommand, "/compact 重点保留数据库迁移方案", "Parameterized compact renders args cleanly")
+    checkEqual(dParam.extractedArgs, "重点保留数据库迁移方案", "Extracted args preserved")
+
+    // Destructive commands -> ALWAYS ghostFillOnly (never auto-Enter)
+    for phrase in ["清空对话", "重置会话", "退出会话"] {
+        let dDestr = router.route(utterance: phrase, profile: activeProfile, composerEmpty: true)
+        checkEqual(dDestr.action, .ghostFillOnly, "Destructive '\(phrase)' -> ghostFillOnly")
+        checkEqual(dDestr.risk, .destructive, "Destructive '\(phrase)' risk == destructive")
+    }
+
+    // Zero false positives: non-empty box, prose, negation, question, non-arg command with trailing prose
+    checkEqual(router.route(utterance: "压缩它", profile: activeProfile, composerEmpty: false).action, .passthrough, "Non-empty input box MUST passthrough")
+    checkEqual(router.route(utterance: "帮我把这段 JSON 压缩一下，顺便看看内存用量怎么优化", profile: activeProfile, composerEmpty: true).action, .passthrough, "Prose prompt MUST passthrough")
+    checkEqual(router.route(utterance: "不要清空对话", profile: activeProfile, composerEmpty: true).action, .passthrough, "Negation MUST passthrough")
+    checkEqual(router.route(utterance: "用量统计接口报错是什么原因", profile: activeProfile, composerEmpty: true).action, .passthrough, "Question MUST passthrough")
+    checkEqual(router.route(utterance: "看看用量，今天是不是超标了", profile: activeProfile, composerEmpty: true).action, .passthrough, "Command not accepting args MUST passthrough when spoken with clause")
+    checkEqual(router.route(utterance: "/compact", profile: activeProfile, composerEmpty: true).action, .passthrough, "Literal /compact passthrough without double rewrite")
+
+    // 4. GhostTransformState single conditional Tab / Esc / non-swallowing typing dismissal
+    let gState = GhostTransformState()
+    checkEqual(gState.handleKeyEvent(keyCode: 48, isKeyDown: true, isAutoRepeat: false, hasSystemModifiers: false), .passThrough, "Inactive GhostState passes Tab through")
+    gState.activate()
+    checkEqual(gState.handleKeyEvent(keyCode: 48, isKeyDown: true, isAutoRepeat: false, hasSystemModifiers: false), .confirmAndConsume, "Active GhostState consumes plain Tab down to confirm")
+    checkEqual(gState.handleKeyEvent(keyCode: 48, isKeyDown: false, isAutoRepeat: false, hasSystemModifiers: false), .consumePairedKeyUp, "Paired Tab up consumed cleanly")
+    checkEqual(gState.handleKeyEvent(keyCode: 48, isKeyDown: true, isAutoRepeat: false, hasSystemModifiers: false), .passThrough, "Subsequent Tab passes through after confirm")
+
+    gState.activate()
+    checkEqual(gState.handleKeyEvent(keyCode: 53, isKeyDown: true, isAutoRepeat: false, hasSystemModifiers: false), .dismissAndConsume, "Active GhostState consumes plain Esc down to dismiss")
+    checkEqual(gState.handleKeyEvent(keyCode: 53, isKeyDown: false, isAutoRepeat: false, hasSystemModifiers: false), .consumePairedKeyUp, "Paired Esc up consumed cleanly")
+
+    gState.activate()
+    checkEqual(gState.handleKeyEvent(keyCode: 0, isKeyDown: true, isAutoRepeat: false, hasSystemModifiers: false), .dismissAndPassThrough, "Regular typing key dismisses Ghost Pill WITHOUT swallowing keystroke")
+    checkEqual(gState.isActive, false, "GhostState deactivated after typing dismissal")
+
+    // 5. PostCommitRewriter.replaceWithAtomicPaste (GUI & Terminal/TUI, ZERO Cmd+Z, clipboard restored, destructive never sends Return)
+    let poster = MockKeyPoster()
+    let pb = MockPasteboard()
+    let verifier = MockTargetVerifier()
+    pb.content = "USER_ORIGINAL_CLIPBOARD_2026"
+    let t0Clip = pb.saveSnapshot()
+    // Simulate WeType mutating clipboard during voice input
+    pb.content = "压缩它"
+    let atomicRewriter = PostCommitRewriter(keyPoster: poster, pasteboard: pb, targetVerifier: verifier, backspaceDelayMs: 0, postBackspaceSettleMs: 0)
+    let guiSnap = makeSnapshot(beforeValue: "", beforeRange: CFRange(location: 0, length: 0))
+    let guiDiff = PrefixSuffixDiff.compute(beforeValue: "", beforeRange: CFRange(location: 0, length: 0), afterValue: "压缩它", afterRange: CFRange(location: 3, length: 0))
+
+    let guiRes = atomicRewriter.replaceWithAtomicPaste(
+        text: "/compact",
+        submitAfter: true,
+        isDestructive: false,
+        surfaceType: .guiComposer,
+        snapshot: guiSnap,
+        diff: guiDiff,
+        expectedAfterValue: "压缩它",
+        initialClipboard: t0Clip
+    )
+    checkEqual(guiRes.executed, true, "GUI atomic paste executed")
+    checkEqual(guiRes.usedCmdZ, false, "GUI atomic paste NEVER uses Cmd+Z")
+    checkEqual(guiRes.backspacesSent, 3, "GUI atomic paste sends exact 3 backspaces")
+    checkEqual(guiRes.submitted, true, "Safe GUI atomic paste submits Return")
+    checkEqual(guiRes.restoredClipboard, true, "GUI atomic paste restores clipboard")
+    checkEqual(pb.content, "USER_ORIGINAL_CLIPBOARD_2026", "Clean t=0ms clipboard restored losslessly")
+    check(!poster.events.contains(where: { $0.keyCode == VirtualKey.ansiZ }), "ZERO Cmd+Z emitted in GUI path")
+    checkEqual(poster.events.filter { $0.keyCode == VirtualKey.deleteKey }.count, 3, "Exact 3 Delete taps emitted")
+    checkEqual(poster.events.filter { $0.keyCode == VirtualKey.ansiV && $0.flags.contains(.maskCommand) }.count, 1, "Single atomic Cmd+V emitted")
+    checkEqual(poster.events.last?.keyCode, VirtualKey.returnKey, "Return emitted last for safe submit")
+
+    // Destructive fill-only in Terminal/TUI: even if submitAfter=true is passed, isDestructive=true MUST block Return!
+    poster.events.removeAll()
+    let tuiDiff = PrefixSuffixDiff.compute(beforeValue: "", beforeRange: CFRange(location: 0, length: 0), afterValue: "清空对话", afterRange: CFRange(location: 4, length: 0))
+    let tuiRes = atomicRewriter.replaceWithAtomicPaste(
+        text: "/clear",
+        submitAfter: true,
+        isDestructive: true,
+        surfaceType: .terminalTUI,
+        snapshot: guiSnap,
+        diff: tuiDiff,
+        expectedAfterValue: "清空对话",
+        initialClipboard: nil
+    )
+    checkEqual(tuiRes.executed, true, "TUI destructive atomic paste executed")
+    checkEqual(tuiRes.usedCmdZ, false, "TUI atomic paste NEVER uses Cmd+Z")
+    checkEqual(tuiRes.submitted, false, "Destructive TUI atomic paste NEVER submits Return")
+    checkEqual(tuiRes.backspacesSent, 4, "TUI destructive sends exact 4 backspaces")
+    check(!poster.events.contains(where: { $0.keyCode == VirtualKey.ansiZ }), "ZERO Cmd+Z emitted in TUI path")
+    check(!poster.events.contains(where: { $0.keyCode == VirtualKey.returnKey }), "ZERO Return emitted for destructive command")
+    checkEqual(pb.content, "USER_ORIGINAL_CLIPBOARD_2026", "Clipboard preserved after TUI fill-only")
+
+    // 6. Static WeType Redline Audit: 0 .flagsChanged registrations in CGEventTap across all new context modules
+    let flagsBit: CGEventMask = CGEventMask(1) << CGEventMask(CGEventType.flagsChanged.rawValue)
+    checkEqual(SidecarCoordinator.eventTapMask & flagsBit, 0, "SidecarCoordinator.eventTapMask strictly omits .flagsChanged (0x1000)")
+    let contextDir = rootDir + "/src/sidecar/context"
+    if let files = try? FileManager.default.contentsOfDirectory(atPath: contextDir) {
+        for file in files where file.hasSuffix(".swift") {
+            let content = (try? String(contentsOfFile: contextDir + "/" + file, encoding: .utf8)) ?? ""
+            check(!content.contains("CGEvent.tapCreate"), "\(file) creates ZERO extra CGEventTap")
+            check(!content.contains("CGEventType.flagsChanged"), "\(file) contains ZERO CGEventType.flagsChanged references")
+        }
+    } else {
+        check(false, "Could not list src/sidecar/context for static redline audit")
+    }
+}
+
 // MARK: - Main Entry
 
 @main
@@ -1397,6 +1716,7 @@ enum SidecarTestRunner {
         testCoordinatorAndConfigPersistence(modelPath: modelPath)
         testExtendedSystemVoiceIntentsAndPacks()
         testWeTypeCoexistenceAndMouseSideButtonEngine()
+        testContextVoiceRouterAndProfileStore(rootDir: rootDir)
 
         print("==================================================")
         print("SidecarTests finished: \(passedTests) passed, \(failedTests) failed")

@@ -192,6 +192,7 @@ test("Cue native bridge boots cleanly, supports 47 grouped voice capabilities, g
   expect(snap.totalVoiceCapabilities).toBe(47);
   expect(snap.voicePacks.length).toBe(4);
   expect(snap.enableRightPathAsr).toBe(false);
+  expect(snap.enableContextCommandRouter).toBe(false);
   expect(snap.mouse.middleButtonPassthrough).toBe(true);
   expect(snap.magnifier.lensWidth).toBe(960);
   expect(snap.magnifier.lensHeight).toBe(600);
@@ -224,11 +225,15 @@ test("Cue native bridge boots cleanly, supports 47 grouped voice capabilities, g
   const packOn = await Cue.toggleVoicePack("window");
   expect(packOn.voicePacks.find((p) => p.id === "window")?.enabled).toBe(true);
 
-  // Toggle global offline ASR config cleanly
+  // Toggle global offline ASR & Context Command Router config cleanly
   const asrOn = await Cue.patchConfig({ enableRightPathAsr: true });
   expect(asrOn.enableRightPathAsr).toBe(true);
   const asrOff = await Cue.patchConfig({ enableRightPathAsr: false });
   expect(asrOff.enableRightPathAsr).toBe(false);
+  const ctxOn = await Cue.patchConfig({ enableContextCommandRouter: true });
+  expect(ctxOn.enableContextCommandRouter).toBe(true);
+  const ctxOff = await Cue.patchConfig({ enableContextCommandRouter: false });
+  expect(ctxOff.enableContextCommandRouter).toBe(false);
 
   // Existing neural & magnifier regression checks
   const paste = await Cue.predict({ text: "帮我贴一下" });
@@ -306,6 +311,10 @@ test("Twin Tactile Island enforces true Less-is-Most: 2 tactile tiles, zero tabs
 
   // Enter in-place Preferences (no tabs!)
   await app.press("id:open-prefs-btn");
+  await app.waitFor("上下文指令路由");
+  expect(app.shows("按当前应用将语音转为斜杠指令")).toBe(true);
+  await app.press("id:context-router-toggle");
+  await app.press("id:context-router-toggle");
   await app.waitFor("全局语音指令");
   expect(app.shows("仅预览不执行")).toBe(true);
   expect(app.shows("指令范围")).toBe(true);

@@ -136,6 +136,7 @@ public struct CueRuntimeSnapshotDTO: Codable, Equatable, Sendable {
     public let copilotEnabled: Bool
     public let executionMode: String
     public let enableRightPathASR: Bool
+    public let enableContextCommandRouter: Bool
     public let totalVoiceCapabilities: Int
     public let isListening: Bool
     public let pulseBanner: String?
@@ -187,6 +188,7 @@ public struct CueConfigPatchDTO: Codable, Sendable {
     public let copilotEnabled: Bool?
     public let executionMode: String?
     public let enableRightPathASR: Bool?
+    public let enableContextCommandRouter: Bool?
     public let confidenceThreshold: Double?
     public let swapButtons: Bool?
     public let upHoldFnMs: Int?
@@ -526,7 +528,14 @@ public final class CueRuntime: @unchecked Sendable {
             let hubID = self.hubWindowID
             self.hubWindowLock.unlock()
             if hubID > 0 { ids.insert(hubID) }
+            if let ghostID = self.coordinator?.ghostPillWindowID, ghostID > 0 {
+                ids.insert(ghostID)
+            }
             return ids
+        }
+
+        coord.contextVisualEye.excludedWindowIDsProvider = { [weak self] in
+            self?.magnifierEngine?.additionalExcludedWindowIDsProvider?() ?? []
         }
 
         coord.onKeyStateChanged = { [weak self] state in
@@ -1033,6 +1042,9 @@ public final class CueRuntime: @unchecked Sendable {
                             coord.requestRightPathPermissions()
                         }
                     }
+                    if let v = patch.enableContextCommandRouter {
+                        next.enableContextCommandRouter = v
+                    }
                     if let th = patch.confidenceThreshold { next.confidenceThreshold = Float(th) }
                     if let v = patch.swapButtons { next.mouse.swapButtons = v }
                     if let v = patch.upHoldFnMs { next.mouse.upHoldFnMs = v }
@@ -1338,6 +1350,7 @@ public final class CueRuntime: @unchecked Sendable {
             copilotEnabled: cfg.copilotEnabled,
             executionMode: cfg.executionMode.rawValue,
             enableRightPathASR: cfg.enableRightPathASR,
+            enableContextCommandRouter: cfg.enableContextCommandRouter,
             totalVoiceCapabilities: VoiceIntentPack.totalVoiceCapabilityCount,
             isListening: listening,
             pulseBanner: banner,

@@ -1029,6 +1029,10 @@ final class SidecarCoordinator: @unchecked Sendable {
     private let clipboard: PasteboardControlling
     private let rewriter: PostCommitRewriter
     private let hud: HudOverlayController
+    let contextProfileStore: LazyProfileStore
+    let contextVisualEye: VisualContextEye
+    let contextRouter: ContextVoiceRouter
+    let ghostTransformController: GhostTransformController
     private let isExternalMouseDaemonActiveProvider: () -> Bool
     private let hidFnFlagProvider: () -> Bool
     private lazy var mouseButtonController = MouseSideButtonController(
@@ -1104,6 +1108,10 @@ final class SidecarCoordinator: @unchecked Sendable {
         return CGEvent.tapIsEnabled(tap: tap)
     }
 
+    var ghostPillWindowID: CGWindowID {
+        ghostTransformController.windowID
+    }
+
     init(
         config: SidecarConfig,
         model: PhonemeNeuralNet?,
@@ -1160,10 +1168,29 @@ final class SidecarCoordinator: @unchecked Sendable {
             postBackspaceSettleMs: effectiveConfig.postBackspaceSettleMs
         )
         self.hud = HudOverlayController()
+        let derivedProfilesDir = ((configPath as NSString).deletingLastPathComponent as NSString)
+            .appendingPathComponent("profiles")
+        self.contextProfileStore = LazyProfileStore(profilesDirectory: derivedProfilesDir)
+        self.contextVisualEye = VisualContextEye()
+        self.contextRouter = ContextVoiceRouter()
+        self.ghostTransformController = GhostTransformController()
         self.mouseActionSink = mouseActionSink
         self.isExternalMouseDaemonActiveProvider = isExternalMouseDaemonActiveProvider
         self.hidFnFlagProvider = hidFnFlagProvider
         self.grayZoneEntries = Self.loadGrayZoneLog()
+
+        self.contextVisualEye.onSlashCommandsObserved = { [weak self] subCtx, observations in
+            guard let self = self else { return }
+            let key = LazyProfileStore.contextKey(bundleId: subCtx.bundleId, subContext: subCtx.profileSubContextTag)
+            _ = self.contextProfileStore.mergeObservedCommands(
+                contextKey: key,
+                appBundleId: subCtx.bundleId,
+                appName: subCtx.appName,
+                subContext: subCtx.profileSubContextTag,
+                surfaceType: subCtx.surfaceType,
+                observations: observations
+            )
+        }
 
         self.mouseButtonController.onFnHoldStarted = { [weak self] in
             guard let self = self else { return }
@@ -1205,6 +1232,12 @@ final class SidecarCoordinator: @unchecked Sendable {
         configLock.unlock()
 
         l1Client.updateConfig(sanitized.l1Decision)
+        if eventTap != nil {
+            contextVisualEye.setEnabled(sanitized.enableContextCommandRouter)
+        }
+        if !sanitized.enableContextCommandRouter {
+            ghostTransformController.dismissActive(animated: false)
+        }
         if persist {
             sanitized.save(to: configPath)
         }
@@ -1520,6 +1553,7 @@ final class SidecarCoordinator: @unchecked Sendable {
         if currentConfig().enableRightPathASR {
             rightPathASR.requestPermissionsIfNeeded()
         }
+        contextVisualEye.setEnabled(currentConfig().enableContextCommandRouter)
 
         self.eventTap = tap
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
@@ -1542,6 +1576,8 @@ final class SidecarCoordinator: @unchecked Sendable {
         owningSideButtonCycle = false
         wheelGestureState.resetAll()
         fnState.resetAll(reason: "coordinator_stop")
+        contextVisualEye.setEnabled(false)
+        ghostTransformController.shutdown()
         if let monitor = flagsGlobalMonitor {
             NSEvent.removeMonitor(monitor)
             flagsGlobalMonitor = nil
@@ -1768,11 +1804,35 @@ final class SidecarCoordinator: @unchecked Sendable {
             return false
         }
 
-        // 2. Conditional ESC (keyCode 53) instant dismiss ONLY when magnifier or expanded panel is open
-        //    (100% zero-delay passthrough when closed!) and suppress synthetic Tap Enter (keyCode 36)
-        //    emitted immediately after quick btn 4 + wheel/right-click.
+        // 2. Conditional Ghost Transform Tab/Esc handling + conditional ESC instant dismiss ONLY when
+        //    magnifier or expanded panel is open (100% zero-delay passthrough when closed!) + passive `/` observation.
         if type == .keyDown || type == .keyUp {
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+            let isKeyDown = (type == .keyDown)
+            let isAutoRepeat = isKeyDown && (event.getIntegerValueField(.keyboardEventAutorepeat) != 0)
+            let hasGhostModifiers = !event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty
+            if ghostTransformController.handleTapKeyEvent(
+                keyCode: keyCode,
+                isKeyDown: isKeyDown,
+                isAutoRepeat: isAutoRepeat,
+                hasSystemModifiers: hasGhostModifiers
+            ) {
+                return true
+            }
+
+            // Passive observation of plain `/` (keyCode 44) to lazily capture slash completion popups in background.
+            if isKeyDown && !isAutoRepeat && keyCode == 44 && !hasGhostModifiers && currentConfig().enableContextCommandRouter {
+                prewarmQueue.async { [weak self] in
+                    guard let self = self,
+                          let front = NSWorkspace.shared.frontmostApplication else { return }
+                    self.contextVisualEye.notifySlashKeyTyped(
+                        bundleId: front.bundleIdentifier ?? "",
+                        appName: front.localizedName ?? "",
+                        pid: front.processIdentifier
+                    )
+                }
+            }
+
             if keyCode == 53 {
                 let hasSystemModifiers = !event.flags.intersection([.maskCommand, .maskControl, .maskAlternate]).isEmpty
                 let isAutoRepeat = (type == .keyDown) && (event.getIntegerValueField(.keyboardEventAutorepeat) != 0)
@@ -2467,6 +2527,168 @@ final class SidecarCoordinator: @unchecked Sendable {
                 )
                 self.recordSession(sysRecord)
                 return
+            }
+
+            // 3.7 Layer 0.75: Context-Aware Dynamic Voice Command Router (opt-in via enableContextCommandRouter)
+            if cfg.enableContextCommandRouter {
+                let composerEmpty = ContextVoiceRouter.isComposerEmpty(snapshot: session.snapshot)
+                let subCtx = self.contextVisualEye.cachedSubContext(
+                    for: session.snapshot.bundleId,
+                    appName: session.snapshot.appName
+                )
+                let profile = self.contextProfileStore.profileForHotPath(
+                    bundleId: session.snapshot.bundleId,
+                    appName: session.snapshot.appName,
+                    subContext: subCtx.profileSubContextTag,
+                    surfaceType: subCtx.surfaceType
+                )
+                let routeDecision = self.contextRouter.route(
+                    utterance: utterance,
+                    profile: profile,
+                    composerEmpty: composerEmpty
+                )
+
+                if routeDecision.action != .passthrough,
+                   let rendered = routeDecision.renderedCommand,
+                   let trigger = routeDecision.matchedTrigger {
+                    var actionKind = "pass"
+                    var actionResult = "上下文路由放行"
+                    let isDestructive = (routeDecision.risk == .destructive)
+                    let isFillOnly = (routeDecision.action == .ghostFillOnly || isDestructive)
+
+                    if session.snapshot.inTextField && stabilized.status != .confirmed {
+                        actionKind = "aborted"
+                        actionResult = "微信定稿未确认 (\(commitStatusStr))，安全放行"
+                    } else if session.snapshot.inTextField && !stabilized.diff.isIntegrityValid {
+                        actionKind = "aborted"
+                        actionResult = "AX 差分校验异常 (\(stabilized.diff.integrityFailureReason ?? "mismatch"))，安全放行"
+                    } else if cfg.executionMode == .preview {
+                        actionKind = "preview"
+                        actionResult = "[预览命中] 上下文指令 \(rendered) (\(routeDecision.action.rawValue))"
+                        if cfg.enableHudPill {
+                            self.hud.show(message: "🔍 预览 · \(rendered)", duration: 0.9)
+                        }
+                        self.onVoiceActivityChanged?(false, "◎ 预览 · \(rendered)")
+                    } else if self.fnState.isSessionStillCurrent(sessionId) {
+                        switch routeDecision.action {
+                        case .directTransform:
+                            let outcome = self.rewriter.replaceWithAtomicPaste(
+                                text: rendered,
+                                submitAfter: true,
+                                isDestructive: false,
+                                surfaceType: profile.surfaceType,
+                                snapshot: session.snapshot,
+                                diff: stabilized.diff,
+                                expectedAfterValue: stabilized.afterValue,
+                                initialClipboard: session.clipboardSnapshot
+                            )
+                            if outcome.executed {
+                                actionKind = "executed"
+                                actionResult = "⚡ 已退格 \(outcome.backspacesSent) 字并原子替换执行 \(rendered)"
+                                if cfg.enableHudPill {
+                                    self.hud.show(message: "⚡ \(rendered)", duration: 0.7)
+                                }
+                                self.onVoiceActivityChanged?(false, "⚡ \(rendered)")
+                            } else {
+                                actionKind = "aborted"
+                                actionResult = "安全中止上下文替换: \(outcome.abortReason ?? "unknown")"
+                            }
+
+                        case .ghostConfirmSubmit, .ghostFillOnly:
+                            actionKind = "ghost_pending"
+                            actionResult = isFillOnly
+                                ? "◎ 幽灵确认（高危仅填入不发送）：\(rendered)"
+                                : "◎ 幽灵确认（Tab 变身发送）：\(rendered)"
+                            let capturedSnapshot = session.snapshot
+                            let capturedDiff = stabilized.diff
+                            let capturedAfterValue = stabilized.afterValue
+                            let capturedClip = session.clipboardSnapshot
+                            let capturedSurface = profile.surfaceType
+                            let capturedContextKey = profile.profileId
+                            let capturedSubContext = profile.subContext
+                            let habitPhrase: String? = (routeDecision.extractedArgs == nil) ? utterance : nil
+
+                            self.ghostTransformController.present(
+                                presentation: GhostPillPresentation(
+                                    spokenText: utterance,
+                                    targetCommand: rendered,
+                                    isDestructive: isDestructive,
+                                    isFillOnly: isFillOnly,
+                                    timeoutSeconds: 1.5
+                                ),
+                                onConfirm: { [weak self] in
+                                    guard let self = self else { return }
+                                    self.workQueue.async {
+                                        let outcome = self.rewriter.replaceWithAtomicPaste(
+                                            text: rendered,
+                                            submitAfter: !isFillOnly,
+                                            isDestructive: isDestructive,
+                                            surfaceType: capturedSurface,
+                                            snapshot: capturedSnapshot,
+                                            diff: capturedDiff,
+                                            expectedAfterValue: capturedAfterValue,
+                                            initialClipboard: capturedClip
+                                        )
+                                        if outcome.executed {
+                                            _ = self.contextProfileStore.recordConfirmation(
+                                                contextKey: capturedContextKey,
+                                                appBundleId: capturedSnapshot.bundleId,
+                                                appName: capturedSnapshot.appName,
+                                                subContext: capturedSubContext,
+                                                surfaceType: capturedSurface,
+                                                trigger: trigger,
+                                                spokenPhrase: habitPhrase
+                                            )
+                                            let badge = isFillOnly ? "◎ 已填入 \(rendered)" : "⚡ \(rendered)"
+                                            if self.currentConfig().enableHudPill {
+                                                self.hud.show(message: badge, duration: 0.7)
+                                            }
+                                            self.onVoiceActivityChanged?(false, badge)
+                                        }
+                                    }
+                                },
+                                onDismiss: nil
+                            )
+
+                        case .passthrough:
+                            break
+                        }
+                    }
+
+                    let ctxRecord = SessionRecord(
+                        id: sessionId,
+                        timestampMs: Int64(Date().timeIntervalSince1970 * 1000),
+                        triggerSource: session.triggerSource,
+                        holdDurationMs: Int(durationMs),
+                        appName: session.snapshot.appName.isEmpty ? "桌面" : session.snapshot.appName,
+                        bundleId: session.snapshot.bundleId,
+                        inTextField: session.snapshot.inTextField,
+                        beforeLength: beforeLen,
+                        beforeSelectionCount: beforeSelCount,
+                        insertedText: insertedText,
+                        insertedCharCount: insertedText.count,
+                        commitWaitMs: stabilized.waitMs,
+                        commitStatus: commitStatusStr,
+                        utteranceSource: utteranceSource,
+                        phonemes: self.model?.tokenizer.textToPhonemeSymbols(utterance) ?? [],
+                        top3: [],
+                        probabilities: [],
+                        neuralLatencyMs: routeDecision.latencyMs,
+                        guardrailRejection: routeDecision.rejectReason,
+                        rawTopCommand: trigger,
+                        rawTopProb: Float(routeDecision.score),
+                        passProb: Float(max(0.0, 1.0 - routeDecision.score)),
+                        finalCommand: trigger,
+                        finalLabel: rendered,
+                        finalShortcut: rendered,
+                        decisionSource: "context_router",
+                        executionMode: cfg.executionMode.rawValue,
+                        actionKind: actionKind,
+                        actionResult: actionResult
+                    )
+                    self.recordSession(ctxRecord)
+                    return
+                }
             }
 
             // 4. Run pure-Swift Phoneme Conv-GRU Neural Classifier + per-command rules + P0-1 Guardrail

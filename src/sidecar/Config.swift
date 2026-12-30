@@ -130,6 +130,7 @@ struct SidecarConfig: Codable, Equatable, Sendable {
     var confidenceThreshold: Float = 0.88
     var marginOverPassThreshold: Float = 0.15
     var enableRightPathASR: Bool = false
+    var enableContextCommandRouter: Bool = false
     var enableHudPill: Bool = true
     var weTypeSettleStableMs: Int = 80
     var weTypeNoOverlayStableMs: Int = 520
@@ -152,6 +153,7 @@ struct SidecarConfig: Codable, Equatable, Sendable {
         case confidenceThreshold
         case marginOverPassThreshold
         case enableRightPathASR
+        case enableContextCommandRouter
         case enableHudPill
         case weTypeSettleStableMs
         case weTypeNoOverlayStableMs
@@ -178,6 +180,7 @@ struct SidecarConfig: Codable, Equatable, Sendable {
         confidenceThreshold = try c.decodeIfPresent(Float.self, forKey: .confidenceThreshold) ?? 0.88
         marginOverPassThreshold = try c.decodeIfPresent(Float.self, forKey: .marginOverPassThreshold) ?? 0.15
         enableRightPathASR = try c.decodeIfPresent(Bool.self, forKey: .enableRightPathASR) ?? false
+        enableContextCommandRouter = try c.decodeIfPresent(Bool.self, forKey: .enableContextCommandRouter) ?? false
         enableHudPill = try c.decodeIfPresent(Bool.self, forKey: .enableHudPill) ?? true
         weTypeSettleStableMs = try c.decodeIfPresent(Int.self, forKey: .weTypeSettleStableMs) ?? 80
         weTypeNoOverlayStableMs = try c.decodeIfPresent(Int.self, forKey: .weTypeNoOverlayStableMs) ?? 520

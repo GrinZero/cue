@@ -23,14 +23,27 @@ LIB_SOURCES=(
     "$ROOT_DIR/src/sidecar/RightPathASR.swift"
     "$ROOT_DIR/src/sidecar/PostCommitRewriter.swift"
     "$ROOT_DIR/src/sidecar/HudOverlay.swift"
+    "$ROOT_DIR/src/sidecar/context/VisualContextEye.swift"
+    "$ROOT_DIR/src/sidecar/context/LazyProfileStore.swift"
+    "$ROOT_DIR/src/sidecar/context/ContextVoiceRouter.swift"
+    "$ROOT_DIR/src/sidecar/context/GhostTransformController.swift"
     "$ROOT_DIR/src/sidecar/SidecarCoordinator.swift"
+    "$ROOT_DIR/src/magnifier/MagnifierConfig.swift"
+    "$ROOT_DIR/src/magnifier/ScreenCaptureEngine.swift"
 )
 
 echo "[test] Compiling SidecarTests with -O..."
 swiftc -O -parse-as-library \
     -framework Cocoa \
+    -framework QuartzCore \
     -framework ApplicationServices \
     -framework CoreGraphics \
+    -framework CoreMedia \
+    -framework CoreVideo \
+    -framework IOSurface \
+    -framework ScreenCaptureKit \
+    -framework Vision \
+    -framework NaturalLanguage \
     -framework AVFoundation \
     -framework Speech \
     -framework IOKit \

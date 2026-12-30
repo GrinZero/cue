@@ -10,6 +10,7 @@ export const INITIAL_SNAPSHOT: CueSnapshot = {
   copilotEnabled: true,
   executionMode: "live",
   enableRightPathAsr: false,
+  enableContextCommandRouter: false,
   totalVoiceCapabilities: 47,
   isListening: false,
   pulseBanner: null,

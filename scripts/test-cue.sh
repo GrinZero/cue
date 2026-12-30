@@ -23,6 +23,10 @@ SOURCES=(
     "$ROOT_DIR/src/sidecar/RightPathASR.swift"
     "$ROOT_DIR/src/sidecar/PostCommitRewriter.swift"
     "$ROOT_DIR/src/sidecar/HudOverlay.swift"
+    "$ROOT_DIR/src/sidecar/context/VisualContextEye.swift"
+    "$ROOT_DIR/src/sidecar/context/LazyProfileStore.swift"
+    "$ROOT_DIR/src/sidecar/context/ContextVoiceRouter.swift"
+    "$ROOT_DIR/src/sidecar/context/GhostTransformController.swift"
     "$ROOT_DIR/src/sidecar/SidecarCoordinator.swift"
     "$ROOT_DIR/src/magnifier/MagnifierConfig.swift"
     "$ROOT_DIR/src/magnifier/MagnifierGeometry.swift"
@@ -54,6 +58,8 @@ swiftc -O -parse-as-library \
     -framework CoreVideo \
     -framework IOSurface \
     -framework ScreenCaptureKit \
+    -framework Vision \
+    -framework NaturalLanguage \
     -framework AVFoundation \
     -framework Speech \
     -framework IOKit \

@@ -450,6 +450,9 @@ impl FakeBackend {
         if let Some(v) = patch.enable_right_path_asr {
             g.snapshot.enable_right_path_asr = v;
         }
+        if let Some(v) = patch.enable_context_command_router {
+            g.snapshot.enable_context_command_router = v;
+        }
         if let Some(v) = patch.swap_buttons {
             g.snapshot.mouse.swap_buttons = v;
         }
@@ -587,6 +590,7 @@ fn default_snapshot(model_size_bytes: u32) -> CueSnapshot {
         copilot_enabled: true,
         execution_mode: "live".into(),
         enable_right_path_asr: false,
+        enable_context_command_router: false,
         total_voice_capabilities: 47,
         is_listening: false,
         pulse_banner: None,

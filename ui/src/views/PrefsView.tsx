@@ -40,6 +40,16 @@ export function PrefsView() {
         {/* Group 1: Voice */}
         <GroupedBox>
           <ToggleRow
+            testID="context-router-toggle"
+            label="上下文指令路由"
+            desc="按当前应用将语音转为斜杠指令"
+            on={s().enableContextCommandRouter}
+            onToggle={() =>
+              void patchConfig({ enableContextCommandRouter: !s().enableContextCommandRouter })
+            }
+          />
+          <Hairline />
+          <ToggleRow
             testID="global-asr-toggle"
             label="全局语音指令"
             desc="无需输入框也能触发"

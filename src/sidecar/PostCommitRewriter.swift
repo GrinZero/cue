@@ -264,6 +264,18 @@ struct RewriteOutcome: Equatable, Sendable {
     }
 }
 
+struct AtomicPasteOutcome: Equatable, Sendable {
+    let executed: Bool
+    let backspacesSent: Int
+    let pastedText: String
+    let submitted: Bool
+    /// Invariant: ALWAYS `false` for both GUI and Terminal/TUI atomic replacement (never emits `Cmd+Z`).
+    let usedCmdZ: Bool
+    let restoredClipboard: Bool
+    let surfaceType: SurfaceType
+    let abortReason: String?
+}
+
 /// Post-Commit Rewriter with full P0-2 & P0-3 safety guarantees:
 /// 1. If `PASS_DICTATION`: completely silent, touches nothing.
 /// 2. P0-2: Before sending ANY backspace, requires `diff.isIntegrityValid` AND re-verifies live
@@ -715,6 +727,129 @@ final class PostCommitRewriter {
             )
         }
         return (true, deleteCount, nil)
+    }
+
+    /// WeType & Terminal/TUI safe atomic replacement for Context Command Routing:
+    /// - Strictly NEVER emits `Cmd+Z` (for both GUI composers and Terminal/TUI surfaces).
+    /// - Verifies diff integrity & live AX target when `deleteCount > 0` and `verifyLiveTarget == true`.
+    /// - Sends exact `N × Backspace` (`keyCode 51`, clean `[]` flags) matching grapheme count.
+    /// - Saves/protects user clipboard (preferring clean `t=0ms` snapshot if WeType mutated it),
+    ///   atomically pastes the entire slash command via `Cmd+V` (preventing `/` popup Enter-swallow),
+    ///   and immediately restores the original clipboard.
+    /// - Only emits `Return` after ~70ms when `submitAfter == true && !isDestructive`.
+    func replaceWithAtomicPaste(
+        text: String,
+        submitAfter: Bool,
+        isDestructive: Bool = false,
+        surfaceType: SurfaceType = .guiComposer,
+        snapshot: AXTextSnapshot,
+        diff: TextDiffResult,
+        expectedAfterValue: String?,
+        initialClipboard: PasteboardSnapshot? = nil,
+        verifyLiveTarget: Bool = true
+    ) -> AtomicPasteOutcome {
+        let effectiveSubmit = submitAfter && !isDestructive
+        let deleteCount = diff.charCount
+
+        if verifyLiveTarget && deleteCount > 0 {
+            guard diff.isIntegrityValid else {
+                let reason = diff.integrityFailureReason ?? "diff_integrity_invalid"
+                SidecarLogger.shared.warn("Aborting atomic paste(\(text)): \(reason)")
+                return AtomicPasteOutcome(
+                    executed: false,
+                    backspacesSent: 0,
+                    pastedText: text,
+                    submitted: false,
+                    usedCmdZ: false,
+                    restoredClipboard: false,
+                    surfaceType: surfaceType,
+                    abortReason: reason
+                )
+            }
+            guard let expectedVal = expectedAfterValue else {
+                return AtomicPasteOutcome(
+                    executed: false,
+                    backspacesSent: 0,
+                    pastedText: text,
+                    submitted: false,
+                    usedCmdZ: false,
+                    restoredClipboard: false,
+                    surfaceType: surfaceType,
+                    abortReason: "missing_expected_after_value"
+                )
+            }
+            let verification = targetVerifier.verifyTarget(
+                snapshot: snapshot,
+                expectedValue: expectedVal,
+                expectedCaretUTF16: diff.expectedCaretUTF16
+            )
+            if case .failed(let reason) = verification {
+                SidecarLogger.shared.warn("Aborting atomic paste(\(text)): target verification failed (\(reason))")
+                return AtomicPasteOutcome(
+                    executed: false,
+                    backspacesSent: 0,
+                    pastedText: text,
+                    submitted: false,
+                    usedCmdZ: false,
+                    restoredClipboard: false,
+                    surfaceType: surfaceType,
+                    abortReason: reason
+                )
+            }
+        }
+
+        // Step 1: Exact N × Backspace (NEVER Cmd+Z, both GUI and Terminal/TUI).
+        if deleteCount > 0 {
+            for i in 0..<deleteCount {
+                keyPoster.postKeyTap(keyCode: VirtualKey.deleteKey, flags: [])
+                if i + 1 < deleteCount {
+                    keyPoster.sleepMs(backspaceDelayMs)
+                }
+            }
+            keyPoster.sleepMs(postBackspaceSettleMs)
+        }
+
+        // Step 2: Snapshot clipboard (preferring clean t=0ms snapshot if WeType mutated it).
+        let clipboardMutatedSinceDown: Bool = {
+            guard let initial = initialClipboard else { return false }
+            return pasteboard.changeCount != initial.changeCount
+        }()
+        let savedClip: PasteboardSnapshot
+        if clipboardMutatedSinceDown, let initial = initialClipboard, initial.canRestoreSafely {
+            savedClip = initial
+        } else {
+            savedClip = pasteboard.saveSnapshot()
+        }
+
+        // Step 3: Atomic paste of the entire command string (avoids char-by-char `/` completion popup swallowing Return).
+        pasteboard.setString(text)
+        keyPoster.sleepMs(15)
+        keyPoster.postKeyTap(keyCode: VirtualKey.ansiV, flags: [.maskCommand])
+        keyPoster.sleepMs(35)
+
+        // Immediately restore user's original clipboard.
+        var restoredClipboard = false
+        if savedClip.canRestoreSafely {
+            pasteboard.restoreSnapshot(savedClip)
+            restoredClipboard = true
+        }
+
+        // Step 4: Submit with Return ONLY when allowed and strictly non-destructive.
+        if effectiveSubmit {
+            keyPoster.sleepMs(70)
+            keyPoster.postKeyTap(keyCode: VirtualKey.returnKey, flags: [])
+        }
+
+        return AtomicPasteOutcome(
+            executed: true,
+            backspacesSent: deleteCount,
+            pastedText: text,
+            submitted: effectiveSubmit,
+            usedCmdZ: false,
+            restoredClipboard: restoredClipboard,
+            surfaceType: surfaceType,
+            abortReason: nil
+        )
     }
 
     /// Polls `targetVerifier.readCurrentValue` (up to 6 × 20ms = 120ms) to confirm `beforeValue`

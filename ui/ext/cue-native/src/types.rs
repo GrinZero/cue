@@ -138,6 +138,7 @@ pub struct CueSnapshot {
     pub execution_mode: String,
     #[serde(rename = "enableRightPathASR")]
     pub enable_right_path_asr: bool,
+    pub enable_context_command_router: bool,
     pub total_voice_capabilities: u32,
     pub is_listening: bool,
     pub pulse_banner: Option<String>,
@@ -215,6 +216,7 @@ pub struct ConfigPatch {
     pub execution_mode: Option<String>,
     #[serde(rename = "enableRightPathASR")]
     pub enable_right_path_asr: Option<bool>,
+    pub enable_context_command_router: Option<bool>,
     pub confidence_threshold: Option<f64>,
     pub swap_buttons: Option<bool>,
     pub up_hold_fn_ms: Option<i32>,
