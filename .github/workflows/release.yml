@@ -21,22 +21,40 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-source-mini
   cancel-in-progress: false
 
 jobs:
   release-macos:
     name: Build, Test & Package Cue (macOS)
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, ARM64, source-mini]
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          clean: true
+
+      - name: Prepare runner PATH & clean build directory
+        run: |
+          set -euo pipefail
+          for dir in "$HOME/.cargo/bin" "$HOME/.local/bin" "/opt/homebrew/bin" "/opt/homebrew/sbin" "/usr/local/bin"; do
+            if [ -d "$dir" ]; then
+              echo "$dir" >> "$GITHUB_PATH"
+            fi
+          done
+          rm -rf build
 
       - name: Show toolchain & runner environment
         run: |
-          swift --version
           sw_vers
           uname -m
+          xcode-select -p || true
+          swift --version
+          rustc --version || true
+          cargo --version || true
+          command -v nsh || true
+          command -v gh || true
 
       - name: Run repository hygiene checks
         run: ./scripts/check-hygiene.sh
@@ -218,3 +236,7 @@ jobs:
             cat build/release/SHA256SUMS.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean self-hosted workspace build artifacts
+        if: always()
+        run: rm -rf build

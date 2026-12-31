@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   hygiene:
     name: Hygiene & Link Check
@@ -18,28 +22,55 @@ jobs:
 
   macos-build-and-test:
     name: macOS Swift Core & NSH Build/Test
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, ARM64, source-mini]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Show Swift & Rust toolchain versions
+        with:
+          clean: true
+
+      - name: Prepare runner PATH & clean build directory
         run: |
+          set -euo pipefail
+          for dir in "$HOME/.cargo/bin" "$HOME/.local/bin" "/opt/homebrew/bin" "/opt/homebrew/sbin" "/usr/local/bin"; do
+            if [ -d "$dir" ]; then
+              echo "$dir" >> "$GITHUB_PATH"
+            fi
+          done
+          rm -rf build
+
+      - name: Show runner & toolchain versions
+        run: |
+          sw_vers
+          uname -m
+          xcode-select -p || true
           swift --version
           rustc --version || true
           cargo --version || true
+          command -v nsh || true
+
       - name: Run Swift core regression tests (CueTests + SidecarTests)
         run: SKIP_NSH_TESTS=1 ./scripts/test.sh
+
       - name: Build, test & package NSH Cue.app (when nsh CLI is installed)
+        env:
+          CUE_CODESIGN_IDENTITY: "-"
         run: |
+          set -euo pipefail
           if command -v nsh >/dev/null 2>&1 || [ -n "${NSH_BIN:-}" ]; then
             ./scripts/test-nsh.sh
             ./scripts/build-cue.sh
             ./scripts/package-cue.sh --out-dir build/release
           else
             echo "nsh CLI not preinstalled on runner; Swift core static library & regression suites verified."
+            mkdir -p build build/swift-module-cache
             xcrun swiftc -O -parse-as-library -emit-library -static -module-name CueCore \
+              -target arm64-apple-macosx14.0 \
+              -module-cache-path build/swift-module-cache \
               src/sidecar/Logger.swift \
               src/sidecar/CommandTypes.swift \
               src/sidecar/MagnifierVoiceIntent.swift \
+              src/sidecar/SystemVoiceIntent.swift \
               src/sidecar/Config.swift \
               src/sidecar/TelemetryModels.swift \
               src/sidecar/PrefixSuffixDiff.swift \
@@ -51,9 +82,15 @@ jobs:
               src/sidecar/RightPathASR.swift \
               src/sidecar/PostCommitRewriter.swift \
               src/sidecar/HudOverlay.swift \
+              src/sidecar/context/VisualContextEye.swift \
+              src/sidecar/context/LazyProfileStore.swift \
+              src/sidecar/context/ContextVoiceRouter.swift \
+              src/sidecar/context/GhostTransformController.swift \
               src/sidecar/SidecarCoordinator.swift \
               src/magnifier/MagnifierConfig.swift \
               src/magnifier/MagnifierGeometry.swift \
+              src/magnifier/DeadzoneViewportController.swift \
+              src/magnifier/SystemCursorGuard.swift \
               src/magnifier/AdaptiveRefreshController.swift \
               src/magnifier/ScreenCaptureEngine.swift \
               src/magnifier/MagnifierHotkeyManager.swift \
@@ -62,11 +99,13 @@ jobs:
               src/boundless/CueRuntimeMigration.swift \
               src/boundless/BoundlessTheme.swift \
               src/native/OrbController.swift \
+              src/native/CueAppDragView.swift \
               src/native/CueRuntime.swift \
               src/native/CueBridge.swift \
               -o build/libCueCore.a
             test -s build/libCueCore.a
           fi
+
       - name: Upload Cue build artifacts
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
@@ -78,3 +117,7 @@ jobs:
             build/release/Cue-*.dmg
             build/release/SHA256SUMS.txt
           retention-days: 14
+
+      - name: Clean self-hosted workspace build artifacts
+        if: always()
+        run: rm -rf build
