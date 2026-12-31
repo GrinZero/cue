@@ -1741,7 +1741,13 @@ private func testWeTypeCoexistenceAndStandaloneMouseSynthesis() {
 
     // Hold ▲ -> emits Fn DOWN (63) after upHoldFnMs, then Fn UP (63) on release
     checkEqual(coord.handleTapEvent(type: .otherMouseDown, event: makeSideMouseEvent(button: 4, down: true)), true, "standalone hold btn 4 down consumed")
-    RunLoop.current.run(until: Date().addingTimeInterval(0.18))
+    let holdDeadline = Date().addingTimeInterval(1.5)
+    let keepAlive = Timer(timeInterval: 1.5, repeats: false) { _ in }
+    RunLoop.current.add(keepAlive, forMode: .default)
+    defer { keepAlive.invalidate() }
+    while sink.snapshot().fn.isEmpty && Date() < holdDeadline {
+        RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+    }
     checkEqual(sink.snapshot().fn, [true], "standalone Hold ▲ synthesizes Fn DOWN for WeType")
 
     // Echo of Cue's own synthetic Fn passes through to WeType without duplicating session
